@@ -1,0 +1,306 @@
+import Foundation
+import UIKit
+import CoreLocation
+import Contacts
+import EventKit
+import UserNotifications
+import Photos
+import AVFoundation
+import Network
+
+// MARK: Location
+final class LocationService: NSObject, CLLocationManagerDelegate {
+    static let shared = LocationService()
+    private let manager = CLLocationManager()
+    private var waiters: [CheckedContinuation<CLLocation?, Never>] = []
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+    }
+    func requestPermission() { manager.requestWhenInUseAuthorization() }
+
+    func current() async -> CLLocation? {
+        let status = manager.authorizationStatus
+        if status == .denied || status == .restricted { return nil }
+        if let l = manager.location, Date().timeIntervalSince(l.timestamp) < 600 { return l }
+        return await withCheckedContinuation { cont in
+            DispatchQueue.main.async {
+                self.waiters.append(cont)
+                if status == .notDetermined { self.manager.requestWhenInUseAuthorization() }
+                self.manager.requestLocation()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self.finish(nil) }
+            }
+        }
+    }
+    private func finish(_ l: CLLocation?) {
+        let w = waiters; waiters = []
+        w.forEach { $0.resume(returning: l) }
+    }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        DispatchQueue.main.async { self.finish(locations.last) }
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        DispatchQueue.main.async { self.finish(nil) }
+    }
+    func label(for l: CLLocation) async -> String {
+        guard let p = try? await CLGeocoder().reverseGeocodeLocation(l).first else { return "" }
+        return [p.locality ?? p.subAdministrativeArea, p.administrativeArea, p.isoCountryCode].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+// MARK: Contacts
+enum ContactsService {
+    static func find(_ name: String) async -> String {
+        let store = CNContactStore()
+        let granted = (try? await store.requestAccess(for: .contacts)) ?? false
+        guard granted else { return "I can't access Contacts. Allow it in Settings › Apps › Jarvis." }
+        let q = name.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return "Need a name." }
+        let keys = [CNContactGivenNameKey, CNContactMiddleNameKey, CNContactFamilyNameKey, CNContactNicknameKey,
+                    CNContactOrganizationNameKey, CNContactPhoneNumbersKey, CNContactEmailAddressesKey] as [CNKeyDescriptor]
+        var hits: [(Int, String)] = []
+        try? store.enumerateContacts(with: CNContactFetchRequest(keysToFetch: keys)) { c, _ in
+            let full = [c.givenName, c.middleName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+            var s = 0
+            for n in [full, c.nickname, c.organizationName, c.givenName].filter({ !$0.isEmpty }).map({ $0.lowercased() }) {
+                if n == q { s = max(s, 3) }
+                else if n.hasPrefix(q + " ") || q.hasPrefix(n + " ") { s = max(s, 2) }
+                else if q.split(separator: " ").allSatisfy({ n.contains($0) }) { s = max(s, 1) }
+            }
+            guard s > 0 else { return }
+            let phones = c.phoneNumbers.map { "\(CNLabeledValue<CNPhoneNumber>.localizedString(forLabel: $0.label ?? "phone")): \($0.value.stringValue)" }.joined(separator: ", ")
+            let emails = c.emailAddresses.map { $0.value as String }.joined(separator: ", ")
+            let who = full.isEmpty ? c.organizationName : full
+            hits.append((s, "- \(who)\(c.nickname.isEmpty ? "" : " (\(c.nickname))"): \(phones.isEmpty ? "no phone" : phones)\(emails.isEmpty ? "" : "; email " + emails)"))
+        }
+        if hits.isEmpty { return "No contact matches \"\(name)\". If it's a relationship (mom, boss), check memory or ask the user for the name." }
+        return hits.sorted { $0.0 > $1.0 }.prefix(5).map { $0.1 }.joined(separator: "\n")
+    }
+}
+
+// MARK: Calendar & Reminders
+enum CalendarService {
+    static let store = EKEventStore()
+    static func remindersOK() async -> Bool { (try? await store.requestFullAccessToReminders()) ?? false }
+    static func eventsOK() async -> Bool { (try? await store.requestFullAccessToEvents()) ?? false }
+    static let noAccess = "I can't access that. Allow it in Settings › Apps › Jarvis."
+
+    static func addReminder(title: String, due: Date?, hasTime: Bool, notes: String?) async -> String {
+        guard await remindersOK() else { return noAccess }
+        let r = EKReminder(eventStore: store)
+        r.title = title
+        r.notes = notes
+        r.calendar = store.defaultCalendarForNewReminders()
+        if let d = due {
+            let comps: Set<Calendar.Component> = hasTime ? [.year, .month, .day, .hour, .minute] : [.year, .month, .day]
+            r.dueDateComponents = Calendar.current.dateComponents(comps, from: d)
+            if hasTime { r.addAlarm(EKAlarm(absoluteDate: d)) }
+        }
+        do { try store.save(r, commit: true) } catch { return "Couldn't save the reminder: \(error.localizedDescription)" }
+        let when = due.map { " for " + $0.formatted(date: .abbreviated, time: hasTime ? .shortened : .omitted) } ?? ""
+        return "Reminder saved\(when)."
+    }
+
+    static func listReminders(all: Bool) async -> String {
+        guard await remindersOK() else { return noAccess }
+        let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: Date()) ?? Date()
+        let pred = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: all ? nil : end, calendars: nil)
+        let items: [EKReminder] = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: pred) { cont.resume(returning: $0 ?? []) }
+        }
+        if items.isEmpty { return all ? "No open reminders." : "Nothing due today or overdue." }
+        return items.prefix(25).map { r -> String in
+            let due = r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+            return "- \(r.title ?? "Untitled")" + (due.map { " (due \($0.formatted(date: .abbreviated, time: .shortened)))" } ?? "")
+        }.joined(separator: "\n")
+    }
+
+    static func addEvent(title: String, start: Date, end: Date?, location: String?, notes: String?, allDay: Bool) async -> String {
+        guard await eventsOK() else { return noAccess }
+        let e = EKEvent(eventStore: store)
+        e.title = title
+        e.startDate = start
+        e.endDate = end ?? start.addingTimeInterval(3600)
+        e.isAllDay = allDay
+        e.location = location
+        e.notes = notes
+        e.calendar = store.defaultCalendarForNewEvents
+        do { try store.save(e, span: .thisEvent) } catch { return "Couldn't add the event: \(error.localizedDescription)" }
+        return "Added \"\(title)\" on \(start.formatted(date: .abbreviated, time: allDay ? .omitted : .shortened))."
+    }
+
+    static func listEvents(days: Int) async -> String {
+        guard await eventsOK() else { return noAccess }
+        let d = min(max(days, 1), 14)
+        let start = Calendar.current.startOfDay(for: Date())
+        let end = Calendar.current.date(byAdding: .day, value: d, to: start) ?? start
+        let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+            .sorted { $0.startDate < $1.startDate }
+        if events.isEmpty { return d == 1 ? "Nothing on the calendar today." : "Nothing in the next \(d) days." }
+        return events.prefix(30).map { e -> String in
+            let when = e.isAllDay ? e.startDate.formatted(date: .abbreviated, time: .omitted) + " (all day)"
+                : e.startDate.formatted(date: .abbreviated, time: .shortened) + " to " + e.endDate.formatted(date: .omitted, time: .shortened)
+            return "- \(when): \(e.title ?? "Event")" + ((e.location ?? "").isEmpty ? "" : " at \(e.location ?? "")")
+        }.joined(separator: "\n")
+    }
+}
+
+// MARK: Notifications (timers, alerts, tap-to-continue)
+enum Notify {
+    @discardableResult
+    static func requestPermission() async -> Bool {
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+    }
+    static func schedule(title: String, body: String, at date: Date, info: [String: String] = [:], id: String = UUID().uuidString) async {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        c.userInfo = info
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
+    }
+    static func daily(hour: Int, id: String, title: String, body: String, info: [String: String]) async {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        c.userInfo = info
+        var comps = DateComponents(); comps.hour = hour; comps.minute = 0
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
+    }
+    static func cancel(_ id: String) { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
+}
+
+// MARK: Screen: live frames from the "Jarvis Screen" broadcast, or your latest screenshot
+enum SharedScreen {
+    static let baseGroup = "group.com.myjarvis.app"
+
+    /// Sideloading tools rename app groups (adding your team ID), so try every likely name.
+    static var container: URL? {
+        var candidates: [String] = []
+        if let alt = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] { candidates += alt }
+        let id = Bundle.main.bundleIdentifier ?? ""
+        for part in id.split(separator: ".") where part.count == 10 && part.allSatisfy({ $0.isUppercase || $0.isNumber }) {
+            candidates.append(baseGroup + "." + part)
+        }
+        candidates.append(baseGroup)
+        for g in candidates {
+            if let u = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: g) { return u }
+        }
+        return nil
+    }
+    static func latestFrame(maxAge: TimeInterval = 20) -> UIImage? {
+        guard let dir = container else { return nil }
+        let url = dir.appendingPathComponent("screen.jpg")
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let mod = attrs[.modificationDate] as? Date, Date().timeIntervalSince(mod) < maxAge else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+    static var isLive: Bool { latestFrame(maxAge: 6) != nil }
+    static var extensionID: String? {
+        guard let dir = Bundle.main.builtInPlugInsURL,
+              let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return nil }
+        for u in items where u.pathExtension == "appex" {
+            if let id = Bundle(url: u)?.bundleIdentifier, id.lowercased().contains("broadcast") { return id }
+        }
+        return nil
+    }
+    /// Pass maxAge (seconds) to ignore old screenshots, so private old images are never sent automatically.
+    static func latestScreenshot(maxAge: TimeInterval? = nil) async -> UIImage? {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard status == .authorized || status == .limited,
+              let album = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenshots, options: nil).firstObject
+        else { return nil }
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        opts.fetchLimit = 1
+        if let maxAge = maxAge {
+            opts.predicate = NSPredicate(format: "creationDate > %@", Date().addingTimeInterval(-maxAge) as NSDate)
+        }
+        guard let asset = PHAsset.fetchAssets(in: album, options: opts).firstObject else { return nil }
+        return await withCheckedContinuation { cont in
+            let o = PHImageRequestOptions()
+            o.deliveryMode = .highQualityFormat
+            o.isNetworkAccessAllowed = true
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 1400, height: 1400),
+                                                  contentMode: .aspectFit, options: o) { img, _ in cont.resume(returning: img) }
+        }
+    }
+}
+
+extension UIImage {
+    /// Shrinks and JPEG-encodes an image for the AI.
+    func jpegBase64(maxSide: CGFloat = 1280) -> String? {
+        let scale = min(1, maxSide / max(size.width, size.height))
+        let target = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        let img = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in draw(in: CGRect(origin: .zero, size: target)) }
+        return img.jpegData(compressionQuality: 0.6)?.base64EncodedString()
+    }
+}
+
+// MARK: Telemetry & device control
+final class NetMonitor {
+    static let shared = NetMonitor()
+    private let monitor = NWPathMonitor()
+    private(set) var status = "checking"
+    init() {
+        monitor.pathUpdateHandler = { [weak self] p in
+            self?.status = p.status != .satisfied ? "offline" : p.usesInterfaceType(.wifi) ? "Wi-Fi" : p.usesInterfaceType(.cellular) ? "cellular" : "online"
+        }
+        monitor.start(queue: DispatchQueue(label: "jarvis.net"))
+    }
+}
+
+@MainActor
+enum Telemetry {
+    static func batteryPercent() -> Int {
+        let l = UIDevice.current.batteryLevel
+        return l < 0 ? -1 : Int((l * 100).rounded())
+    }
+    static func charging() -> Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
+    static func memoryMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size) / 4
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+    static func freeStorageGB() -> Double {
+        let v = try? Files.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return Double(v?.volumeAvailableCapacityForImportantUsage ?? 0) / 1_000_000_000
+    }
+    static func thermal() -> String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: return "normal"
+        case .fair: return "warm"
+        case .serious: return "hot"
+        case .critical: return "critical"
+        @unknown default: return "unknown"
+        }
+    }
+    static func summary() -> String {
+        let b = batteryPercent()
+        return "Battery \(b < 0 ? "unknown" : "\(b)%")\(charging() ? " (charging)" : ""), thermal \(thermal()), network \(NetMonitor.shared.status), free storage \(String(format: "%.1f", freeStorageGB())) GB, Jarvis memory use \(Int(memoryMB())) MB, iOS \(UIDevice.current.systemVersion)."
+    }
+    static func setBrightness(_ v: Double) -> String {
+        guard UIApplication.shared.applicationState == .active else { return "I can only change brightness while Jarvis is open on screen." }
+        UIScreen.main.brightness = CGFloat(min(max(v, 0), 1))
+        return "Brightness set to \(Int(min(max(v, 0), 1) * 100))%."
+    }
+    static func torch(_ on: Bool) -> String {
+        guard let dev = AVCaptureDevice.default(for: .video), dev.hasTorch else { return "No flashlight available." }
+        do {
+            try dev.lockForConfiguration()
+            dev.torchMode = on ? .on : .off
+            dev.unlockForConfiguration()
+            return on ? "Flashlight on." : "Flashlight off."
+        } catch { return "Couldn't control the flashlight." }
+    }
+}
