@@ -1,0 +1,269 @@
+import Foundation
+import Security
+
+func onMain(_ body: () -> Void) {
+    if Thread.isMainThread { body() } else { DispatchQueue.main.sync(execute: body) }
+}
+
+enum Provider: String, CaseIterable, Identifiable {
+    case gemini, openai, anthropic, openrouter, custom
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .gemini: return "Google Gemini"
+        case .openai: return "OpenAI"
+        case .anthropic: return "Anthropic Claude"
+        case .openrouter: return "OpenRouter"
+        case .custom: return "Other (OpenAI-compatible)"
+        }
+    }
+    var models: [String] {
+        switch self {
+        case .gemini: return ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+        case .openai: return ["gpt-5.4-mini"]
+        case .anthropic: return ["claude-haiku-5-5", "claude-sonnet-5-5"]
+        case .openrouter: return ["openrouter/auto"]
+        case .custom: return []
+        }
+    }
+    var baseURL: String {
+        switch self {
+        case .openai: return "https://api.openai.com/v1"
+        case .openrouter: return "https://openrouter.ai/api/v1"
+        default: return ""
+        }
+    }
+    var keyHelp: String {
+        switch self {
+        case .gemini: return "Free key: aistudio.google.com/apikey"
+        case .openai: return "platform.openai.com/api-keys (needs billing)"
+        case .anthropic: return "Claude Console → API keys (needs billing)"
+        case .openrouter: return "openrouter.ai/keys"
+        case .custom: return "Any server with /v1/chat/completions (e.g. Ollama on your Wi-Fi)"
+        }
+    }
+}
+
+struct Helper: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var about: String
+}
+
+final class Settings: ObservableObject {
+    static let shared = Settings()
+    private static let d = UserDefaults.standard
+
+    @Published var name: String { didSet { Self.d.set(name, forKey: "name") } }
+    @Published var wakeWords: String { didSet { Self.d.set(wakeWords, forKey: "wakeWords") } }
+    @Published var callMe: String { didSet { Self.d.set(callMe, forKey: "callMe") } }
+    @Published var providerRaw: String { didSet { Self.d.set(providerRaw, forKey: "provider") } }
+    @Published var model: String { didSet { Self.d.set(model, forKey: "model") } }
+    @Published var baseURL: String { didSet { Self.d.set(baseURL, forKey: "baseURL") } }
+    @Published var personality: String { didSet { Self.d.set(personality, forKey: "personality") } }
+    @Published var voiceID: String { didSet { Self.d.set(voiceID, forKey: "voiceID") } }
+    @Published var speechRate: Double { didSet { Self.d.set(speechRate, forKey: "speechRate") } }
+    @Published var alwaysListen: Bool { didSet { Self.d.set(alwaysListen, forKey: "alwaysListen") } }
+    @Published var followUp: Bool { didSet { Self.d.set(followUp, forKey: "followUp") } }
+    @Published var screenMode: String { didSet { Self.d.set(screenMode, forKey: "screenMode") } }
+    @Published var units: String { didSet { Self.d.set(units, forKey: "units") } }
+    @Published var homeCity: String { didSet { Self.d.set(homeCity, forKey: "homeCity") } }
+    @Published var newsTopics: String { didSet { Self.d.set(newsTopics, forKey: "newsTopics") } }
+    @Published var briefingOn: Bool { didSet { Self.d.set(briefingOn, forKey: "briefingOn") } }
+    @Published var briefingHour: Int { didSet { Self.d.set(briefingHour, forKey: "briefingHour") } }
+    @Published var language: String { didSet { Self.d.set(language, forKey: "language") } }
+    @Published var helpers: [Helper] { didSet { Self.d.set(try? JSONEncoder().encode(helpers), forKey: "helpers") } }
+
+    init() {
+        let d = Self.d
+        name = d.string(forKey: "name") ?? "Jarvis"
+        wakeWords = d.string(forKey: "wakeWords") ?? "jarvis, ultron"
+        callMe = d.string(forKey: "callMe") ?? ""
+        providerRaw = d.string(forKey: "provider") ?? "gemini"
+        model = d.string(forKey: "model") ?? ""
+        baseURL = d.string(forKey: "baseURL") ?? ""
+        personality = d.string(forKey: "personality") ?? "Calm, quick-witted and quietly confident, with dry British humour and impeccable manners. Helpful first, witty second. Never sycophantic."
+        voiceID = d.string(forKey: "voiceID") ?? ""
+        speechRate = d.object(forKey: "speechRate") as? Double ?? 0.52
+        alwaysListen = d.object(forKey: "alwaysListen") as? Bool ?? true
+        followUp = d.object(forKey: "followUp") as? Bool ?? true
+        screenMode = d.string(forKey: "screenMode") ?? "auto"
+        units = d.string(forKey: "units") ?? "auto"
+        homeCity = d.string(forKey: "homeCity") ?? ""
+        newsTopics = d.string(forKey: "newsTopics") ?? ""
+        briefingOn = d.object(forKey: "briefingOn") as? Bool ?? false
+        briefingHour = d.object(forKey: "briefingHour") as? Int ?? 7
+        language = d.string(forKey: "language") ?? "en-US"
+        if let data = d.data(forKey: "helpers"), let h = try? JSONDecoder().decode([Helper].self, from: data) { helpers = h } else { helpers = [] }
+    }
+
+    var provider: Provider { Provider(rawValue: providerRaw) ?? .gemini }
+    var wakeList: [String] {
+        wakeWords.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+    }
+    var modelList: [String] {
+        var l: [String] = model.isEmpty ? [] : [model]
+        for m in provider.models where !l.contains(m) { l.append(m) }
+        return l.isEmpty ? [""] : l
+    }
+    var apiKey: String { Keychain.get("key." + providerRaw) }
+}
+
+enum Keychain {
+    static func get(_ account: String) -> String {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
+                                kSecAttrAccount as String: account, kSecReturnData as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+    static func set(_ account: String, _ value: String) {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
+                                   kSecAttrAccount as String: account]
+        SecItemDelete(base as CFDictionary)
+        let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !v.isEmpty else { return }
+        var add = base
+        add[kSecValueData as String] = Data(v.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}
+
+/// Everything Jarvis saves lives in Files › On My iPhone › Jarvis, so you can inspect or edit it.
+enum Files {
+    static var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    static func dir(_ name: String) -> URL {
+        let u = root.appendingPathComponent(name, isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    static func read<T: Decodable>(_ name: String, as type: T.Type) -> T? {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent(name)) else { return nil }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        return try? dec.decode(type, from: data)
+    }
+    static func write<T: Encodable>(_ name: String, _ value: T) {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
+        if let data = try? enc.encode(value) { try? data.write(to: root.appendingPathComponent(name), options: .atomic) }
+    }
+    static func text(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+}
+
+enum TextTools {
+    static let stop: Set<String> = Set("a an the and or but if then of to in on at for with from by about as is are was were be been it its this that these those me my you your he she they them their we our us what which who when where why how do does did can could would should will may might not no yes please just really very also so than too into up out some any all each other only own same".split(separator: " ").map(String.init))
+    static func tokens(_ s: String) -> [String] {
+        s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count > 1 && !stop.contains($0) }
+    }
+    static func overlap(_ q: String, _ text: String) -> Double {
+        let qt = Array(Set(tokens(q))); if qt.isEmpty { return 0 }
+        let tt = tokens(text)
+        var hit = 0
+        for w in qt where tt.contains(where: { $0 == w || (w.count > 3 && $0.count > 3 && ($0.hasPrefix(w) || w.hasPrefix($0))) }) { hit += 1 }
+        return Double(hit) / Double(qt.count)
+    }
+}
+
+struct Fact: Codable, Identifiable, Hashable { var id = UUID(); var text: String; var date: Date }
+struct Diary: Codable, Identifiable, Hashable { var id = UUID(); var text: String; var period: String }
+struct Turn: Codable, Hashable { var u: String; var a: String; var date: Date }
+private struct MemoryFile: Codable { var facts: [Fact]; var diary: [Diary] }
+
+final class MemoryStore: ObservableObject {
+    static let shared = MemoryStore()
+    @Published var facts: [Fact] = []
+    @Published var diary: [Diary] = []
+    private(set) var turns: [Turn] = []
+    private var notesURL: URL { Files.root.appendingPathComponent("Jarvis Notes.md") }
+
+    init() {
+        if let m = Files.read("memory.json", as: MemoryFile.self) { facts = m.facts; diary = m.diary }
+        turns = Files.read("history.json", as: [Turn].self) ?? []
+    }
+    func save() { Files.write("memory.json", MemoryFile(facts: facts, diary: diary)) }
+
+    func remember(_ raw: String) -> String {
+        let fact = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fact.isEmpty else { return "Nothing to save." }
+        var result = "Saved to long-term memory."
+        onMain {
+            if let i = facts.indices.max(by: { min(TextTools.overlap(fact, facts[$0].text), TextTools.overlap(facts[$0].text, fact)) < min(TextTools.overlap(fact, facts[$1].text), TextTools.overlap(facts[$1].text, fact)) }),
+               min(TextTools.overlap(fact, facts[i].text), TextTools.overlap(facts[i].text, fact)) >= 0.8 {
+                result = "Updated memory (was: \"\(facts[i].text)\")."
+                facts[i] = Fact(text: fact, date: Date())
+            } else {
+                facts.append(Fact(text: fact, date: Date()))
+                if facts.count > 500 { facts.removeFirst(facts.count - 500) }
+            }
+            save()
+        }
+        return result
+    }
+    func forget(_ about: String) -> String {
+        let q = about.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return "Say what to forget." }
+        if ["everything", "all", "all memories"].contains(q.lowercased()) { return "For safety, wiping all memory is only done in the Memory tab." }
+        var gone: [String] = []
+        onMain {
+            facts.removeAll { f in
+                let hit = TextTools.overlap(q, f.text) >= 0.6 || f.text.lowercased().contains(q.lowercased())
+                if hit { gone.append(f.text) }
+                return hit
+            }
+            save()
+        }
+        return gone.isEmpty ? "No matching memory found." : "Forgot: " + gone.joined(separator: "; ")
+    }
+    func search(_ q: String) -> String {
+        var items: [(String, String)] = facts.map { ("memory", $0.text) } + diary.map { ("past chats", $0.text) }
+        items += notes().split(separator: "\n").suffix(300).map { ("notes", String($0)) }
+        let top = items.map { ($0, TextTools.overlap(q, $0.1)) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(8)
+        return top.isEmpty ? "Nothing relevant in memory or notes." : top.map { "- (\($0.0.0)) \($0.0.1)" }.joined(separator: "\n")
+    }
+    func forPrompt(_ q: String) -> String {
+        if facts.count <= 60 { return facts.map { "- " + $0.text }.joined(separator: "\n") }
+        var keep = Set(facts.indices.sorted { TextTools.overlap(q, facts[$0].text) > TextTools.overlap(q, facts[$1].text) }.prefix(35))
+        for i in (facts.count - 15)..<facts.count { keep.insert(i) }
+        return keep.sorted().map { "- " + facts[$0].text }.joined(separator: "\n")
+    }
+    func notes() -> String { Files.text(notesURL) }
+    func saveNote(_ text: String) -> String {
+        let line = "- \(Date().formatted(date: .abbreviated, time: .shortened)): \(text.replacingOccurrences(of: "\n", with: " "))\n"
+        try? (notes() + line).write(to: notesURL, atomically: true, encoding: .utf8)
+        return "Saved to Jarvis Notes (Files app › Jarvis)."
+    }
+    func addTurn(_ u: String, _ a: String) {
+        turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date()))
+        Files.write("history.json", turns)
+    }
+    func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {
+        guard let last = turns.last, Date().timeIntervalSince(last.date) < gapMinutes * 60 else { return [] }
+        return Array(turns.suffix(max))
+    }
+    func earlierNote() -> String {
+        var out: [String] = []
+        if !diary.isEmpty { out.append("Summaries of older conversations:\n" + diary.suffix(3).map { "- (\($0.period)) \($0.text)" }.joined(separator: "\n")) }
+        if !turns.isEmpty && sessionTurns().isEmpty {
+            out.append("Last exchanges from an earlier session (use only if relevant):\n" + turns.suffix(4).map { "- user: \"\($0.u.prefix(120))\" / you: \"\($0.a.prefix(160))\"" }.joined(separator: "\n"))
+        }
+        return out.joined(separator: "\n\n")
+    }
+    /// Called occasionally: folds old turns into a short diary summary (session summaries).
+    func compact(summarize: (String) async -> String) async {
+        guard turns.count > 40 else { return }
+        let old = Array(turns.prefix(25))
+        var sum = await summarize(old.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n"))
+        if sum.isEmpty { sum = "Topics: " + old.map { String($0.u.prefix(60)) }.joined(separator: " | ") }
+        let period = "\(old[0].date.formatted(date: .abbreviated, time: .omitted)) – \(old[old.count - 1].date.formatted(date: .abbreviated, time: .omitted))"
+        onMain {
+            diary.append(Diary(text: String(sum.prefix(900)), period: period))
+            if diary.count > 60 { diary.removeFirst(diary.count - 60) }
+            save()
+        }
+        turns.removeFirst(25)
+        Files.write("history.json", turns)
+    }
+    func clearAll() { onMain { facts = []; diary = []; save() } }
+    func clearHistory() { turns = []; Files.write("history.json", turns) }
+}
