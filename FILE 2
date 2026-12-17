@@ -41,8 +41,9 @@ final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
         for (k, v) in response.notification.request.content.userInfo {
             if let key = k as? String, let value = v as? String { info[key] = value }
         }
+        let payload = info
         DispatchQueue.main.async {
-            Task { @MainActor in Assistant.shared.handleNotification(info) }
+            Task { @MainActor in Assistant.shared.handleNotification(payload) }
             completionHandler()
         }
     }
