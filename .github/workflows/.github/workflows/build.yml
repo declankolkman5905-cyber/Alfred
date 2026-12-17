@@ -1,0 +1,53 @@
+name: Build Jarvis
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: brew install xcodegen ldid
+
+      - name: Create the Xcode project
+        run: xcodegen generate
+
+      - name: Build the app (any errors are listed here)
+        run: |
+          set -o pipefail
+          xcodebuild -project Jarvis.xcodeproj -target Jarvis -configuration Release -sdk iphoneos \
+            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|BUILD SUCCEEDED|BUILD FAILED"
+
+      - name: Package Jarvis.ipa
+        run: |
+          APP="build/Release-iphoneos/Jarvis.app"
+          ldid -SBroadcast/Broadcast.entitlements "$APP/PlugIns/JarvisBroadcast.appex/JarvisBroadcast"
+          ldid -SApp/Jarvis.entitlements "$APP/Jarvis"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Jarvis.ipa Payload
+          ls -lh Jarvis.ipa
+
+      - name: Save build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Publish the download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Jarvis.ipa --title "Jarvis (latest build)" --notes "Open this page on your iPhone, tap Jarvis.ipa, then open it in SideStore."
