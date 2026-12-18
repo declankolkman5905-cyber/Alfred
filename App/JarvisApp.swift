@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Handles taps on Jarvis notifications (open a link, run the morning briefing, etc.).
+/// Handles taps on Alfred notifications (open a link, run the morning briefing, etc.).
 final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationHandler()
 
@@ -52,7 +52,7 @@ final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
 // MARK: - Siri, Shortcuts, Action button and Vocal Shortcuts
 
 struct TalkToJarvisIntent: AppIntent {
-    static var title: LocalizedStringResource = "Talk to Jarvis"
+    static var title: LocalizedStringResource = "Talk to Alfred"
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -63,7 +63,7 @@ struct TalkToJarvisIntent: AppIntent {
 }
 
 struct AskJarvisIntent: AppIntent {
-    static var title: LocalizedStringResource = "Ask Jarvis"
+    static var title: LocalizedStringResource = "Ask Alfred"
 
     @Parameter(title: "Request")
     var request: String
@@ -79,11 +79,11 @@ struct JarvisShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: TalkToJarvisIntent(),
                     phrases: ["Talk to \(.applicationName)", "Wake up \(.applicationName)"],
-                    shortTitle: "Talk to Jarvis",
+                    shortTitle: "Talk to Alfred",
                     systemImageName: "waveform.circle")
         AppShortcut(intent: AskJarvisIntent(),
                     phrases: ["Ask \(.applicationName)"],
-                    shortTitle: "Ask Jarvis",
+                    shortTitle: "Ask Alfred",
                     systemImageName: "text.bubble")
     }
 }
