@@ -2,16 +2,25 @@ import SwiftUI
 import ReplayKit
 import UIKit
 
+/// Alfred's colors: Iron Man gold and red.
+enum AlfredTheme {
+    static let gold = Color(red: 1.0, green: 0.78, blue: 0.22)
+    static let lightGold = Color(red: 1.0, green: 0.9, blue: 0.55)
+    static let red = Color(red: 0.86, green: 0.12, blue: 0.08)
+    static let ember = Color(red: 1.0, green: 0.55, blue: 0.12)
+    static let backgroundBottom = Color(red: 0.14, green: 0.02, blue: 0.01)
+}
+
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         TabView {
-            HUDView().tabItem { Label("Jarvis", systemImage: "waveform.circle") }
+            HUDView().tabItem { Label("Alfred", systemImage: "waveform.circle") }
             MemoryView().tabItem { Label("Memory", systemImage: "brain.head.profile") }
             ReportsView().tabItem { Label("Reports", systemImage: "doc.text.magnifyingglass") }
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
-        .tint(.cyan)
+        .tint(AlfredTheme.gold)
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active { Assistant.shared.appBecameActive() }
         }
@@ -25,11 +34,11 @@ struct ReactorCore: View {
 
     private var color: Color {
         switch phase {
-        case .sleeping: return Color.cyan.opacity(0.55)
-        case .listening: return .cyan
-        case .heard: return .mint
-        case .thinking: return .orange
-        case .speaking: return .blue
+        case .sleeping: return AlfredTheme.gold.opacity(0.55)
+        case .listening: return AlfredTheme.gold
+        case .heard: return AlfredTheme.lightGold
+        case .thinking: return AlfredTheme.red
+        case .speaking: return AlfredTheme.ember
         }
     }
     private var speed: Double {
@@ -55,7 +64,7 @@ struct ReactorCore: View {
                         .frame(width: size, height: size)
                         .rotationEffect(.degrees(t * dir * speed + Double(i) * 40))
                 }
-                Circle().stroke(color.opacity(0.25), lineWidth: 1).frame(width: 262, height: 262)
+                Circle().stroke(AlfredTheme.red.opacity(0.35), lineWidth: 1).frame(width: 262, height: 262)
                 Circle()
                     .fill(RadialGradient(colors: [.white, color, color.opacity(0)], center: .center, startRadius: 2, endRadius: 60 + pulse * 40))
                     .frame(width: 120 + pulse * 60, height: 120 + pulse * 60)
@@ -72,7 +81,7 @@ struct Waveform: View {
     var body: some View {
         HStack(spacing: 3) {
             ForEach(history.indices, id: \.self) { i in
-                Capsule().fill(Color.cyan.opacity(0.75)).frame(width: 3, height: 3 + history[i] * 36)
+                Capsule().fill(AlfredTheme.gold.opacity(0.75)).frame(width: 3, height: 3 + history[i] * 36)
             }
         }
         .frame(height: 42)
@@ -94,12 +103,12 @@ struct TelemetryBar: View {
                 Label("\(Int(Telemetry.memoryMB())) MB", systemImage: "memorychip")
             }
             .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(Color.cyan.opacity(0.8))
+            .foregroundStyle(AlfredTheme.gold.opacity(0.8))
         }
     }
 }
 
-/// Starts iOS screen sharing to "Jarvis Screen" so Jarvis can see any app.
+/// Starts iOS screen sharing to "Alfred Screen" so Alfred can see any app.
 struct BroadcastButton: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let v = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
@@ -144,7 +153,7 @@ struct HUDView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [.black, Color(red: 0, green: 0.07, blue: 0.13)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black, AlfredTheme.backgroundBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
             VStack(spacing: 10) {
                 HStack {
@@ -152,13 +161,13 @@ struct HUDView: View {
                     Spacer()
                     TelemetryBar()
                 }
-                .foregroundStyle(.cyan)
+                .foregroundStyle(AlfredTheme.gold)
 
                 Button { tapCore() } label: { ReactorCore(phase: a.phase, level: voice.level) }
                     .buttonStyle(.plain)
 
                 Text(a.phase.rawValue.uppercased())
-                    .font(.system(.caption, design: .monospaced)).tracking(4).foregroundStyle(.cyan)
+                    .font(.system(.caption, design: .monospaced)).tracking(4).foregroundStyle(AlfredTheme.gold)
                 if !voice.heard.isEmpty && (a.phase == .heard || a.phase == .listening) {
                     Text("“\(voice.heard)”").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -195,7 +204,7 @@ struct HUDView: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(a.log.suffix(40)) { line in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(line.who.uppercased()).font(.system(size: 10, design: .monospaced)).foregroundStyle(line.who == "you" ? Color.gray : Color.cyan)
+                            Text(line.who.uppercased()).font(.system(size: 10, design: .monospaced)).foregroundStyle(line.who == "you" ? Color.gray : AlfredTheme.gold)
                             Text(line.text).font(.callout).textSelection(.enabled)
                         }
                         .id(line.id)
@@ -209,7 +218,7 @@ struct HUDView: View {
         }
         .frame(maxHeight: .infinity)
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 14).stroke(Color.cyan.opacity(0.25)))
+        .background(RoundedRectangle(cornerRadius: 14).stroke(AlfredTheme.gold.opacity(0.3)))
     }
 
     @ViewBuilder private var jobsList: some View {
@@ -243,7 +252,7 @@ struct HUDView: View {
             Button { a.runBriefing() } label: { Label("Brief", systemImage: "sun.max.fill") }
         }
         .labelStyle(VerticalLabelStyle())
-        .foregroundStyle(.cyan)
+        .foregroundStyle(AlfredTheme.gold)
     }
 
     private var inputBar: some View {
@@ -263,7 +272,7 @@ struct HUDView: View {
                 }
             } label: { Image(systemName: "ellipsis.circle").font(.title2) }
         }
-        .foregroundStyle(.cyan)
+        .foregroundStyle(AlfredTheme.gold)
     }
 
     private func send() {
