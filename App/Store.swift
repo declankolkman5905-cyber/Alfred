@@ -77,8 +77,8 @@ final class Settings: ObservableObject {
 
     init() {
         let d = Self.d
-        name = d.string(forKey: "name") ?? "Jarvis"
-        wakeWords = d.string(forKey: "wakeWords") ?? "jarvis, ultron"
+        name = d.string(forKey: "name") ?? "Alfred"
+        wakeWords = d.string(forKey: "wakeWords") ?? "alfred, jarvis, ultron"
         callMe = d.string(forKey: "callMe") ?? ""
         providerRaw = d.string(forKey: "provider") ?? "gemini"
         model = d.string(forKey: "model") ?? ""
@@ -110,6 +110,7 @@ final class Settings: ObservableObject {
     var apiKey: String { Keychain.get("key." + providerRaw) }
 }
 
+/// The internal label stays "jarvis" on purpose so keys you already saved keep working.
 enum Keychain {
     static func get(_ account: String) -> String {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
@@ -132,7 +133,7 @@ enum Keychain {
     }
 }
 
-/// Everything Jarvis saves lives in Files › On My iPhone › Jarvis, so you can inspect or edit it.
+/// Everything Alfred saves lives in Files › On My iPhone › Alfred, so you can inspect or edit it.
 enum Files {
     static var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     static func dir(_ name: String) -> URL {
@@ -176,6 +177,7 @@ final class MemoryStore: ObservableObject {
     @Published var facts: [Fact] = []
     @Published var diary: [Diary] = []
     private(set) var turns: [Turn] = []
+    // File name kept as-is so notes you already saved aren't lost.
     private var notesURL: URL { Files.root.appendingPathComponent("Jarvis Notes.md") }
 
     init() {
@@ -232,7 +234,7 @@ final class MemoryStore: ObservableObject {
     func saveNote(_ text: String) -> String {
         let line = "- \(Date().formatted(date: .abbreviated, time: .shortened)): \(text.replacingOccurrences(of: "\n", with: " "))\n"
         try? (notes() + line).write(to: notesURL, atomically: true, encoding: .utf8)
-        return "Saved to Jarvis Notes (Files app › Jarvis)."
+        return "Saved to your notes (Files app › Alfred › Jarvis Notes)."
     }
     func addTurn(_ u: String, _ a: String) {
         turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date()))
