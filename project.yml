@@ -38,3 +38,41 @@ targets:
         NSCalendarsFullAccessUsageDescription: "Alfred can read and add calendar events when you ask."
         NSCalendarsUsageDescription: "Alfred can read and add calendar events when you ask."
         NSRemindersFullAccessUsageDescription: "Alfred can read and add reminders when you ask."
+        NSRemindersUsageDescription: "Alfred can read and add reminders when you ask."
+        NSContactsUsageDescription: "Alfred looks up people you ask it to text, call or email."
+        NSLocationWhenInUseUsageDescription: "Alfred uses your location for weather and directions."
+        NSPhotoLibraryUsageDescription: "Alfred can look at your latest screenshot when you ask."
+        NSCameraUsageDescription: "Alfred can look through the camera when you ask."
+    entitlements:
+      path: App/Jarvis.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.myjarvis.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app
+        PRODUCT_NAME: Jarvis
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: JarvisBroadcast
+  JarvisBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Broadcast
+    info:
+      path: Broadcast/Info.plist
+      properties:
+        CFBundleDisplayName: Alfred Screen
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          NSExtensionAttributes:
+            RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: Broadcast/Broadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.myjarvis.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app.broadcast
+        PRODUCT_NAME: JarvisBroadcast
