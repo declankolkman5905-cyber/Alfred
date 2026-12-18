@@ -1,4 +1,4 @@
-name: Build Jarvis
+name: Build Alfred
 
 on:
   push:
@@ -17,6 +17,16 @@ jobs:
 
       - name: Install build tools
         run: brew install xcodegen ldid
+
+      - name: Make icon
+        continue-on-error: true
+        run: |
+          xcrun --sdk macosx swiftc -swift-version 5 tools/icon.swift -o /tmp/icon-maker
+          mkdir -p /tmp/Assets.xcassets/AppIcon.appiconset
+          /tmp/icon-maker /tmp/Assets.xcassets/AppIcon.appiconset/icon.png
+          echo '{"info":{"author":"xcode","version":1}}' > /tmp/Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > /tmp/Assets.xcassets/AppIcon.appiconset/Contents.json
+          cp -R /tmp/Assets.xcassets App/
 
       - name: Create the Xcode project
         run: xcodegen generate
@@ -50,4 +60,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest Jarvis.ipa --title "Jarvis (latest build)" --notes "Open this page on your iPhone, tap Jarvis.ipa, then open it in SideStore."
+          gh release create latest Jarvis.ipa --title "Alfred (latest build)" --notes "Download Jarvis.ipa on the laptop and install it with iloader."
