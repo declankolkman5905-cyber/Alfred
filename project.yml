@@ -23,7 +23,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Jarvis
+        CFBundleDisplayName: Alfred
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIApplicationSceneManifest:
@@ -33,45 +33,8 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: "Jarvis listens for its name and your requests."
-        NSSpeechRecognitionUsageDescription: "Jarvis turns your voice into text on this iPhone."
-        NSCalendarsFullAccessUsageDescription: "Jarvis can read and add calendar events when you ask."
-        NSCalendarsUsageDescription: "Jarvis can read and add calendar events when you ask."
-        NSRemindersFullAccessUsageDescription: "Jarvis can read and add reminders when you ask."
-        NSRemindersUsageDescription: "Jarvis can read and add reminders when you ask."
-        NSContactsUsageDescription: "Jarvis looks up people you ask it to text, call or email."
-        NSLocationWhenInUseUsageDescription: "Jarvis uses your location for weather and directions."
-        NSPhotoLibraryUsageDescription: "Jarvis can look at your latest screenshot when you ask."
-        NSCameraUsageDescription: "Jarvis can look through the camera when you ask."
-    entitlements:
-      path: App/Jarvis.entitlements
-      properties:
-        com.apple.security.application-groups: [group.com.myjarvis.app]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app
-        PRODUCT_NAME: Jarvis
-    dependencies:
-      - target: JarvisBroadcast
-  JarvisBroadcast:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: Broadcast
-    info:
-      path: Broadcast/Info.plist
-      properties:
-        CFBundleDisplayName: Jarvis Screen
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
-          NSExtensionAttributes:
-            RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
-    entitlements:
-      path: Broadcast/Broadcast.entitlements
-      properties:
-        com.apple.security.application-groups: [group.com.myjarvis.app]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app.broadcast
-        PRODUCT_NAME: JarvisBroadcast
+        NSMicrophoneUsageDescription: "Alfred listens for its name and your requests."
+        NSSpeechRecognitionUsageDescription: "Alfred turns your voice into text on this iPhone."
+        NSCalendarsFullAccessUsageDescription: "Alfred can read and add calendar events when you ask."
+        NSCalendarsUsageDescription: "Alfred can read and add calendar events when you ask."
+        NSRemindersFullAccessUsageDescripti
