@@ -37,4 +37,4 @@ targets:
         NSSpeechRecognitionUsageDescription: "Alfred turns your voice into text on this iPhone."
         NSCalendarsFullAccessUsageDescription: "Alfred can read and add calendar events when you ask."
         NSCalendarsUsageDescription: "Alfred can read and add calendar events when you ask."
-                NSRemindersFullAccessUsageDescription: "Alfred can read and add reminders when you ask."
+        NSRemindersFullAccessUsageDescription: "Alfred can read and add reminders when you ask."
