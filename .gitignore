@@ -1,0 +1,33 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+python/build/
+python/dist/
+python/ultron_harness/*.so
+python/ultron_harness/*.pyd
+
+# iPhone / Apple builds
+/build/
+*.xcframework/
+DerivedData/
+*.ipa
+xcuserdata/
+.swiftpm/
+.build/
+
+# Secrets and local state: never commit
+*.key
+*.seed
+ultron-keys/
+.env
+.env.*
+
+# OS
+.DS_Store
