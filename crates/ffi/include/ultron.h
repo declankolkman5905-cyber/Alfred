@@ -109,6 +109,96 @@ int32_t ultron_issue_token(const uint8_t seed[32],
 int32_t ultron_chess_solve(const uint8_t *fen, size_t fen_len, uint8_t max_moves,
                            uint64_t node_budget, uint8_t **out, size_t *out_len);
 
+/* ---- Throttle: hard limits for model calls ----------------------------
+ * State is in memory: the spend window starts empty when the process
+ * starts. Limit refusals return ULTRON_LIMIT_EXCEEDED with a code in out
+ * ("spend_exhausted", "circuit_open", ...); misuse (unknown or stale lease,
+ * double release) returns ULTRON_DENIED with a code. */
+typedef struct UltronThrottle UltronThrottle;
+
+/* limits JSON: {"max_context_tokens","max_vram_mb","max_agent_slots",
+ *               "max_spend_micros","spend_window_secs"} (all required) */
+UltronThrottle *ultron_throttle_new(const uint8_t *limits_json, size_t limits_len,
+                                    uint8_t **error_out, size_t *error_len);
+void ultron_throttle_free(UltronThrottle *throttle);
+/* agent: UTF-8 name. out: {"lease": n, "agent", "generation"}. Registering
+ * the same agent again supersedes its earlier lease. */
+int32_t ultron_throttle_register_agent(const UltronThrottle *throttle,
+                                       const uint8_t *agent, size_t agent_len,
+                                       uint8_t **out, size_t *out_len);
+/* {"lease","request_key","amounts":{"context_tokens","vram_mb",
+ *  "agent_slots","spend_micros"}} -> {"reservation": n}. All or nothing. */
+int32_t ultron_throttle_reserve(const UltronThrottle *throttle,
+                                const uint8_t *request_json, size_t request_len,
+                                uint8_t **out, size_t *out_len);
+/* {"lease","reservation","actual_spend_micros"} -> {"circuit_open": bool}.
+ * Spending more than reserved, or past the window limit, opens the
+ * circuit breaker: further reservations fail until the owner resets it. */
+int32_t ultron_throttle_settle(const UltronThrottle *throttle,
+                               const uint8_t *request_json, size_t request_len,
+                               uint8_t **out, size_t *out_len);
+/* {"lease","reservation"}: release without spending. */
+int32_t ultron_throttle_release(const UltronThrottle *throttle,
+                                const uint8_t *request_json, size_t request_len,
+                                uint8_t **out, size_t *out_len);
+/* Supervisor: the task holding `lease` ended; free what it held. */
+int32_t ultron_throttle_reclaim(const UltronThrottle *throttle, uint64_t lease,
+                                uint8_t **out, size_t *out_len);
+/* out: {"context_tokens","vram_mb","agent_slots","reserved_spend_micros",
+ *       "window_spend_micros","circuit_open","active_reservations"} */
+int32_t ultron_throttle_usage(const UltronThrottle *throttle,
+                              uint8_t **out, size_t *out_len);
+/* Owner action (gate it behind owner authentication in the app). */
+int32_t ultron_throttle_reset_circuit(const UltronThrottle *throttle);
+
+/* ---- Cortex: Human Reconsideration Protocol ----------------------------
+ * ULTRON may challenge an instruction at most 3 times. Verified facts must
+ * quote a ledger entry verbatim; inferences must cite ledger entries;
+ * uncertainty is stated as such. The owner decides. Carrying out a
+ * "proceed" still needs the owner's token and goes through Sentinel: the
+ * debate grants no authority. Protocol errors return ULTRON_INVALID_ARGUMENT
+ * with a code ("quote_not_in_source", "debate_closed", ...). */
+typedef struct UltronDeliberation UltronDeliberation;
+
+/* proposal JSON: {"proposal_id","subject","tool","action"}. Returns null on
+ * failure. out (free it either way): on success {"classification": {...},
+ * "classification_source": "src-1"}, on failure the reason. */
+UltronDeliberation *ultron_deliberation_new(const UltronKernel *kernel,
+                                            const uint8_t *proposal_json, size_t proposal_len,
+                                            uint8_t **out, size_t *out_len);
+void ultron_deliberation_free(UltronDeliberation *deliberation);
+/* Evidence the app observed: {"kind": "tool_output"|"observation"|"document",
+ * "content"} -> {"source_id": "src-N"}. Owner statements and classifications
+ * cannot be recorded here. Never let the model write ledger entries. */
+int32_t ultron_deliberation_record(const UltronDeliberation *deliberation,
+                                   const uint8_t *entry_json, size_t entry_len,
+                                   uint8_t **out, size_t *out_len);
+/* concern JSON (usually written by the model): {"summary", "evidence": [
+ *   {"kind":"verified_fact","quote","source_id"} |
+ *   {"kind":"inference","statement","based_on":[ids]} |
+ *   {"kind":"uncertainty","statement"} ]} -> {"text", "challenge": {...}} */
+int32_t ultron_deliberation_challenge(const UltronDeliberation *deliberation,
+                                      const uint8_t *concern_json, size_t concern_len,
+                                      uint8_t **out, size_t *out_len);
+/* {"decision": "proceed"|"cancel", "reason"} -> {"closed": false,
+ * "exchanges": n} or {"closed": true, "outcome": {"final_position",
+ * "exchanges", "closed_by_limit", "transcript"}} */
+int32_t ultron_deliberation_respond(const UltronDeliberation *deliberation,
+                                    const uint8_t *response_json, size_t response_len,
+                                    uint8_t **out, size_t *out_len);
+/* ULTRON stops debating: {"outcome": {...}}. */
+int32_t ultron_deliberation_accept(const UltronDeliberation *deliberation,
+                                   uint8_t **out, size_t *out_len);
+/* Carries out a closed deliberation with the owner's token (wire form).
+ * Codes as for ultron_execute; a cancelled one is ULTRON_DENIED
+ * "cancelled_by_owner". A denied attempt may be retried with another token;
+ * one that ran may not ("already_carried_out"). */
+int32_t ultron_deliberation_carry_out(const UltronKernel *kernel,
+                                      const UltronDeliberation *deliberation,
+                                      const uint8_t *token, size_t token_len,
+                                      const uint8_t *input, size_t input_len,
+                                      uint8_t **out, size_t *out_len);
+
 void ultron_bytes_free(uint8_t *ptr, size_t len);
 
 #ifdef __cplusplus

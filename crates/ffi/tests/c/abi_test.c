@@ -33,6 +33,10 @@ static int out_equals(const uint8_t *out, size_t len, const char *expected) {
     return len == strlen(expected) && memcmp(out, expected, len) == 0;
 }
 
+static int has(const uint8_t *out, size_t len, const char *needle) {
+    return out != NULL && memmem(out, len, needle, strlen(needle)) != NULL;
+}
+
 int main(void) {
     const char *v = ultron_version();
     CHECK(v != NULL && strncmp(v, "ULTRON AI 4.1", 13) == 0);
@@ -129,6 +133,73 @@ int main(void) {
     CHECK(memmem(out, out_len, "\"outcome\":\"mate\"", 16) != NULL);
     CHECK(memmem(out, out_len, "\"moves\":2", 9) != NULL);
     ultron_bytes_free(out, out_len);
+
+    /* Throttle: a hard spend cap with an all-or-nothing reservation. */
+    const char *limits = "{\"max_context_tokens\":1000,\"max_vram_mb\":0,\"max_agent_slots\":1,"
+                         "\"max_spend_micros\":500,\"spend_window_secs\":60}";
+    UltronThrottle *t = ultron_throttle_new((const uint8_t *)limits, strlen(limits), &err, &err_len);
+    CHECK(t != NULL);
+    if (t) {
+        CHECK(ultron_throttle_register_agent(t, (const uint8_t *)"jarvis", 6, &out, &out_len) == ULTRON_OK);
+        CHECK(has(out, out_len, "\"lease\":1"));
+        ultron_bytes_free(out, out_len);
+        const char *r1 = "{\"lease\":1,\"request_key\":1,\"amounts\":{\"spend_micros\":400}}";
+        const char *r2 = "{\"lease\":1,\"request_key\":2,\"amounts\":{\"spend_micros\":400}}";
+        CHECK(ultron_throttle_reserve(t, (const uint8_t *)r1, strlen(r1), &out, &out_len) == ULTRON_OK);
+        ultron_bytes_free(out, out_len);
+        CHECK(ultron_throttle_reserve(t, (const uint8_t *)r2, strlen(r2), &out, &out_len) == ULTRON_LIMIT_EXCEEDED);
+        CHECK(out_equals(out, out_len, "spend_exhausted"));
+        ultron_bytes_free(out, out_len);
+        const char *rel = "{\"lease\":1,\"reservation\":1}";
+        CHECK(ultron_throttle_release(t, (const uint8_t *)rel, strlen(rel), &out, &out_len) == ULTRON_OK);
+        ultron_bytes_free(out, out_len);
+        const char *st = "{\"lease\":1,\"reservation\":1,\"actual_spend_micros\":1}";
+        CHECK(ultron_throttle_settle(t, (const uint8_t *)st, strlen(st), &out, &out_len) == ULTRON_DENIED);
+        ultron_bytes_free(out, out_len);
+        CHECK(ultron_throttle_usage(t, &out, &out_len) == ULTRON_OK);
+        CHECK(has(out, out_len, "\"active_reservations\":0"));
+        ultron_bytes_free(out, out_len);
+        CHECK(ultron_throttle_reset_circuit(t) == ULTRON_OK);
+        CHECK(ultron_throttle_reclaim(t, 1, &out, &out_len) == ULTRON_OK);
+        ultron_bytes_free(out, out_len);
+    }
+    ultron_throttle_free(t);
+    ultron_throttle_free(NULL);
+
+    /* Cortex: challenge with evidence, the owner cancels, nothing runs. */
+    const char *prop = "{\"proposal_id\":\"p1\",\"subject\":\"jarvis\",\"tool\":\"echo.tool\","
+                       "\"action\":{\"kind\":\"file_delete\",\"path\":\"/w/a.txt\"}}";
+    UltronDeliberation *d = ultron_deliberation_new(k, (const uint8_t *)prop, strlen(prop), &out, &out_len);
+    CHECK(d != NULL);
+    CHECK(has(out, out_len, "\"classification_source\":\"src-1\""));
+    ultron_bytes_free(out, out_len);
+    if (d) {
+        const char *ev = "{\"kind\":\"observation\",\"content\":\"a.txt was edited today\"}";
+        CHECK(ultron_deliberation_record(d, (const uint8_t *)ev, strlen(ev), &out, &out_len) == ULTRON_OK);
+        CHECK(out_equals(out, out_len, "{\"source_id\":\"src-2\"}"));
+        ultron_bytes_free(out, out_len);
+        const char *fake = "{\"summary\":\"x\",\"evidence\":[{\"kind\":\"verified_fact\","
+                           "\"quote\":\"edited last year\",\"source_id\":\"src-2\"}]}";
+        CHECK(ultron_deliberation_challenge(d, (const uint8_t *)fake, strlen(fake), &out, &out_len) == ULTRON_INVALID_ARGUMENT);
+        CHECK(out_equals(out, out_len, "quote_not_in_source"));
+        ultron_bytes_free(out, out_len);
+        const char *real = "{\"summary\":\"It was edited today.\",\"evidence\":[{\"kind\":\"verified_fact\","
+                           "\"quote\":\"edited today\",\"source_id\":\"src-2\"}]}";
+        CHECK(ultron_deliberation_challenge(d, (const uint8_t *)real, strlen(real), &out, &out_len) == ULTRON_OK);
+        ultron_bytes_free(out, out_len);
+        const char *cancel = "{\"decision\":\"cancel\",\"reason\":\"keep it\"}";
+        CHECK(ultron_deliberation_respond(d, (const uint8_t *)cancel, strlen(cancel), &out, &out_len) == ULTRON_OK);
+        CHECK(has(out, out_len, "\"final_position\":\"cancel\""));
+        ultron_bytes_free(out, out_len);
+        CHECK(ultron_deliberation_accept(d, &out, &out_len) == ULTRON_OK);
+        ultron_bytes_free(out, out_len);
+        CHECK(ultron_deliberation_carry_out(k, d, (const uint8_t *)"x", 1, NULL, 0, &out, &out_len) == ULTRON_DENIED);
+        CHECK(out_equals(out, out_len, "cancelled_by_owner"));
+        ultron_bytes_free(out, out_len);
+        CHECK(calls == 1);
+    }
+    ultron_deliberation_free(d);
+    ultron_deliberation_free(NULL);
 
     ultron_kernel_free(k);
     ultron_kernel_free(NULL);

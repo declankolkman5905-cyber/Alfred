@@ -25,11 +25,13 @@ use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 use ultron_chess::{solve_mate, MateMethod, MateOutcome, Position};
 use ultron_kernel::aegis::{Aegis, AuthorizationRequest};
 use ultron_kernel::clock::SystemClock;
+use ultron_kernel::cortex::Cortex;
 use ultron_kernel::hex;
 use ultron_kernel::keystone::{
     CapabilityToken, KeyRegistry, Keystone, KeystoneConfig, MandatoryPolicy, OwnerSigningKey,
@@ -42,6 +44,12 @@ use ultron_kernel::sentinel::{
 };
 use ultron_kernel::stratosphere::{Classification, StratospherePolicy, Tier};
 use zeroize::Zeroizing;
+
+mod cortex_abi;
+mod throttle_abi;
+
+pub use cortex_abi::*;
+pub use throttle_abi::*;
 
 /// Success; `out` holds the result.
 pub const ULTRON_OK: i32 = 0;
@@ -127,9 +135,10 @@ struct IssueRequest {
 
 /// A kernel instance: Keystone, Aegis and Sentinel wired together.
 pub struct UltronKernel {
-    sentinel: Sentinel,
+    sentinel: Arc<Sentinel>,
     keystone: Arc<Keystone>,
     policy: StratospherePolicy,
+    cortex: Cortex,
 }
 
 impl fmt::Debug for UltronKernel {
@@ -143,6 +152,31 @@ pub type Reply = (i32, Vec<u8>);
 
 fn text(code: i32, s: impl Into<String>) -> Reply {
     (code, s.into().into_bytes())
+}
+
+fn ok_json(v: serde_json::Value) -> Reply {
+    (ULTRON_OK, v.to_string().into_bytes())
+}
+
+/// Parses strict JSON within the size limit.
+fn parse<T: DeserializeOwned>(json: &[u8]) -> Option<T> {
+    if json.len() > MAX_JSON_BYTES {
+        return None;
+    }
+    serde_json::from_slice(json).ok()
+}
+
+fn classification_json(c: &Classification) -> serde_json::Value {
+    match c {
+        Classification::Classified {
+            tier,
+            reversibility,
+            reasons,
+        } => {
+            json!({"classified": true, "tier": tier, "reversibility": reversibility, "reasons": reasons})
+        }
+        Classification::Unknown { reason } => json!({"classified": false, "reason": reason}),
+    }
 }
 
 impl UltronKernel {
@@ -187,8 +221,10 @@ impl UltronKernel {
                 .map_err(|e| format!("invalid policy: {e}"))?,
         );
         let timeout = cfg.pdp_timeout_ms.saturating_mul(1_000_000);
-        let sentinel = Sentinel::with_local_aegis(aegis, Arc::new(SystemClock::new()), timeout)
-            .map_err(|e| format!("cannot start Sentinel: {e}"))?;
+        let sentinel = Arc::new(
+            Sentinel::with_local_aegis(aegis, Arc::new(SystemClock::new()), timeout)
+                .map_err(|e| format!("cannot start Sentinel: {e}"))?,
+        );
         if cfg.builtin_file_tools {
             let reg = |name: &str, tool: Arc<dyn Tool>| {
                 sentinel
@@ -204,10 +240,14 @@ impl UltronKernel {
             reg("files.write", Arc::new(FileWriteTool))?;
             reg("files.delete", Arc::new(FileDeleteTool))?;
         }
+        // Cortex shares Aegis's policy (so previews match decisions) and
+        // carries out through the same Sentinel as `execute`.
+        let cortex = Cortex::new(policy.clone(), Arc::clone(&sentinel));
         Ok(Self {
             sentinel,
             keystone,
             policy,
+            cortex,
         })
     }
 
@@ -246,20 +286,10 @@ impl UltronKernel {
 
     /// Classification preview (authorizes nothing).
     pub fn classify(&self, action: &[u8]) -> Reply {
-        let Ok(action) = serde_json::from_slice::<Action>(action) else {
+        let Some(action) = parse::<Action>(action) else {
             return text(ULTRON_INVALID_ARGUMENT, "malformed_action");
         };
-        let v = match self.policy.classify(&action) {
-            Classification::Classified {
-                tier,
-                reversibility,
-                reasons,
-            } => {
-                json!({"classified": true, "tier": tier, "reversibility": reversibility, "reasons": reasons})
-            }
-            Classification::Unknown { reason } => json!({"classified": false, "reason": reason}),
-        };
-        (ULTRON_OK, v.to_string().into_bytes())
+        ok_json(classification_json(&self.policy.classify(&action)))
     }
 
     /// Revokes a token (given in wire form) before it expires.

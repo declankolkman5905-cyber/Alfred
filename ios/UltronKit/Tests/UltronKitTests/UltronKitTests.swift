@@ -156,3 +156,80 @@ func makeKernel(_ seed: [UInt8], root: String = "/w", builtin: Bool = false) thr
     #expect(FileManager.default.contents(atPath: canonical + "/a.txt") == Data("x".utf8))
 }
 #endif
+
+struct NoOwner: SeedProvider {
+    func withSeed<T>(reason: String, _ body: ([UInt8]) throws -> T) throws -> T {
+        throw UltronError.denied(reason: "owner_not_authenticated")
+    }
+}
+
+@Test func throttleCapsSpendAndOnlyTheOwnerResetsTheBreaker() throws {
+    let t = try UltronThrottle(limits: ThrottleLimits(maxContextTokens: 100_000, maxAgentSlots: 2,
+                                                      maxSpendMicros: 1_000_000, spendWindowSecs: 3_600))
+    let lease = try t.registerAgent("jarvis")
+    let r1 = try t.reserve(lease: lease, requestKey: 1, amounts: ResourceAmounts(contextTokens: 4_000, spendMicros: 600_000))
+    #expect(throws: UltronError.limitExceeded(reason: "spend_exhausted")) {
+        try t.reserve(lease: lease, requestKey: 2, amounts: ResourceAmounts(spendMicros: 600_000))
+    }
+    #expect(try t.usage().reservedSpendMicros == 600_000)
+    // The call cost more than reserved: the breaker opens.
+    #expect(try t.settle(lease: lease, reservation: r1, actualSpendMicros: 700_000))
+    #expect(throws: UltronError.limitExceeded(reason: "circuit_open")) {
+        try t.reserve(lease: lease, requestKey: 3, amounts: ResourceAmounts(spendMicros: 1))
+    }
+    #expect(throws: UltronError.denied(reason: "owner_not_authenticated")) { try t.resetCircuit(owner: NoOwner()) }
+    #expect(try t.usage().circuitOpen)
+    try t.resetCircuit(owner: InMemorySeeds(seed: try Ultron.generateSeed()))
+    let r4 = try t.reserve(lease: lease, requestKey: 4, amounts: ResourceAmounts(spendMicros: 100_000))
+    try t.release(lease: lease, reservation: r4)
+    #expect(throws: UltronError.denied(reason: "already_released")) { try t.release(lease: lease, reservation: r4) }
+    do {
+        _ = try UltronThrottle(limits: ThrottleLimits(maxContextTokens: 1, maxAgentSlots: 1, maxSpendMicros: 1, spendWindowSecs: 0))
+        Issue.record("a zero spend window must be rejected")
+    } catch UltronError.configuration(let message) {
+        #expect(message.contains("spend_window_secs"))
+    }
+}
+
+@Test func jarvisPushesBackWithRealEvidenceAndTheOwnerDecides() throws {
+    let seed = try Ultron.generateSeed()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ultronkit-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let root = try #require(canonicalFilePath(dir))
+    let path = root + "/taxes.txt"
+    try Data("2025 return, only copy".utf8).write(to: URL(fileURLWithPath: path))
+    let kernel = try makeKernel(seed, root: root, builtin: true)
+    let delete = Action.fileDelete(path: path)
+
+    let d = try kernel.deliberate(Proposal(tool: "files.delete", action: delete))
+    #expect(d.classification.tier == .t2 && d.classificationSource == "src-1")
+    let src = try d.record(.toolOutput, "taxes.txt: 2025 return, only copy")
+    #expect(throws: UltronError.invalidArgument("quote_not_in_source")) {
+        try d.challenge(Concern(summary: "x", evidence: [.verifiedFact(quote: "three backups", sourceId: src)]))
+    }
+    let text = try d.challenge(Concern(summary: "This deletes the only copy of your tax return.", evidence: [
+        .verifiedFact(quote: "only copy", sourceId: src),
+        .uncertainty(statement: "You may have a backup I cannot see."),
+    ]))
+    #expect(text.contains("only copy") && text.contains("backup"))
+    #expect(try d.respond(proceed: true, reason: "I have it on paper") == nil)
+    let outcome = try d.accept()
+    #expect(outcome.proceeds && outcome.exchanges == 1)
+    let token = try OwnerApproval(seeds: InMemorySeeds(seed: seed))
+        .approve([ApprovalItem(tool: "files.delete", action: delete, ceiling: .t2)], reason: "Delete taxes.txt")[0]
+    try d.carryOut(token: token)
+    #expect(!FileManager.default.fileExists(atPath: path))
+    #expect(throws: UltronError.denied(reason: "already_carried_out")) { try d.carryOut(token: token) }
+
+    // The owner can also say no; then nothing runs, whatever the token.
+    try Data("again".utf8).write(to: URL(fileURLWithPath: path))
+    let d2 = try kernel.deliberate(Proposal(tool: "files.delete", action: delete))
+    _ = try d2.challenge(Concern(summary: "Are you sure?"))
+    let cancelled = try #require(try d2.respond(proceed: false, reason: "Keep it"))
+    #expect(!cancelled.proceeds)
+    let token2 = try OwnerApproval(seeds: InMemorySeeds(seed: seed))
+        .approve([ApprovalItem(tool: "files.delete", action: delete, ceiling: .t2)], reason: "Delete taxes.txt")[0]
+    #expect(throws: UltronError.denied(reason: "cancelled_by_owner")) { try d2.carryOut(token: token2) }
+    #expect(FileManager.default.fileExists(atPath: path))
+}

@@ -10,7 +10,9 @@ public enum UltronError: Error, Equatable, Sendable {
     case toolFailed(String)
     case invalidArgument(String)
     case alreadyExists
-    case limitExceeded
+    /// A hard limit refused: `reason` is a code such as `spend_exhausted`
+    /// or `circuit_open`.
+    case limitExceeded(reason: String)
     case configuration(String)
     case internalError(String)
 }
@@ -44,7 +46,7 @@ func check(_ code: Int32, _ data: Data) throws -> Data {
     case ULTRON_TOOL_FAILED: throw UltronError.toolFailed(text)
     case ULTRON_INVALID_ARGUMENT: throw UltronError.invalidArgument(text)
     case ULTRON_ALREADY_EXISTS: throw UltronError.alreadyExists
-    case ULTRON_LIMIT_EXCEEDED: throw UltronError.limitExceeded
+    case ULTRON_LIMIT_EXCEEDED: throw UltronError.limitExceeded(reason: text)
     default: throw UltronError.internalError("code \(code): \(text)")
     }
 }
@@ -78,7 +80,7 @@ private let trampoline: UltronToolFn = { context, invPtr, invLen, inPtr, inLen, 
 /// The ULTRON kernel: Keystone (tokens), Aegis (decisions) and Sentinel
 /// (enforcement), running in Rust inside the app.
 public final class UltronKernel: @unchecked Sendable {
-    private let handle: OpaquePointer
+    let handle: OpaquePointer
     private var tools: [ToolBox] = []
     private let lock = NSLock()
 
