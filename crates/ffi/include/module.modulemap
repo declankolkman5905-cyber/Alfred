@@ -1,0 +1,5 @@
+module UltronFFI {
+    header "ultron.h"
+    link "ultron_ffi"
+    export *
+}

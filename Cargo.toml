@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kernel"]
+members = ["crates/kernel", "crates/chess", "crates/ffi"]
 
 [workspace.package]
 version = "4.1.0"
@@ -15,3 +15,8 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+# The chess search is CPU-bound; optimize it even in test builds so the
+# move-generator (perft) and mate-search tests run in seconds.
+[profile.dev.package.ultron-chess]
+opt-level = 3
