@@ -18,6 +18,11 @@ fi
 ok "Processor" "$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
 mem=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
 ok "Memory" "$((mem / 1073741824)) GB"
+gpu_info=$(system_profiler SPDisplaysDataType 2>/dev/null)
+gpu=$(printf '%s\n' "$gpu_info" | awk -F': ' '/Chipset Model/ {print $2; exit}')
+metal=$(printf '%s\n' "$gpu_info" | awk -F': ' '/Metal/ {print $2; exit}')
+if [ -n "$gpu" ]; then ok "GPU" "$gpu${metal:+, $metal} (not required: ULTRON runs on the CPU)"
+else note "GPU" "none found (not required: ULTRON runs on the CPU)"; fi
 free_kb=$(df -k "$ROOT" | awk 'NR==2 {print $4}')
 if [ "$free_kb" -lt 5242880 ]; then
   bad "Free disk" "$((free_kb / 1048576)) GB (need about 5 GB for builds)"

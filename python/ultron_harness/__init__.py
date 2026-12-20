@@ -26,8 +26,8 @@ from .contracts import (
     parse_action,
     parse_resource,
 )
+from .executor import Kernel
 from .native import (
-    Kernel,
     NativeKernelUnavailable,
     canonical_resource_native,
     chess_solve,
