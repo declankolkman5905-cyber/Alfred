@@ -233,3 +233,9 @@ struct NoOwner: SeedProvider {
     #expect(throws: UltronError.denied(reason: "cancelled_by_owner")) { try d2.carryOut(token: token2) }
     #expect(FileManager.default.fileExists(atPath: path))
 }
+
+@Test func screenFramesReadThroughTheKernel() {
+    let frames = ScreenFrames(container: URL(fileURLWithPath: "/private/var/group", isDirectory: true),
+                              latestFrameRelativePath: "screen/latest.jpg")
+    #expect(frames.readLatestFrame == .fileRead(path: "/private/var/group/screen/latest.jpg"))
+}

@@ -81,22 +81,31 @@ struct Entry {
     no_mate_upto: u8,
 }
 
+/// Most transposition-table entries kept. The table is only a cache, so a
+/// full table costs speed, never correctness; the cap keeps a large node
+/// budget from exhausting memory (on iPhone the system ends apps that do).
+/// 6M entries stays below the table's resize to 2^24 buckets: roughly
+/// 150 MB at most.
+pub const MAX_TABLE_ENTRIES: usize = 6_000_000;
+
 struct Search {
     checks_only: bool,
     budget: u64,
     nodes: u64,
     exhausted: bool,
     tt: HashMap<u64, Entry>,
+    max_entries: usize,
 }
 
 impl Search {
-    fn new(checks_only: bool, budget: u64) -> Self {
+    fn new(checks_only: bool, budget: u64, max_entries: usize) -> Self {
         Self {
             checks_only,
             budget,
             nodes: 0,
             exhausted: false,
             tt: HashMap::new(),
+            max_entries,
         }
     }
 
@@ -162,17 +171,27 @@ impl Search {
             }
         }
         if !self.exhausted {
-            let e = self.tt.entry(key).or_default();
-            e.no_mate_upto = e.no_mate_upto.max(n);
+            if let Some(e) = self.slot(key) {
+                e.no_mate_upto = e.no_mate_upto.max(n);
+            }
         }
         None
     }
 
+    /// The entry for `key`, unless the table is full and `key` is new.
+    fn slot(&mut self, key: u64) -> Option<&mut Entry> {
+        if self.tt.len() >= self.max_entries && !self.tt.contains_key(&key) {
+            return None;
+        }
+        Some(self.tt.entry(key).or_default())
+    }
+
     fn store_mate(&mut self, key: u64, n: u8, m: Move) {
-        let e = self.tt.entry(key).or_default();
-        if e.mate_in == 0 || n < e.mate_in {
-            e.mate_in = n;
-            e.best = Some(m);
+        if let Some(e) = self.slot(key) {
+            if e.mate_in == 0 || n < e.mate_in {
+                e.mate_in = n;
+                e.best = Some(m);
+            }
         }
     }
 
@@ -231,6 +250,10 @@ fn render(root: &Position, line: &[Move]) -> (Vec<String>, Vec<String>) {
 /// Looks for a forced mate for the side to move in at most `max_moves`
 /// moves, visiting at most about `node_budget` positions per search phase.
 pub fn solve_mate(root: &Position, max_moves: u8, node_budget: u64) -> MateReport {
+    solve(root, max_moves, node_budget, MAX_TABLE_ENTRIES)
+}
+
+fn solve(root: &Position, max_moves: u8, node_budget: u64, max_entries: usize) -> MateReport {
     let max_moves = max_moves.clamp(1, MAX_MATE_MOVES);
     let report = |outcome, line: &[Move], nodes| {
         let (line_uci, line_san) = render(root, line);
@@ -256,7 +279,7 @@ pub fn solve_mate(root: &Position, max_moves: u8, node_budget: u64) -> MateRepor
         };
         return report(outcome, &[], 0);
     }
-    let mut full = Search::new(false, node_budget);
+    let mut full = Search::new(false, node_budget, max_entries);
     for n in 1..=max_moves {
         if full.mates_in(root, n).is_some() {
             full.budget = full.budget.saturating_add(node_budget);
@@ -269,7 +292,7 @@ pub fn solve_mate(root: &Position, max_moves: u8, node_budget: u64) -> MateRepor
             return report(outcome, &line, full.nodes);
         }
         if full.exhausted {
-            let mut forcing = Search::new(true, node_budget);
+            let mut forcing = Search::new(true, node_budget, max_entries);
             for k in n..=max_moves {
                 if forcing.mates_in(root, k).is_some() {
                     forcing.budget = forcing.budget.saturating_add(node_budget);
@@ -293,4 +316,33 @@ pub fn solve_mate(root: &Position, max_moves: u8, node_budget: u64) -> MateRepor
         }
     }
     report(MateOutcome::NoMate { within: max_moves }, &[], full.nodes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_table_costs_speed_not_correctness() {
+        for (fen, n) in [
+            ("k7/8/2K5/8/8/8/8/7R w - - 0 1", 3u8),
+            ("8/8/8/8/8/8/1k6/3K3R w - - 0 1", 5),
+            ("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", 3),
+            ("8/8/8/3k4/8/8/8/R3K3 w - - 0 1", 3),
+        ] {
+            let p = Position::from_fen(fen).unwrap();
+            let roomy = solve(&p, n, 50_000_000, MAX_TABLE_ENTRIES);
+            let tiny = solve(&p, n, 50_000_000, 16);
+            assert_eq!(roomy.outcome, tiny.outcome, "{fen}");
+            assert_eq!(roomy.line_uci.len(), tiny.line_uci.len(), "{fen}");
+        }
+    }
+
+    #[test]
+    fn the_table_never_grows_past_its_cap() {
+        let p = Position::from_fen("8/8/8/8/8/8/1k6/3K3R w - - 0 1").unwrap();
+        let mut s = Search::new(false, 50_000_000, 16);
+        assert!(s.mates_in(&p, 5).is_some());
+        assert!(s.tt.len() <= 16, "{}", s.tt.len());
+    }
 }

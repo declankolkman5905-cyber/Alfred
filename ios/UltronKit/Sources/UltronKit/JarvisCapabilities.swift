@@ -20,18 +20,19 @@ public func canonicalFilePath(_ url: URL) -> String? {
 public struct ScreenFrames: Sendable {
     public static let defaultAppGroup = "group.com.myjarvis.app"
     public let container: URL
-    /// Path of the newest frame relative to the container. Must match what
-    /// the broadcast extension writes (check its SampleHandler).
+    /// Path of the newest frame relative to the container. It must match
+    /// what the Jarvis broadcast extension's SampleHandler writes; that name
+    /// could not be read from the compiled IPA, so there is no default.
     public let latestFrameRelativePath: String
 
-    public init(container: URL, latestFrameRelativePath: String = "frames/latest.jpg") {
+    public init(container: URL, latestFrameRelativePath: String) {
         self.container = container
         self.latestFrameRelativePath = latestFrameRelativePath
     }
 
     /// The App Group container on device, or nil if the entitlement is missing.
     public static func shared(appGroup: String = defaultAppGroup,
-                              latestFrameRelativePath: String = "frames/latest.jpg") -> ScreenFrames? {
+                              latestFrameRelativePath: String) -> ScreenFrames? {
         guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup),
               let path = canonicalFilePath(url) else { return nil }
         return ScreenFrames(container: URL(fileURLWithPath: path, isDirectory: true),
@@ -57,7 +58,7 @@ public enum ChessVision {
 
     /// Validates the model's reply and runs the forced-mate search.
     public static func solve(modelReply: String, maxMoves: UInt8 = 5,
-                             nodeBudget: UInt64 = 50_000_000) throws -> MateResult {
+                             nodeBudget: UInt64 = 2_000_000) throws -> MateResult {
         let line = modelReply.split(whereSeparator: \.isNewline).first.map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
         guard !line.isEmpty, line != "UNREADABLE" else {

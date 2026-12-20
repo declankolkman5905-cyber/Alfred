@@ -167,7 +167,11 @@ public enum Ultron {
     }
 
     /// Forced-mate search for a position read from the screen (FEN).
-    public static func solveMate(fen: String, maxMoves: UInt8 = 5, nodeBudget: UInt64 = 50_000_000) throws -> MateResult {
+    /// Runs synchronously: call it off the main thread. The default budget
+    /// (2M positions) takes about 15 s at worst on an M1-class chip and
+    /// reports `unknown` rather than guessing when it runs out; memory is
+    /// capped at roughly 150 MB whatever the budget.
+    public static func solveMate(fen: String, maxMoves: UInt8 = 5, nodeBudget: UInt64 = 2_000_000) throws -> MateResult {
         let f = Data(fen.utf8)
         let (code, data) = callOut { out, outLen in withBytes(f) { ultron_chess_solve($0, $1, maxMoves, nodeBudget, out, outLen) } }
         return try JSONDecoder().decode(MateResult.self, from: try check(code, data))

@@ -209,6 +209,26 @@ fn solver_agrees_with_brute_force() {
 }
 
 #[test]
+fn solver_agrees_with_brute_force_in_crowded_positions() {
+    for fen in [
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+        "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+        "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2",
+    ] {
+        let p = pos(fen);
+        for n in 1..=2u8 {
+            let fast = matches!(
+                solve_mate(&p, n, 50_000_000).outcome,
+                MateOutcome::Mate { moves, .. } if moves <= n
+            );
+            assert_eq!(fast, brute_mates_in(&p, n), "{fen} mate in {n}");
+        }
+    }
+}
+
+#[test]
 fn mate_in_five() {
     // King and rook against king, found by scanning positions with the
     // solver: 1. Rh3 Kb1 2. Rb3+ Ka1 3. Kd2 Ka2 4. Kc2 Ka1 5. Ra3# (or an
