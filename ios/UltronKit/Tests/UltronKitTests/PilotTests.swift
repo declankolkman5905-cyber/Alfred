@@ -58,19 +58,25 @@ struct PilotFailure: Error {}
 let pilotNow = Date(timeIntervalSince1970: 1_800_000_000)
 
 /// A run whose model returns `replies(callNumber)`; every dependency is a fake, and no sleep is real.
-/// Every frame is captured `frameAge` seconds before `pilotNow`; the clock reads `pilotNow + rec.clock`.
-/// `frameError(n)` makes frame call n throw; `onConfirm`, `performError` and `sleepError` are hooks.
+/// The clock reads `pilotNow + rec.clock`. Frames move with it, as on a live share: frame call n is
+/// captured `frameAge` seconds before the clock's reading at that call, or, when `frameTime(n)` is not
+/// nil, `frameAge` seconds before `pilotNow + frameTime(n)` (a share that stopped sending new frames).
+/// `frameError(n)` makes frame call n throw; `onConfirm`, `onSleep`, `performError` and `sleepError` are hooks.
 func makePilotRun(_ rec: PilotRecorder, maxSteps: Int = 20, frameAge: TimeInterval = 1,
                   confirm: Bool = true, stopOnDecide: Bool = false,
+                  frameTime: @escaping @Sendable (Int) -> TimeInterval? = { _ in nil },
                   frameError: @escaping @Sendable (Int) -> Error? = { _ in nil },
                   onConfirm: @escaping @Sendable () -> Void = {},
+                  onSleep: @escaping @Sendable () -> Void = {},
                   performError: Error? = nil, sleepError: Error? = nil,
                   replies: @escaping @Sendable (Int) throws -> String) -> PilotRun {
     PilotRun(goal: "turn on dark mode", dependencies: PilotDependencies(
         frame: {
-            if let error = frameError(rec.framed()) { throw error }
+            let n = rec.framed()
+            if let error = frameError(n) { throw error }
+            let taken = frameTime(n) ?? rec.clock
             return PilotFrame(jpeg: Data([0xFF, 0xD8]), width: pilotW, height: pilotH,
-                              capturedAt: pilotNow.addingTimeInterval(-frameAge))
+                              capturedAt: pilotNow.addingTimeInterval(taken - frameAge))
         },
         decide: { _, _, history in
             let n = rec.decided(history)
@@ -85,6 +91,7 @@ func makePilotRun(_ rec: PilotRecorder, maxSteps: Int = 20, frameAge: TimeInterv
         now: { pilotNow.addingTimeInterval(rec.clock) },
         sleep: {
             rec.sleep($0)
+            onSleep()
             if let sleepError { throw sleepError }
         },
         isStopped: { rec.stopped },
@@ -454,7 +461,7 @@ func makePilotRun(_ rec: PilotRecorder, maxSteps: Int = 20, frameAge: TimeInterv
 @Test func pilotRechecksTheFrameRightBeforePerform() async {
     // The owner takes 30 s to confirm and no newer frame arrives: nothing is performed.
     let rec = PilotRecorder()
-    let run = makePilotRun(rec, onConfirm: { rec.clock += 30 }) { _ in
+    let run = makePilotRun(rec, frameTime: { _ in 0 }, onConfirm: { rec.clock += 30 }) { _ in
         pilotReply("point", x: 1, y: 1, text: "Tap Buy")
     }
     #expect(await run.run() == .failed(reason: "screen sharing stopped"))
@@ -523,4 +530,92 @@ func makePilotRun(_ rec: PilotRecorder, maxSteps: Int = 20, frameAge: TimeInterv
     let run = makePilotRun(slept, sleepError: CancellationError()) { _ in throw PilotFailure() }
     #expect(await run.run() == .stopped)
     #expect(slept.histories.count == 1 && slept.sleeps == [1] && slept.logs.map(\.decision) == [.stopped])
+}
+
+// MARK: - Second review fixes
+
+@Test func pilotRefusesAStepWhoseDecisionFrameIsTooOld() async {
+    // Confirming takes 121 s while fresh frames keep arriving: sharing is live, but the frame the model
+    // decided on is 122 s old, so nothing is performed.
+    let rec = PilotRecorder()
+    let run = makePilotRun(rec, onConfirm: { rec.clock += 121 }) { _ in
+        pilotReply("point", x: 1, y: 1, text: "Tap Buy")
+    }
+    let reason = "the screen may have changed while waiting; start again"
+    #expect(await run.run() == .failed(reason: reason))
+    #expect(rec.confirms.count == 1 && rec.performed.isEmpty && rec.frames == 2)
+    #expect(rec.logs.map(\.decision) == [.failed] && rec.logs.first?.reason == reason)
+
+    // Confirming takes 30 s with fresh frames: the step is performed.
+    let quick = PilotRecorder()
+    let quickRun = makePilotRun(quick, onConfirm: { quick.clock += 30 }) { n in
+        [pilotReply("point", x: 1, y: 1, text: "Tap Buy"), pilotReply("done", text: "ok")][n - 1]
+    }
+    #expect(await quickRun.run() == .done(summary: "ok"))
+    #expect(quick.performed == [.point(x: 1, y: 1, text: "Tap Buy", region: "near the top left")])
+
+    // Exactly 120 s from capture to perform is still allowed.
+    let edge = PilotRecorder()
+    let edgeRun = makePilotRun(edge, onConfirm: { edge.clock += 119 }) { n in
+        [pilotReply("run_shortcut", text: "Night"), pilotReply("done", text: "ok")][n - 1]
+    }
+    #expect(await edgeRun.run() == .done(summary: "ok"))
+    #expect(edge.performed == [.runShortcut(name: "Night")])
+}
+
+@Test func pilotCatchesHiddenAndLookAlikeLetters() throws {
+    let invisible = "the text contains invisible characters"
+    #expect(refusal(pilotReply("point", x: 1, y: 1, text: "Tap De\u{034F}lete Account"))?.reason == invisible)
+    #expect(refusal(pilotReply("point", x: 1, y: 1, text: "De\u{FE0F}lete"))?.reason == invisible)
+    #expect(refusal(pilotReply("point", x: 1, y: 1, text: "De\u{3164}lete"))?.reason == invisible)
+    let mixed = "the text mixes alphabets"
+    #expect(refusal(pilotReply("point", x: 1, y: 1, text: "D\u{0435}lete"))?.reason == mixed)
+    #expect(refusal(pilotReply("point", x: 1, y: 1, text: "Tap \u{0391}pple ID"))?.reason == mixed)
+    // Fullwidth letters and accented look-alikes are read through the normalised copy.
+    for text in ["\u{FF24}\u{FF45}\u{FF4C}\u{FF45}\u{FF54}\u{FF45}", "Tap D\u{0117}lete", "Tap De\u{0301}lete"] {
+        let s = try parsePilot(pilotReply("point", x: 1, y: 1, text: text))
+        #expect(s.risk == .high && s.matchedRules == [.destructiveWords], "\(text.unicodeScalars.map(\.value))")
+    }
+    #expect(refusal(pilotReply("say", text: "Type \u{FF14}\u{FF11}\u{FF11}\u{FF11} 1111 1111 1111"))?.reason
+            .contains("card number") == true)
+    // Words wholly in one alphabet, and accented Latin, still parse.
+    #expect(try parsePilot(pilotReply("say", text: "Откройте Настройки и выберите «Экран и яркость».")).risk == .low)
+    #expect(try parsePilot(pilotReply("say", text: "Πατήστε Ρυθμίσεις")).risk == .low)
+    #expect(try parsePilot(pilotReply("say", text: "Open café menu")).risk == .low)
+    #expect(try parsePilot(pilotReply("say", text: "Откройте Settings")).risk == .low)
+}
+
+@Test func pilotCatchesDigitsGroupedByAnySpaceDashDotOrSlash() {
+    for text in ["Enter verification code 123\u{00A0}456", "code is 123/456"] {
+        #expect(refusal(pilotReply("say", text: text))?.reason.contains("one-time code") == true, "\(text)")
+    }
+    for text in ["Type 4111\u{2007}1111\u{2007}1111\u{2007}1111", "4111\u{2013}1111\u{2013}1111\u{2013}1111"] {
+        #expect(refusal(pilotReply("say", text: text))?.reason.contains("card number") == true, "\(text)")
+    }
+}
+
+@Test func pilotStopDuringAFailedDecideIsNotRetried() async {
+    // decide throws while Stop is pressed: the model is not asked again.
+    let rec = PilotRecorder()
+    let run = makePilotRun(rec, stopOnDecide: true) { _ in throw PilotFailure() }
+    #expect(await run.run() == .stopped)
+    #expect(rec.histories.count == 1 && rec.sleeps.isEmpty)
+    #expect(rec.logs.map(\.decision) == [.stopped])
+
+    // Stop pressed during the one-second pause before the retry.
+    let paused = PilotRecorder()
+    let pausedRun = makePilotRun(paused, onSleep: { paused.stopped = true }) { _ in throw PilotFailure() }
+    #expect(await pausedRun.run() == .stopped)
+    #expect(paused.histories.count == 1 && paused.sleeps == [1] && paused.logs.map(\.decision) == [.stopped])
+}
+
+@Test func pilotWordStemsRaiseRisk() throws {
+    let cases: [(String, PilotRule)] = [
+        ("Tap Request Deletion", .destructiveWords), ("Tap Removal", .destructiveWords),
+        ("Erasing", .destructiveWords), ("Tap Purchases", .paymentWords), ("Tap Subscription", .paymentWords),
+    ]
+    for (text, rule) in cases {
+        let s = try parsePilot(pilotReply("point", x: 1, y: 1, text: text))
+        #expect(s.risk == .high && s.matchedRules == [rule], "\(text)")
+    }
 }

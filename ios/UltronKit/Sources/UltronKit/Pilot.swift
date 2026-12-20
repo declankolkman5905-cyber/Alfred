@@ -52,7 +52,7 @@ public enum PilotRule: String, Sendable, Codable, CaseIterable {
     case shortcut = "shortcut"
     /// The step opens a mailto, tel, sms, facetime or facetime-audio link.
     case contactURL = "contact_url"
-    /// The text mentions paying, buying, ordering or moving money.
+    /// The text mentions paying, buying, subscribing, ordering or moving money.
     case paymentWords = "payment_words"
     /// The text mentions deleting, erasing, removing, resetting or unsubscribing.
     case destructiveWords = "destructive_words"
@@ -194,9 +194,13 @@ public enum PilotReply {
         if text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
             throw refuse("the text contains control characters")
         }
-        if text.unicodeScalars.contains(where: { invisibleCategories.contains($0.properties.generalCategory) }) {
+        // Default-ignorable code points (grapheme joiners, variation selectors, Hangul fillers) render as
+        // nothing even when their category is a mark or a letter.
+        if text.unicodeScalars.contains(where: { invisibleCategories.contains($0.properties.generalCategory)
+                                                 || $0.properties.isDefaultIgnorableCodePoint }) {
             throw refuse("the text contains invisible characters")
         }
+        if PilotRules.mixesAlphabets(text) { throw refuse("the text mixes alphabets") }
         if let sensitive = PilotRules.sensitiveRefusal(text) { throw refuse(sensitive) }
 
         let action: PilotAction
@@ -334,35 +338,62 @@ public enum PilotRules {
         re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
-    // Digits may be grouped by single spaces, hyphens or dots: "4111.1111.1111.1111", "123 456".
-    static let cardNumber = regex(#"(?<!\d)\d(?:[ .-]?\d){12,18}(?!\d)"#)
-    static let shortCode = regex(#"(?<![\p{L}\p{N}])\d(?:[ .-]?\d){3,7}(?![\p{L}\p{N}])"#)
+    /// True when `re` matches the text as written or its normalised copy.
+    private static func matches(_ re: NSRegularExpression, _ texts: [String]) -> Bool {
+        texts.contains { matches(re, $0) }
+    }
+
+    /// The copy of `text` the rules also read, so look-alikes cannot slip past them: NFKC (fullwidth
+    /// letters and digits become ASCII), lowercased, then canonically decomposed so accents become
+    /// separate marks, with every nonspacing mark (Mn) removed.
+    static func normalised(_ text: String) -> String {
+        let folded = text.precomposedStringWithCompatibilityMapping.lowercased().decomposedStringWithCanonicalMapping
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: folded.unicodeScalars.filter { $0.properties.generalCategory != .nonspacingMark })
+        return String(kept)
+    }
+
+    /// A word with a Latin letter and a Cyrillic or Greek letter. Words wholly in one alphabet do not match.
+    static let mixedAlphabets = regex(
+        #"\p{Script=Latin}[\p{L}\p{M}\p{N}]*[\p{Script=Cyrillic}\p{Script=Greek}]"#
+        + #"|[\p{Script=Cyrillic}\p{Script=Greek}][\p{L}\p{M}\p{N}]*\p{Script=Latin}"#)
+
+    /// True when a word of `text`, as written or normalised, mixes Latin letters with Cyrillic or Greek
+    /// ones, as look-alike spellings such as a Cyrillic "е" in "Delete" do.
+    static func mixesAlphabets(_ text: String) -> Bool {
+        matches(mixedAlphabets, [text, normalised(text)])
+    }
+
+    // Digits may be grouped by one space of any width (\p{Zs}: no-break, figure, ideographic), one dash
+    // of any kind (\p{Pd}: hyphen, en dash, em dash), a dot or a slash: "4111–1111–1111–1111", "123/456".
+    static let cardNumber = regex(#"(?<!\d)\d(?:[\p{Zs}\p{Pd}./]?\d){12,18}(?!\d)"#)
+    static let shortCode = regex(#"(?<![\p{L}\p{N}])\d(?:[\p{Zs}\p{Pd}./]?\d){3,7}(?![\p{L}\p{N}])"#)
     static let codeWords = regex(#"\b(?:codes?|otp|verification|verify|passcodes?)\b"#)
     static let captcha = regex(#"captcha"#)
     static let passwordEntry = regex(
         #"\b(?:enter|type|input|fill(?:\s+in)?|provide|paste|key\s+in|read(?:\s+out)?|say|tell|speak)\b[^.!?\n]{0,40}\b(?:passwords?|passcodes?)\b"#)
+    // Stems catch every word form: Deletion, Removal, Erasing, Purchases, Subscription.
     static let paymentWords = regex(
-        #"\b(?:pay|pays|paid|paying|payments?|purchas(?:e|es|ed|ing)|buy|buys|buying|checkout|check\s+out|"#
-        + #"orders?|ordering|transfers?|transferr(?:ed|ing)|send(?:ing)?\s+money)\b"#)
-    static let destructiveWords = regex(
-        #"\b(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|reset(?:s|ting)?|"#
-        + #"unsubscrib(?:e|es|ed|ing))\b"#)
+        #"\b(?:pay|pays|paid|paying|payments?|purchas\w*|subscri\w*|buy|buys|buying|checkout|check\s+out|"#
+        + #"orders?|ordering|transfer\w*|send(?:ing)?\s+money)\b"#)
+    static let destructiveWords = regex(#"\b(?:delet\w*|eras\w*|remov\w*|reset\w*|unsubscri\w*)\b"#)
     static let accountWords = regex(
         #"\b(?:sign(?:s|ed|ing)?[\s-]*(?:out|off)|log(?:s|ged|ging)?[\s-]*out|apple\s*(?:id|account)|"#
         + #"banks?|banking)\b"#)
 
     /// A refusal reason telling the owner to do the step themselves, or nil when the text is not sensitive.
     public static func sensitiveRefusal(_ text: String) -> String? {
-        if matches(cardNumber, text) {
+        let texts = [text, normalised(text)]
+        if matches(cardNumber, texts) {
             return "This step involves a card number. Please do it yourself."
         }
-        if matches(shortCode, text) && matches(codeWords, text) {
+        if matches(shortCode, texts) && matches(codeWords, texts) {
             return "This step involves a one-time code. Please do it yourself."
         }
-        if matches(captcha, text) {
+        if matches(captcha, texts) {
             return "This step asks to solve a CAPTCHA. Please do it yourself."
         }
-        if matches(passwordEntry, text) {
+        if matches(passwordEntry, texts) {
             return "This step asks for a password or passcode. Please do it yourself."
         }
         return nil
@@ -377,9 +408,10 @@ public enum PilotRules {
            PilotReply.contactSchemes.contains(scheme) {
             rules.append(.contactURL)
         }
-        if matches(paymentWords, text) { rules.append(.paymentWords) }
-        if matches(destructiveWords, text) { rules.append(.destructiveWords) }
-        if matches(accountWords, text) { rules.append(.accountWords) }
+        let texts = [text, normalised(text)]
+        if matches(paymentWords, texts) { rules.append(.paymentWords) }
+        if matches(destructiveWords, texts) { rules.append(.destructiveWords) }
+        if matches(accountWords, texts) { rules.append(.accountWords) }
         return rules
     }
 }
@@ -523,6 +555,10 @@ public struct PilotRun: Sendable {
     public let maxFrameAge: TimeInterval
     /// A frame dated more than this many seconds in the future is invalid and stops the run.
     static let maxFutureSkew: TimeInterval = 2
+    /// A step is not carried out when the frame the model decided on is older than this many seconds.
+    /// It covers the model call plus, for high-risk steps, the owner's confirmation and Face ID, so it
+    /// matches the app's two-minute away limit rather than `maxFrameAge`.
+    static let maxDecisionAge: TimeInterval = 120
 
     public init(goal: String, dependencies: PilotDependencies, maxSteps: Int = 20, maxFrameAge: TimeInterval = 6) {
         self.goal = goal
@@ -565,7 +601,11 @@ public struct PilotRun: Sendable {
             do {
                 raw = try await d.decide(goal, frame, history)
             } catch {
+                // A stop pressed while the model was deciding, or during the pause, ends the run before
+                // the frame is sent to the model again.
+                if halted { return finish(.stopped, "emergency stop", .stopped) }
                 do { try await d.sleep(1) } catch { return finish(.stopped, "emergency stop", .stopped) }
+                if halted { return finish(.stopped, "emergency stop", .stopped) }
                 guard let retry = try? await d.decide(goal, frame, history) else {
                     return finish(.failed, "the model could not be reached",
                                   .failed(reason: "the model could not be reached"))
@@ -599,10 +639,18 @@ public struct PilotRun: Sendable {
                 }
             }
 
-            // The screen may have moved on while the model decided or the owner confirmed.
-            if step.action != .wait, await currentFrame() == nil {
-                if halted { return finish(.stopped, "emergency stop", .stopped) }
-                return finish(.failed, "screen sharing stopped", .failed(reason: "screen sharing stopped"))
+            // The screen may have moved on while the model decided or the owner confirmed: sharing must
+            // still be live, and the frame the model decided on must be recent enough to act on.
+            if step.action != .wait {
+                if await currentFrame() == nil {
+                    if halted { return finish(.stopped, "emergency stop", .stopped) }
+                    return finish(.failed, "screen sharing stopped", .failed(reason: "screen sharing stopped"))
+                }
+                guard d.now().timeIntervalSince(frame.capturedAt) <= PilotRun.maxDecisionAge else {
+                    if halted { return finish(.stopped, "emergency stop", .stopped) }
+                    let reason = "the screen may have changed while waiting; start again"
+                    return finish(.failed, reason, .failed(reason: reason))
+                }
             }
             if halted { return finish(.stopped, "emergency stop", .stopped) }
             do {
