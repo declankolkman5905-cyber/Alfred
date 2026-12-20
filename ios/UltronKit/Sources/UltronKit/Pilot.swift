@@ -56,7 +56,7 @@ public enum PilotRule: String, Sendable, Codable, CaseIterable {
     case paymentWords = "payment_words"
     /// The text mentions deleting, erasing, removing, resetting or unsubscribing.
     case destructiveWords = "destructive_words"
-    /// The text mentions signing out, the Apple ID or a bank.
+    /// The text mentions signing out, the Apple ID or Apple Account, or a bank.
     case accountWords = "account_words"
 
     /// A short phrase for the owner's confirmation prompt.
@@ -79,15 +79,18 @@ public enum PilotRule: String, Sendable, Codable, CaseIterable {
 public enum PilotAction: Sendable, Equatable {
     /// Tell the owner what to tap. `region` is a phrase such as "near the top right", derived from x and y.
     case point(x: Int, y: Int, text: String, region: String)
-    /// Open a URL (https, mailto, tel, sms, facetime or facetime-audio).
+    /// Open a URL (https, mailto, tel, sms, facetime or facetime-audio). Contact schemes are always high
+    /// risk; an https link follows the model's risk unless its text matches a local rule (owner decision pending).
     case openURL(URL)
     /// Run the Shortcut with this name.
     case runShortcut(name: String)
     /// Speak this to the owner.
     case say(String)
-    /// Pause two seconds. The run handles this itself; `perform` never receives it.
+    /// Pause two seconds. The run handles this itself; `perform` never receives it, and it is never
+    /// confirmed, even when high risk, because it has no effect.
     case wait
-    /// The run is finished. The run handles this itself; `perform` never receives it.
+    /// The run is finished. The run handles this itself; `perform` never receives it, and it is never
+    /// confirmed, even when high risk, because it has no effect.
     case done(summary: String)
 
     /// The wire name of the action.
@@ -158,10 +161,20 @@ public enum PilotReply {
 
     static let pilotActions: Set<String> = ["point", "open_url", "run_shortcut", "say", "wait", "done"]
     static let desktopActions: Set<String> = ["click", "double_click", "type", "hotkey", "scroll"]
+    /// A raw reply longer than this many UTF-8 bytes is refused before it is parsed.
+    static let maxReplyBytes = 16 * 1024
+    /// A text field longer than this many Unicode scalars is refused before any rule runs.
+    static let maxTextScalars = 2000
+    /// Characters that print nothing or can hide or reorder text: format characters (zero-width
+    /// spaces, soft hyphens, direction overrides), line and paragraph separators, private-use and
+    /// unassigned scalars.
+    static let invisibleCategories: Set<Unicode.GeneralCategory> = [.format, .lineSeparator, .paragraphSeparator,
+                                                                    .privateUse, .unassigned, .surrogate]
 
     /// Parses and validates `raw` against a frame of `width` x `height` pixels.
     /// - Throws: `PilotRefusal` for anything that is not exactly a valid reply.
     public static func parse(_ raw: String, width: Int, height: Int) throws -> PilotStep {
+        guard raw.utf8.count <= maxReplyBytes else { throw PilotRefusal("the reply is too long") }
         let object = try decodeObject(unwrap(raw))
         guard Set(object.keys) == keys else { throw PilotRefusal("the reply must have exactly the six keys") }
         guard let thought = object["thought"] as? String, let actionName = object["action"] as? String,
@@ -175,8 +188,14 @@ public enum PilotReply {
         let x = try coordinate(object["x"], action: known)
         let y = try coordinate(object["y"], action: known)
         if actionName != "point", x != nil || y != nil { throw refuse("x and y must be null for this action") }
+        // Cheap checks first: the size cap runs before every regex, and hidden characters are refused
+        // before the sensitive-text and risk rules, which they could otherwise slip past.
+        guard text.unicodeScalars.count <= maxTextScalars else { throw refuse("the text is too long") }
         if text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
             throw refuse("the text contains control characters")
+        }
+        if text.unicodeScalars.contains(where: { invisibleCategories.contains($0.properties.generalCategory) }) {
+            throw refuse("the text contains invisible characters")
         }
         if let sensitive = PilotRules.sensitiveRefusal(text) { throw refuse(sensitive) }
 
@@ -198,11 +217,6 @@ public enum PilotReply {
             action = .openURL(url)
         case "run_shortcut":
             try requireLength(text, 1...100, refuse)
-            let unprintable: Set<Unicode.GeneralCategory> = [.format, .lineSeparator, .paragraphSeparator,
-                                                             .unassigned, .privateUse, .surrogate]
-            if text.unicodeScalars.contains(where: { unprintable.contains($0.properties.generalCategory) }) {
-                throw refuse("the Shortcut name must be printable")
-            }
             action = .runShortcut(name: text)
         case "say":
             try requireLength(text, 1...500, refuse)
@@ -255,7 +269,36 @@ public enum PilotReply {
               let object = value as? [String: Any] else {
             throw PilotRefusal("the reply is not one JSON object")
         }
+        // JSONSerialization silently keeps one value of a repeated key, so count the keys ourselves.
+        guard topLevelKeyCount(body) == object.count else { throw PilotRefusal("the reply repeats a key") }
         return object
+    }
+
+    /// The number of keys in the top-level object of `body`, which must be valid JSON. Keys are the
+    /// strings that open the object or follow a comma at depth one; string contents and escapes are skipped.
+    static func topLevelKeyCount(_ body: String) -> Int {
+        var depth = 0, count = 0
+        var inString = false, escaped = false, expectingKey = false
+        for byte in body.utf8 {
+            if inString {
+                if escaped { escaped = false } else if byte == UInt8(ascii: "\\") { escaped = true }
+                else if byte == UInt8(ascii: "\"") { inString = false }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""):
+                inString = true
+                if depth == 1, expectingKey { count += 1; expectingKey = false }
+            case UInt8(ascii: "{"):
+                depth += 1
+                if depth == 1 { expectingKey = true }
+            case UInt8(ascii: "["): depth += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+            case UInt8(ascii: ","): if depth == 1 { expectingKey = true }
+            default: break
+            }
+        }
+        return count
     }
 
     /// An integer coordinate or null. Booleans, fractions, strings and huge numbers are refused.
@@ -291,16 +334,22 @@ public enum PilotRules {
         re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
-    static let cardNumber = regex(#"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)"#)
-    static let shortCode = regex(#"(?<![\p{L}\p{N}])\d{4,8}(?![\p{L}\p{N}])"#)
+    // Digits may be grouped by single spaces, hyphens or dots: "4111.1111.1111.1111", "123 456".
+    static let cardNumber = regex(#"(?<!\d)\d(?:[ .-]?\d){12,18}(?!\d)"#)
+    static let shortCode = regex(#"(?<![\p{L}\p{N}])\d(?:[ .-]?\d){3,7}(?![\p{L}\p{N}])"#)
     static let codeWords = regex(#"\b(?:codes?|otp|verification|verify|passcodes?)\b"#)
     static let captcha = regex(#"captcha"#)
     static let passwordEntry = regex(
         #"\b(?:enter|type|input|fill(?:\s+in)?|provide|paste|key\s+in|read(?:\s+out)?|say|tell|speak)\b[^.!?\n]{0,40}\b(?:passwords?|passcodes?)\b"#)
     static let paymentWords = regex(
-        #"\b(?:pay|pays|paying|payments?|purchases?|buy|buying|checkout|check\s+out|orders?|transfers?|send\s+money)\b"#)
-    static let destructiveWords = regex(#"\b(?:delete|erase|remove|reset|unsubscribe)\b"#)
-    static let accountWords = regex(#"\b(?:sign\s+out|sign\s+off|log\s+out|logout|apple\s*id|bank|banking)\b"#)
+        #"\b(?:pay|pays|paid|paying|payments?|purchas(?:e|es|ed|ing)|buy|buys|buying|checkout|check\s+out|"#
+        + #"orders?|ordering|transfers?|transferr(?:ed|ing)|send(?:ing)?\s+money)\b"#)
+    static let destructiveWords = regex(
+        #"\b(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|reset(?:s|ting)?|"#
+        + #"unsubscrib(?:e|es|ed|ing))\b"#)
+    static let accountWords = regex(
+        #"\b(?:sign(?:s|ed|ing)?[\s-]*(?:out|off)|log(?:s|ged|ging)?[\s-]*out|apple\s*(?:id|account)|"#
+        + #"banks?|banking)\b"#)
 
     /// A refusal reason telling the owner to do the step themselves, or nil when the text is not sensitive.
     public static func sensitiveRefusal(_ text: String) -> String? {
@@ -319,7 +368,8 @@ public enum PilotRules {
         return nil
     }
 
-    /// The local rules that raise this step to high risk.
+    /// The local rules that raise this step to high risk. An https `open_url` raises nothing by itself:
+    /// it follows the model's risk unless its text matches a word rule (owner decision pending).
     public static func raisingRules(action: PilotAction, text: String) -> [PilotRule] {
         var rules: [PilotRule] = []
         if case .runShortcut = action { rules.append(.shortcut) }
@@ -432,6 +482,7 @@ public struct PilotDependencies: Sendable {
     /// Asks the model for the next step: goal, frame and history in, raw reply out.
     public var decide: @Sendable (_ goal: String, _ frame: PilotFrame, _ history: [PilotHistoryEntry]) async throws -> String
     /// Asks the owner to confirm a high-risk step. Return false when no UI is available.
+    /// Never called for wait or done: they have no effect.
     public var confirm: @Sendable (_ step: PilotStep, _ reasons: [String]) async -> Bool
     /// Carries out point, open_url, run_shortcut or say.
     public var perform: @Sendable (_ action: PilotAction) async throws -> Void
@@ -470,6 +521,8 @@ public struct PilotRun: Sendable {
     public let maxSteps: Int
     /// A frame older than this many seconds stops the run.
     public let maxFrameAge: TimeInterval
+    /// A frame dated more than this many seconds in the future is invalid and stops the run.
+    static let maxFutureSkew: TimeInterval = 2
 
     public init(goal: String, dependencies: PilotDependencies, maxSteps: Int = 20, maxFrameAge: TimeInterval = 6) {
         self.goal = goal
@@ -479,6 +532,15 @@ public struct PilotRun: Sendable {
     }
 
     private var halted: Bool { dependencies.isStopped() || Task.isCancelled }
+
+    /// The current frame, or nil when there is none, it is empty, older than `maxFrameAge`
+    /// or dated more than `maxFutureSkew` seconds in the future.
+    private func currentFrame() async -> PilotFrame? {
+        guard let frame = try? await dependencies.frame(), frame.width > 0, frame.height > 0 else { return nil }
+        let age = dependencies.now().timeIntervalSince(frame.capturedAt)
+        guard age <= maxFrameAge, age >= -PilotRun.maxFutureSkew else { return nil }
+        return frame
+    }
 
     /// Runs until done, the step cap, the emergency stop, a refusal, a decline or a failure.
     public func run() async -> PilotOutcome {
@@ -494,8 +556,8 @@ public struct PilotRun: Sendable {
             }
             if halted { return finish(.stopped, "emergency stop", .stopped) }
 
-            guard let frame = try? await d.frame(), frame.width > 0, frame.height > 0,
-                  d.now().timeIntervalSince(frame.capturedAt) <= maxFrameAge else {
+            guard let frame = await currentFrame() else {
+                if halted { return finish(.stopped, "emergency stop", .stopped) }
                 return finish(.failed, "screen sharing stopped", .failed(reason: "screen sharing stopped"))
             }
 
@@ -526,15 +588,22 @@ public struct PilotRun: Sendable {
             entry.matchedRules = step.matchedRules.map(\.rawValue)
             if case let .point(x, y, _, _) = step.action { entry.x = x; entry.y = y }
 
+            // A stop pressed while the model was deciding wins, even over done, and comes before confirm.
+            if halted { return finish(.stopped, "emergency stop", .stopped) }
             if case let .done(summary) = step.action { return finish(.acted, nil, .done(summary: summary)) }
 
-            // wait has no effect, so it never needs confirming.
+            // wait and done have no effect, so they never need confirming.
             if step.risk == .high, step.action != .wait {
                 guard await d.confirm(step, step.matchedRules.map(\.explanation)) else {
                     return finish(.declined, "the owner declined", .declined)
                 }
             }
 
+            // The screen may have moved on while the model decided or the owner confirmed.
+            if step.action != .wait, await currentFrame() == nil {
+                if halted { return finish(.stopped, "emergency stop", .stopped) }
+                return finish(.failed, "screen sharing stopped", .failed(reason: "screen sharing stopped"))
+            }
             if halted { return finish(.stopped, "emergency stop", .stopped) }
             do {
                 if case .wait = step.action { try await d.sleep(2) } else { try await d.perform(step.action) }

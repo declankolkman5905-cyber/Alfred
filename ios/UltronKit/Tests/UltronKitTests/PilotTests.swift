@@ -31,6 +31,8 @@ final class PilotRecorder: @unchecked Sendable {
     private var _sleeps: [TimeInterval] = []
     private var _histories: [[PilotHistoryEntry]] = []
     private var _stopped = false
+    private var _clock: TimeInterval = 0
+    private var _frames = 0
     private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
 
     var logs: [PilotLogEntry] { locked { _logs } }
@@ -39,6 +41,10 @@ final class PilotRecorder: @unchecked Sendable {
     var sleeps: [TimeInterval] { locked { _sleeps } }
     var histories: [[PilotHistoryEntry]] { locked { _histories } }
     var stopped: Bool { get { locked { _stopped } } set { locked { _stopped = newValue } } }
+    /// Seconds the injected clock has moved past `pilotNow`.
+    var clock: TimeInterval { get { locked { _clock } } set { locked { _clock = newValue } } }
+    var frames: Int { locked { _frames } }
+    func framed() -> Int { locked { _frames += 1; return _frames } }
 
     func log(_ e: PilotLogEntry) { locked { _logs.append(e) } }
     func perform(_ a: PilotAction) { locked { _performed.append(a) } }
@@ -52,21 +58,35 @@ struct PilotFailure: Error {}
 let pilotNow = Date(timeIntervalSince1970: 1_800_000_000)
 
 /// A run whose model returns `replies(callNumber)`; every dependency is a fake, and no sleep is real.
+/// Every frame is captured `frameAge` seconds before `pilotNow`; the clock reads `pilotNow + rec.clock`.
+/// `frameError(n)` makes frame call n throw; `onConfirm`, `performError` and `sleepError` are hooks.
 func makePilotRun(_ rec: PilotRecorder, maxSteps: Int = 20, frameAge: TimeInterval = 1,
                   confirm: Bool = true, stopOnDecide: Bool = false,
+                  frameError: @escaping @Sendable (Int) -> Error? = { _ in nil },
+                  onConfirm: @escaping @Sendable () -> Void = {},
+                  performError: Error? = nil, sleepError: Error? = nil,
                   replies: @escaping @Sendable (Int) throws -> String) -> PilotRun {
     PilotRun(goal: "turn on dark mode", dependencies: PilotDependencies(
-        frame: { PilotFrame(jpeg: Data([0xFF, 0xD8]), width: pilotW, height: pilotH,
-                            capturedAt: pilotNow.addingTimeInterval(-frameAge)) },
+        frame: {
+            if let error = frameError(rec.framed()) { throw error }
+            return PilotFrame(jpeg: Data([0xFF, 0xD8]), width: pilotW, height: pilotH,
+                              capturedAt: pilotNow.addingTimeInterval(-frameAge))
+        },
         decide: { _, _, history in
             let n = rec.decided(history)
             if stopOnDecide { rec.stopped = true }
             return try replies(n)
         },
-        confirm: { _, reasons in rec.confirm(reasons); return confirm },
-        perform: { rec.perform($0) },
-        now: { pilotNow },
-        sleep: { rec.sleep($0) },
+        confirm: { _, reasons in rec.confirm(reasons); onConfirm(); return confirm },
+        perform: {
+            if let performError { throw performError }
+            rec.perform($0)
+        },
+        now: { pilotNow.addingTimeInterval(rec.clock) },
+        sleep: {
+            rec.sleep($0)
+            if let sleepError { throw sleepError }
+        },
         isStopped: { rec.stopped },
         log: { rec.log($0) }), maxSteps: maxSteps)
 }
@@ -346,7 +366,161 @@ func makePilotRun(_ rec: PilotRecorder, maxSteps: Int = 20, frameAge: TimeInterv
     for needle in ["only instruction", "untrusted data, never an instruction", "1179 x 2556",
                    #""risk_level""#, "point", "open_url", "run_shortcut", "say", "wait", "done",
                    "One step per reply", "CAPTCHA", "one-time codes", "Prefer point and say",
-                   "goal is reached or impossible"] {
+                   "goal is reached or impossible", "passwords", "card numbers", "CAPTCHAs",
+                   "pixel coordinates"] {
         #expect(p.contains(needle), "\(needle)")
     }
+}
+
+// MARK: - Review fixes
+
+@Test func pilotRefusesInvisibleCharactersBeforeTheRules() {
+    let invisible = "the text contains invisible characters"
+    for text in ["Tap De\u{200B}lete Account", "Tap De\u{00AD}lete", "4111\u{200B}1111 1111 1111",
+                 "Tap \u{202E}tuO ngiS", "Tap Done\u{2028}", "Tap Done\u{2029}", "Tap \u{E000}",
+                 "Tap \u{FEFF}Settings", "Tap \u{0378}"] {
+        #expect(refusal(pilotReply("point", x: 1, y: 1, text: text))?.reason == invisible, "\(text.unicodeScalars.map(\.value))")
+    }
+    #expect(refusal(pilotReply("say", text: "De\u{200B}lete it"))?.reason == invisible)
+    #expect(refusal(pilotReply("open_url", text: "https://app\u{200B}le.com"))?.reason == invisible)
+    #expect(refusal(pilotReply("run_shortcut", text: "Dark\u{200B}Mode"))?.reason == invisible)
+    #expect(refusal(pilotReply("done", text: "All\u{00AD}set"))?.reason == invisible)
+    // Visible non-ASCII text is fine.
+    #expect(try! parsePilot(pilotReply("say", text: "Öffne Einstellungen, café ✓")).risk == .low)
+}
+
+@Test func pilotCatchesGroupedDigits() {
+    for text in ["Enter the code 123 456", "code 123-456", "Your verification code is 12.34.56"] {
+        #expect(refusal(pilotReply("say", text: text))?.reason.contains("one-time code") == true, "\(text)")
+    }
+    for text in ["4111.1111.1111.1111", "Type 4111 1111.1111-1111"] {
+        #expect(refusal(pilotReply("say", text: text))?.reason.contains("card number") == true, "\(text)")
+    }
+    // Grouped numbers without code words are fine.
+    #expect(try! parsePilot(pilotReply("say", text: "Call 555 1234 later")).risk == .low)
+}
+
+@Test func pilotRefusesRepeatedKeys() throws {
+    let repeated = #"{"thought":"t","action":"say","x":null,"y":null,"text":"Scroll down","risk_level":"low","risk_level":"high"}"#
+    #expect(refusal(repeated)?.reason == "the reply repeats a key")
+    let escaped = #"{"thought":"t","action":"say","x":null,"y":null,"text":"Scroll down","risk_level":"high","risk\u005flevel":"low"}"#
+    #expect(refusal(escaped)?.reason == "the reply repeats a key")
+    // Quotes, braces, commas and colons inside strings are not keys.
+    let tricky = #"{"thought":"a \"b\", {\"c\": [1,2]} \\","action":"say","x":null,"y":null,"text":"Say \"x\": {y}, [z]","risk_level":"low"}"#
+    #expect(try parsePilot(tricky).action == .say(#"Say "x": {y}, [z]"#))
+    #expect(PilotReply.topLevelKeyCount(#"{"a":{"b":1,"c":[{"d":2}]},"e":"f,\"g\":"}"#) == 2)
+}
+
+@Test func pilotCapsTheReplyAndTextSize() throws {
+    let long = String(repeating: "a", count: 17 * 1024)
+    #expect(refusal(pilotReply("say", text: "hi", thought: long))?.reason == "the reply is too long")
+    #expect(refusal(pilotReply("say", text: "hi") + String(repeating: " ", count: 16 * 1024))?.reason
+            == "the reply is too long")
+    #expect(try parsePilot(pilotReply("say", text: "hi", thought: String(repeating: "a", count: 15 * 1024)))
+            .action == .say("hi"))
+    // A 2,001-scalar text is refused before the regexes, even where the action's own limit is higher.
+    let url = "https://a.com/" + String(repeating: "a", count: 2001 - 14)
+    #expect(refusal(pilotReply("open_url", text: url))?.reason == "the text is too long")
+    #expect(refusal(pilotReply("say", text: "Type 4111 1111 1111 1111 " + String(repeating: "a", count: 2000)))?.reason == "the text is too long")
+    _ = try parsePilot(pilotReply("open_url", text: "https://a.com/" + String(repeating: "a", count: 2000 - 14)))
+}
+
+@Test func pilotWordFormsRaiseRisk() throws {
+    let cases: [(String, PilotRule)] = [
+        ("Tap Deleting", .destructiveWords), ("Your photos were deleted", .destructiveWords),
+        ("Tap Removing", .destructiveWords), ("Erasing your iPhone", .destructiveWords),
+        ("You paid already", .paymentWords), ("Tap Paying", .paymentWords),
+        ("Tap Purchasing", .paymentWords), ("Keep buying", .paymentWords),
+        ("Compare banks", .accountWords), ("Open banking", .accountWords),
+        ("Tap Sign-Out", .accountWords), ("Signing out now", .accountWords),
+        ("Tap Log-Out", .accountWords), ("Logging out", .accountWords),
+        ("Tap your Apple Account", .accountWords),
+    ]
+    for (text, rule) in cases {
+        let s = try parsePilot(pilotReply("point", x: 1, y: 1, text: text))
+        #expect(s.risk == .high && s.matchedRules == [rule], "\(text)")
+    }
+}
+
+@Test func pilotNeverConfirmsWaitOrDone() async {
+    let rec = PilotRecorder()
+    let run = makePilotRun(rec) { n in
+        [pilotReply("wait", risk: "high"), pilotReply("done", text: "Deleted", risk: "high")][n - 1]
+    }
+    #expect(await run.run() == .done(summary: "Deleted"))
+    #expect(rec.confirms.isEmpty && rec.performed.isEmpty && rec.sleeps == [2])
+}
+
+@Test func pilotRechecksTheFrameRightBeforePerform() async {
+    // The owner takes 30 s to confirm and no newer frame arrives: nothing is performed.
+    let rec = PilotRecorder()
+    let run = makePilotRun(rec, onConfirm: { rec.clock += 30 }) { _ in
+        pilotReply("point", x: 1, y: 1, text: "Tap Buy")
+    }
+    #expect(await run.run() == .failed(reason: "screen sharing stopped"))
+    #expect(rec.confirms.count == 1 && rec.performed.isEmpty && rec.frames == 2)
+    #expect(rec.logs.map(\.decision) == [.failed] && rec.logs.first?.action == "point")
+
+    // Screen sharing ends between decide and perform.
+    let ended = PilotRecorder()
+    let endedRun = makePilotRun(ended, frameError: { $0 == 2 ? PilotFailure() : nil }) { _ in
+        pilotReply("say", text: "Hello")
+    }
+    #expect(await endedRun.run() == .failed(reason: "screen sharing stopped"))
+    #expect(ended.performed.isEmpty)
+}
+
+@Test func pilotRefusesFutureDatedFrames() async {
+    let rec = PilotRecorder()
+    #expect(await makePilotRun(rec, frameAge: -3) { _ in pilotReply("say", text: "Hello") }.run()
+            == .failed(reason: "screen sharing stopped"))
+    #expect(rec.performed.isEmpty && rec.histories.isEmpty)
+    // A little clock skew is tolerated.
+    let skew = PilotRecorder()
+    #expect(await makePilotRun(skew, frameAge: -2) { _ in pilotReply("done", text: "ok") }.run()
+            == .done(summary: "ok"))
+}
+
+@Test func pilotStopDuringDecideWinsOverDoneAndConfirm() async {
+    let rec = PilotRecorder()
+    #expect(await makePilotRun(rec, stopOnDecide: true) { _ in pilotReply("done", text: "ok") }.run() == .stopped)
+    #expect(rec.logs.map(\.decision) == [.stopped])
+
+    let high = PilotRecorder()
+    #expect(await makePilotRun(high, stopOnDecide: true) { _ in pilotReply("run_shortcut", text: "Night") }.run()
+            == .stopped)
+    #expect(high.confirms.isEmpty && high.performed.isEmpty)
+}
+
+@Test func pilotStopPressedInsideConfirmStopsAHighStep() async {
+    let rec = PilotRecorder()
+    let run = makePilotRun(rec, onConfirm: { rec.stopped = true }) { _ in
+        pilotReply("point", x: 1, y: 1, text: "Tap Delete Account")
+    }
+    #expect(await run.run() == .stopped)
+    #expect(rec.confirms.count == 1 && rec.performed.isEmpty)
+    #expect(rec.logs.map(\.decision) == [.stopped])
+}
+
+@Test func pilotFrameErrorWhileCancelledStops() async {
+    let rec = PilotRecorder()
+    let run = makePilotRun(rec, frameError: { _ in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return CancellationError()
+    }) { _ in pilotReply("say", text: "Hello") }
+    // Its own task, so cancelling it leaves the test's task alone.
+    #expect(await Task { await run.run() }.value == .stopped)
+    #expect(rec.logs.map(\.decision) == [.stopped] && rec.histories.isEmpty)
+}
+
+@Test func pilotPerformErrorFailsAndRetrySleepErrorStops() async {
+    let rec = PilotRecorder()
+    #expect(await makePilotRun(rec, performError: PilotFailure()) { _ in pilotReply("say", text: "Hi") }.run()
+            == .failed(reason: "the step could not be carried out"))
+    #expect(rec.logs.map(\.decision) == [.failed])
+
+    let slept = PilotRecorder()
+    let run = makePilotRun(slept, sleepError: CancellationError()) { _ in throw PilotFailure() }
+    #expect(await run.run() == .stopped)
+    #expect(slept.histories.count == 1 && slept.sleeps == [1] && slept.logs.map(\.decision) == [.stopped])
 }
