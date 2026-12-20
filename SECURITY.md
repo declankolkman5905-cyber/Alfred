@@ -1,0 +1,114 @@
+# Security model
+
+## Who is trusted with what
+
+| Party | Trusted to | Not trusted to |
+|---|---|---|
+| **Owner** (you) | Approve actions by signing tokens with the owner key (Face ID on iPhone) | — |
+| **ULTRON kernel** (Rust, in the app process) | Classify, decide and enforce | — |
+| **Language model / agent** | Propose actions and write concerns | Authorize anything, hold the key, write evidence |
+| **Tools** (code the app registers) | Do exactly the action in their invocation | Be reachable except through the kernel (see Limitations) |
+| **Python harness** | Build typed requests, run tests | Fabricate decisions or tokens (it has neither key) |
+
+## What the kernel guarantees
+
+Each item is pinned by tests; the deliberate-sabotage (mutation) checks listed
+in [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md) show the tests fail when the
+guarantee is removed.
+
+1. **A tool runs only after a permit, and a permit needs a token.** Aegis
+   verifies the token's Ed25519 signature (`verify_strict`, domain-separated),
+   that its key is trusted and not revoked, its time window (not before /
+   expires, at most the configured lifetime), and that its scope matches the
+   request exactly: subject, tool, operation, the SHA-256 of the canonical
+   resource, and a consequence ceiling at or above the action's tier. Every
+   action needs a token, T0 workspace reads included: a tier is a
+   classification, never a permission.
+2. **Single use is atomic with authorization.** Verification and consumption
+   happen under one lock; concurrent replays of one token yield exactly one
+   permit (tested with 32 and 16 threads, in Rust and through the C interface).
+3. **Fail closed.** Unknown kinds, ambiguous paths (`.`/`..` segments,
+   control characters, invalid UTF-8, over-long values), unknown JSON fields,
+   type coercion, an unclassifiable action, a missing, late, malformed,
+   forged or replayed decision: all are denials, never errors that let work
+   through.
+4. **Decisions cannot be forged.** Sentinel accepts only decisions sealed by
+   Aegis with HMAC-SHA256 under a per-kernel session key, bound to the exact
+   request bytes and request id, within the decision deadline. The Python
+   harness and Swift code never see the key and have no way to submit a
+   decision at all.
+5. **Mandatory policy beats tokens.** Forbidden path prefixes and the
+   process-execution switch (always off on iPhone) apply whatever a token says.
+6. **No symlink tricks.** The built-in file tools open every path component
+   with `openat(…, O_NOFOLLOW)` from `/`, so a symlink anywhere in the path,
+   including one swapped in after authorization, is refused.
+7. **The owner cannot override security by arguing.** Cortex's
+   reconsideration protocol ends after at most three exchanges; verified facts
+   must quote a ledger entry verbatim; inferences must cite ledger entries;
+   the model cannot record "the owner said…" or a classification; and
+   carrying out "proceed" still goes through Sentinel with a token.
+8. **Spending is capped.** Throttle admission is all-or-nothing across four
+   limits; actual spend above the reservation, or past the rolling window,
+   opens a circuit breaker that only an owner action resets (Face ID in
+   UltronKit). A restarted agent gets a new lease generation; stale leases
+   cannot reserve.
+9. **The C interface does not crash or leak authority.** No panic crosses it
+   (every entry point runs under `catch_unwind`), null pointers are reported,
+   output buffers are freed by the library, and owner seeds are copied into
+   zeroizing memory and wiped after use on the Rust side.
+
+## Known limitations
+
+These are real and you should weigh them before relying on ULTRON.
+
+1. **In-process enforcement.** Sentinel runs inside the Jarvis process. It
+   protects a tool only if the tool is reachable *only* through the kernel.
+   App code that calls `FileManager`, `URLSession` or Messages directly
+   bypasses ULTRON. Keep tool implementations private to the kernel
+   registration code and review new code for direct calls.
+2. **Single use and revocation are remembered in memory.** If the app
+   restarts, a token that was already used (or revoked) but has not yet
+   expired could be presented again. Token lifetimes bound this window
+   (`OwnerApproval` defaults to 5 minutes; the kernel accepts at most
+   `max_token_lifetime_secs`, default 1 hour). Persisting the used and
+   revoked token IDs until they expire is the recommended next step.
+3. **Phone actions have no resource kind yet.** The frozen canonical
+   encoding has exactly three kinds: FILE, NETWORK and PROCESS. Sending a
+   message, calling, or editing contacts and calendars cannot be expressed
+   without extending it, and mapping them onto FILE or NETWORK would be
+   misleading. Extending the encoding changes the cryptographic contract
+   (every implementation and test vector) and needs the owner's sign-off.
+4. **The owner seed passes through Swift memory.** The Secure Enclave
+   supports only P-256 keys, not Ed25519, so the seed lives in the Keychain
+   (this device only, biometry required) and is copied into Swift arrays while
+   signing. Swift cannot guarantee those copies are wiped; the Rust copy is.
+   Python's `generate_seed`/`issue_token` are for development and tests only.
+5. **Throttle state is in memory.** The spend window starts empty when the
+   app launches.
+6. **Time comes from the device clock.** Keystone never lets its clock run
+   backwards within a run (a high-water mark), but a restart forgets that.
+7. **Aether-Bus is not zero-copy.** It copies frames word by word into a
+   shared memory ring, and it is not used on iPhone.
+8. **Tokens do not bind write modes or process arguments.** The token scope
+   is (subject, tool, operation, resource, ceiling), as the directive
+   specifies. The ceiling still limits them: overwriting or appending inside
+   the workspace is T2, so a T1 token can only create a new file. Process
+   execution is off on iPhone; on a Mac with it switched on, a token for an
+   executable allows any arguments up to its ceiling.
+9. **Not independently audited.** This code was written and tested by an AI
+   assistant. CI has not run yet, and nothing has been built with Xcode or run
+   on an iPhone.
+
+## Handling secrets
+
+* No secrets are stored in this repository (`.gitignore` excludes `*.key`,
+  `*.seed`, `.env` and `.env.*` and `ultron-keys/`).
+* Never log a seed or a token. Tokens are bearer capabilities until used.
+* The owner's public key is not secret; the seed is.
+* API keys for model providers stay in the Jarvis app's Keychain, as the
+  existing app already does.
+
+## Reporting a problem
+
+This is a private project. Report security issues to the repository owner
+directly, not in a public issue.
