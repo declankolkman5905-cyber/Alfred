@@ -16,6 +16,11 @@ missing_debug_implementations = "warn"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 
+# Cargo manifest lints. An unused dependency is an error: a dependency that
+# only tests use belongs in [dev-dependencies].
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
 # The chess search is CPU-bound; optimize it even in test builds so the
 # move-generator (perft) and mate-search tests run in seconds.
 [profile.dev.package.ultron-chess]
