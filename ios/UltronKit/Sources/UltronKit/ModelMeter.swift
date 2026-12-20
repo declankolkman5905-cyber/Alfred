@@ -21,8 +21,10 @@ public enum MeterError: Error, Equatable, Sendable {
     /// A ledger line did not parse (1-based). The meter refuses to start rather than guess.
     case corruptLedger(line: Int)
     case ledger(String)
-    /// A finished call's spend line could not be written to the ledger. The
-    /// meter holds it and refuses new calls until it can write it.
+    /// A ledger line could not be written: a new call's hold line (the call
+    /// is refused), or a line the meter holds in memory until it can write it
+    /// (a finished call's spend, an abandoned call's release, the breaker
+    /// opening; see `hasUnwrittenLines`), which refuses new calls meanwhile.
     case ledgerUnwritable
 }
 
@@ -133,14 +135,16 @@ public struct TokenUsage: Sendable, Equatable {
     public init(input: UInt64, output: UInt64) { self.input = input; self.output = output }
 
     /// Gemini: `usageMetadata.promptTokenCount` and `candidatesTokenCount`.
-    /// `thoughtsTokenCount` (thinking, billed as output) is added when present.
+    /// `thoughtsTokenCount` (thinking, billed as output; missing is 0, and if
+    /// present, even as null, it must be a count) is added to output.
     /// `toolUsePromptTokenCount` (missing or null is 0) is added to input;
     /// `cachedContentTokenCount` is not, as `promptTokenCount` includes it.
+    /// Any other value in these fields gives nil, which charges the worst case.
     public static func gemini(_ response: [String: Any]) -> TokenUsage? {
         guard let u = response["usageMetadata"] as? [String: Any],
               let prompt = count(u["promptTokenCount"]), let output = count(u["candidatesTokenCount"]),
-              let toolUse = countOrZero(u["toolUsePromptTokenCount"]) else { return nil }
-        let thoughts = count(u["thoughtsTokenCount"]) ?? 0
+              let toolUse = countOrZero(u["toolUsePromptTokenCount"]),
+              let thoughts = countIfPresent(u["thoughtsTokenCount"]) else { return nil }
         return TokenUsage(input: saturatingSum([prompt, toolUse]), output: saturatingSum([output, thoughts]))
     }
 
@@ -150,14 +154,20 @@ public struct TokenUsage: Sendable, Equatable {
     }
 
     /// Anthropic: input is `usage.input_tokens` + `cache_creation_input_tokens`
-    /// + `cache_read_input_tokens` (each missing or null is 0), all charged at
-    /// the plain input price: cache reads really cost less and cache writes
-    /// more. The app sends no `cache_control`, so both cache counts are
-    /// normally 0. Output is `output_tokens`, which includes thinking.
+    /// + `cache_read_input_tokens`, all charged at the plain input price:
+    /// cache reads really cost less and cache writes more. The app sends no
+    /// `cache_control`, so both cache counts are normally 0. Output is
+    /// `output_tokens`, which includes thinking.
+    ///
+    /// `input_tokens` must be a count (missing or null gives nil, which
+    /// charges the worst case): a streaming `message_delta` usage can carry
+    /// only `output_tokens`, and reading that as no input would leave the
+    /// whole prompt uncharged. The cache counts may be missing or null (0).
     public static func anthropic(_ response: [String: Any]) -> TokenUsage? {
-        guard let u = response["usage"] as? [String: Any], let output = count(u["output_tokens"]) else { return nil }
-        var inputs: [UInt64] = []
-        for key in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"] {
+        guard let u = response["usage"] as? [String: Any], let output = count(u["output_tokens"]),
+              let input = count(u["input_tokens"]) else { return nil }
+        var inputs: [UInt64] = [input]
+        for key in ["cache_creation_input_tokens", "cache_read_input_tokens"] {
             guard let tokens = countOrZero(u[key]) else { return nil }
             inputs.append(tokens)
         }
@@ -182,6 +192,11 @@ public struct TokenUsage: Sendable, Equatable {
     private static func countOrZero(_ value: Any?) -> UInt64? {
         guard let value, !(value is NSNull) else { return 0 }
         return count(value)
+    }
+
+    /// Missing is 0; anything present (JSON null included) must be a count.
+    private static func countIfPresent(_ value: Any?) -> UInt64? {
+        value == nil ? 0 : count(value)
     }
 
     private static func saturatingSum(_ values: [UInt64]) -> UInt64 {
@@ -238,24 +253,38 @@ public typealias MeterClock = @Sendable () -> UInt64
 /// Around each call: `begin` before sending (reserves the worst case),
 /// `finish` after a reply or a failure after sending (charges what was
 /// used), `abandon` only if the request never left the device. An
-/// overspend opens a circuit breaker that only the owner can reset.
+/// overspend opens a circuit breaker that only the owner can reset; the
+/// meter writes a trip line when it opens, so it stays open across a
+/// restart until `resetCircuit` writes a reset marker.
 ///
-/// At launch the meter sums the ledger's spend entries after the last reset
-/// marker and inside the window. If the sum is at or above the cap, every
-/// call is refused until the owner resets. Otherwise the sum is charged to
-/// the throttle as one spend made now: it then ages out a full window from
-/// launch, not from when it was really spent, which is conservative. The
-/// throttle ages spend by the system clock; `clock` dates ledger entries
-/// and decides which count at launch.
+/// Every call is on disk from `begin`: `begin` writes (and syncs) a hold
+/// line, with the ticket's id and worst case, before it returns the
+/// ticket; `finish` writes a spend line and `abandon` a release line, each
+/// naming that ticket id, which settles the hold. If the app is killed (as
+/// iOS often does to a backgrounded app during a long call) or crashes
+/// between `begin` and `finish`, the next launch finds the hold unsettled
+/// and charges its worst case.
+///
+/// At launch the meter sums, after the last reset marker and inside the
+/// window, the ledger's spend entries and the worst case of every hold
+/// without a spend or release for its ticket. If the sum is at or above
+/// the cap, the breaker opens (and a trip line is written), so every call
+/// is refused until the owner resets. A trip line after the last reset
+/// marker, however old, also opens it. Otherwise the
+/// sum is charged to the throttle as one spend made now: it then ages out
+/// a full window from launch, not from when it was really spent, which is
+/// conservative. The throttle ages spend by the system clock; `clock`
+/// dates ledger entries and decides which count at launch.
 ///
 /// The ledger is JSON Lines, one `{"t", "kind", "micros", "model"}` object
-/// per line; it holds nothing else (no prompts, replies or keys). Entries
-/// are never deleted.
+/// per line, of kind `hold`, `spend`, `release`, `trip` or `reset`, with
+/// `"ticket"` (an id) on hold, release and spend lines written since holds
+/// were added; it holds nothing else (no prompts,
+/// replies or keys). Entries are never deleted. Ledgers written before
+/// hold lines existed still load: their spend lines carry no ticket.
 ///
 /// Use one meter per ledger file at a time: two meters on one file each
-/// count only their own calls since launch. The ledger records a call when
-/// it finishes, so a crash (or the app being killed) between `begin` and
-/// `finish` loses that call's cost: it was never written down.
+/// count only their own calls since launch.
 public final class ModelMeter: @unchecked Sendable {
     public let settings: MeterSettings
     public let prices: PriceTable
@@ -268,14 +297,19 @@ public final class ModelMeter: @unchecked Sendable {
     private var lease: UInt64
     private var nextKey: UInt64 = 1
     private var open: [UInt64: OpenCall] = [:]
-    /// Spend lines of finished calls that could not be written yet, oldest first.
+    /// Spend, release and trip lines that could not be written yet, oldest first.
     private var unwritten: [Ledger.Entry] = []
-    /// Ledger spend at launch that reached the cap; refuses calls until reset.
+    /// Ledger spend at launch that reached the cap (counted in `status`).
     private var carriedOverCap: UInt64?
+    /// The breaker is open: set by a trip line in the ledger (after the last
+    /// reset marker) or by tripping now; only `resetCircuit` clears it.
+    private var tripped = false
 
     /// A call between `begin` and `finish`/`abandon`, as the meter recorded it.
     private struct OpenCall {
         var reservation: UInt64
+        /// The id its hold line carries in the ledger.
+        let ledgerTicket: String
         let amounts: ResourceAmounts
         let price: ModelPrice
         let model: String
@@ -291,9 +325,12 @@ public final class ModelMeter: @unchecked Sendable {
         (throttle, lease) = try Self.makeThrottle(settings)
         ledger = try Ledger(url: ledgerURL)
 
-        let carried = try ledger.windowSpend(now: clock(), windowSecs: settings.windowSecs)
+        let loaded = try ledger.load(now: clock(), windowSecs: settings.windowSecs)
+        let carried = loaded.spend
+        tripped = loaded.tripped
         if carried >= settings.capMicros {
             carriedOverCap = carried
+            if !tripped { trip() }
         } else if carried > 0 {
             let r = try throttle.reserve(lease: lease, requestKey: 0, amounts: ResourceAmounts(spendMicros: carried))
             try throttle.settle(lease: lease, reservation: r, actualSpendMicros: carried)
@@ -309,9 +346,10 @@ public final class ModelMeter: @unchecked Sendable {
         return (throttle, try throttle.registerAgent("jarvis-cloud-models"))
     }
 
-    /// Reserves the worst case for one call. Throws `MeterError` and
-    /// reserves nothing if the call may not go ahead; `.ledgerUnwritable`
-    /// while an earlier call's spend line still cannot be written.
+    /// Reserves the worst case for one call and writes (and syncs) its hold
+    /// line before returning the ticket. Throws `MeterError` and reserves
+    /// nothing if the call may not go ahead; `.ledgerUnwritable` if the hold
+    /// line, or a line held from an earlier call, cannot be written.
     public func begin(model: String, inputTokens: UInt64, maxOutputTokens: UInt64) throws -> MeterTicket {
         guard let price = prices.price(for: model) else { throw MeterError.noPrice(model: model) }
         guard inputTokens <= settings.maxInputTokens else {
@@ -328,7 +366,7 @@ public final class ModelMeter: @unchecked Sendable {
         // The throttle checks its breaker only for calls that cost something;
         // the meter refuses every call while it is open.
         let breakerOpen = try throttle.usage().circuitOpen
-        if carriedOverCap != nil || breakerOpen { throw MeterError.circuitOpen }
+        if tripped || breakerOpen { throw MeterError.circuitOpen }
         let key = nextKey
         let amounts = ResourceAmounts(contextTokens: inputTokens + maxOutputTokens, agentSlots: 1, spendMicros: worst)
         let reservation: UInt64
@@ -338,7 +376,15 @@ public final class ModelMeter: @unchecked Sendable {
             throw reason == "circuit_open" ? MeterError.circuitOpen : MeterError.refused(reason: reason)
         }
         nextKey += 1
-        open[key] = OpenCall(reservation: reservation, amounts: amounts, price: price, model: model, worstCaseMicros: worst)
+        let ledgerTicket = Self.ledgerTicket(meter: id, key: key)
+        do {
+            try ledger.append(Ledger.Entry(t: clock(), kind: "hold", micros: worst, model: model, ticket: ledgerTicket))
+        } catch {
+            try throttle.release(lease: lease, reservation: reservation)
+            throw MeterError.ledgerUnwritable
+        }
+        open[key] = OpenCall(reservation: reservation, ledgerTicket: ledgerTicket, amounts: amounts, price: price,
+                             model: model, worstCaseMicros: worst)
         return MeterTicket(id: key, meter: id, model: model, worstCaseMicros: worst)
     }
 
@@ -348,10 +394,12 @@ public final class ModelMeter: @unchecked Sendable {
     /// is now open. At most once per ticket, and only on the meter that
     /// issued it (otherwise `.unknownTicket`, and nothing changes).
     ///
-    /// The spend line is written (and synced) before the throttle is
-    /// charged. If it cannot be written the call is still charged (the money
-    /// is spent) and `finish` returns normally; the line is held in memory
-    /// and `begin` throws `.ledgerUnwritable` until it has been written.
+    /// The spend line (which settles the ticket's hold) is written (and
+    /// synced) before the throttle is charged. If it cannot be written the
+    /// call is still charged (the money is spent) and `finish` returns
+    /// normally; the line is held in memory and `begin` throws
+    /// `.ledgerUnwritable` until it has been written. Until then a restart
+    /// charges the hold's worst case.
     @discardableResult
     public func finish(_ ticket: MeterTicket, usage: TokenUsage?) throws -> Bool {
         lock.lock(); defer { lock.unlock() }
@@ -359,15 +407,23 @@ public final class ModelMeter: @unchecked Sendable {
         // Usage comes from the network: a cost too large to represent is
         // charged as the maximum, which opens the breaker.
         let actual = usage.map { Self.cost($0, call.price) ?? .max } ?? call.worstCaseMicros
-        unwritten.append(Ledger.Entry(t: clock(), kind: "spend", micros: actual, model: call.model))
+        unwritten.append(Ledger.Entry(t: clock(), kind: "spend", micros: actual, model: call.model, ticket: call.ledgerTicket))
         try? writeUnwritten()
-        return try throttle.settle(lease: lease, reservation: call.reservation, actualSpendMicros: actual)
+        let breakerOpen = try throttle.settle(lease: lease, reservation: call.reservation, actualSpendMicros: actual)
+        if breakerOpen && !tripped { trip() }
+        return breakerOpen
     }
 
-    /// Releases a call that never left the device, without charging it.
+    /// Releases a call that never left the device, without charging it, and
+    /// writes a release line settling its hold. A release line that cannot
+    /// be written is held like a spend line (`begin` throws
+    /// `.ledgerUnwritable` until it is written; a restart meanwhile charges
+    /// the hold's worst case).
     public func abandon(_ ticket: MeterTicket) throws {
         lock.lock(); defer { lock.unlock() }
         guard ticket.meter == id, let call = open.removeValue(forKey: ticket.id) else { throw MeterError.unknownTicket }
+        unwritten.append(Ledger.Entry(t: clock(), kind: "release", micros: 0, model: call.model, ticket: call.ledgerTicket))
+        try? writeUnwritten()
         try throttle.release(lease: lease, reservation: call.reservation)
     }
 
@@ -376,7 +432,14 @@ public final class ModelMeter: @unchecked Sendable {
         let u = try throttle.usage()
         let (spend, overflow) = u.windowSpendMicros.addingReportingOverflow(carriedOverCap ?? 0)
         return MeterStatus(windowSpendMicros: overflow ? .max : spend, reservedMicros: u.reservedSpendMicros,
-                           capMicros: settings.capMicros, circuitOpen: carriedOverCap != nil || u.circuitOpen)
+                           capMicros: settings.capMicros, circuitOpen: tripped || u.circuitOpen)
+    }
+
+    /// True while a ledger line is held only in memory because it could not
+    /// be written (see `.ledgerUnwritable`). A restart meanwhile loses it.
+    public var hasUnwrittenLines: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !unwritten.isEmpty
     }
 
     /// Owner action: closes the circuit breaker (Face ID through `owner`)
@@ -384,7 +447,9 @@ public final class ModelMeter: @unchecked Sendable {
     /// a reset marker is written and the window spend is zero. The owner
     /// check runs without the meter's lock, so other meter calls answer
     /// meanwhile. Calls in flight at the reset are charged to the new
-    /// period when they finish (their reservations move to it).
+    /// period when they finish (their reservations move to it, and their
+    /// holds are written again after the reset marker, so a restart before
+    /// they finish charges them to the new period).
     public func resetCircuit(owner: SeedProvider, reason: String = "Resume cloud model calls after reaching the spending limit") throws {
         lock.lock(); let current = throttle; lock.unlock()
         try current.resetCircuit(owner: owner, reason: reason)
@@ -398,11 +463,20 @@ public final class ModelMeter: @unchecked Sendable {
         }
         // Earlier spend belongs before the marker.
         try writeUnwritten()
-        try ledger.append(Ledger.Entry(t: clock(), kind: "reset", micros: 0, model: ""))
+        let now = clock()
+        try ledger.append(Ledger.Entry(t: now, kind: "reset", micros: 0, model: ""))
+        for key in open.keys.sorted() {
+            guard let call = open[key] else { continue }
+            do {
+                try ledger.append(Ledger.Entry(t: now, kind: "hold", micros: call.worstCaseMicros, model: call.model,
+                                               ticket: call.ledgerTicket))
+            } catch { throw MeterError.ledgerUnwritable }
+        }
         throttle = fresh
         lease = freshLease
         open = moved
         carriedOverCap = nil
+        tripped = false
     }
 
     /// Owner action, for a ledger the meter refuses to open
@@ -427,7 +501,20 @@ public final class ModelMeter: @unchecked Sendable {
         }
     }
 
-    /// Writes the held spend lines, oldest first. Caller holds `lock`.
+    /// The ledger id of ticket `key` from meter `meter`: unique across launches.
+    static func ledgerTicket(meter: MeterID, key: UInt64) -> String {
+        String(format: "%016llx%016llx-%llu", meter.high, meter.low, key)
+    }
+
+    /// Opens the breaker and records it in the ledger with a trip line (held
+    /// in memory if it cannot be written yet). Caller holds `lock`.
+    private func trip() {
+        tripped = true
+        unwritten.append(Ledger.Entry(t: clock(), kind: "trip", micros: 0, model: ""))
+        try? writeUnwritten()
+    }
+
+    /// Writes the held lines, oldest first. Caller holds `lock`.
     private func writeUnwritten() throws {
         while let entry = unwritten.first {
             do { try ledger.append(entry) } catch { throw MeterError.ledgerUnwritable }
@@ -460,9 +547,31 @@ struct Ledger {
         let kind: String
         let micros: UInt64
         let model: String
+        /// The call's ticket id: on every hold and release line, and on spend
+        /// lines written since holds were added. Never on reset or trip lines.
+        var ticket: String? = nil
     }
 
     static let keys: Set<String> = ["t", "kind", "micros", "model"]
+    static let ticketKeys = keys.union(["ticket"])
+
+    /// The keys a line of `kind` may have, or nil for an unknown kind.
+    private static func allowedKeys(_ kind: String) -> [Set<String>]? {
+        switch kind {
+        case "reset", "trip": [keys]
+        case "spend": [keys, ticketKeys]
+        case "hold", "release": [ticketKeys]
+        default: nil
+        }
+    }
+
+    /// 32 lowercase hex digits, a dash, then a decimal number (`ModelMeter.ledgerTicket`).
+    static func isTicketID(_ s: String) -> Bool {
+        let parts = s.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].count == 32, (1...20).contains(parts[1].count) else { return false }
+        return parts[0].allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
+            && parts[1].allSatisfy { $0.isASCII && $0.isNumber }
+    }
     let url: URL
 
     /// Opens the ledger, creating it (mode 0600) and its directory if needed.
@@ -505,9 +614,9 @@ struct Ledger {
         if lines.last?.isEmpty == true { lines.removeLast() }
         return try lines.enumerated().map { i, line in
             guard let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
-                  Set(object.keys) == Self.keys,
                   let entry = try? JSONDecoder().decode(Entry.self, from: Data(line)),
-                  entry.kind == "spend" || entry.kind == "reset" else {
+                  let allowed = Self.allowedKeys(entry.kind), allowed.contains(Set(object.keys)),
+                  object["ticket"] == nil || entry.ticket.map(Self.isTicketID) == true else {
                 throw MeterError.corruptLedger(line: i + 1)
             }
             return entry
@@ -516,16 +625,28 @@ struct Ledger {
 
     /// Spend after the last reset marker that is still inside the window
     /// (an entry at time t counts while now - t < window, as in the throttle;
-    /// entries dated in the future count). Saturates at UInt64.max.
-    func windowSpend(now: UInt64, windowSecs: UInt64) throws -> UInt64 {
+    /// entries dated in the future count), plus the worst case of each hold
+    /// there whose ticket has no spend or release line after the marker,
+    /// dated by the hold. Saturates at UInt64.max. `tripped` is whether a
+    /// trip line follows the last reset marker, however old it is.
+    func load(now: UInt64, windowSecs: UInt64) throws -> (spend: UInt64, tripped: Bool) {
         let all = try entries()
         let start = (all.lastIndex { $0.kind == "reset" }).map { $0 + 1 } ?? 0
+        let period = all[start...]
+        let settled = Set(period.compactMap { $0.kind == "spend" || $0.kind == "release" ? $0.ticket : nil })
+        func charged(_ e: Entry) -> Bool {
+            switch e.kind {
+            case "spend": true
+            case "hold": !settled.contains(e.ticket ?? "")
+            default: false
+            }
+        }
         var sum: UInt64 = 0
-        for e in all[start...] where e.kind == "spend" && (e.t > now ? 0 : now - e.t) < windowSecs {
+        for e in period where charged(e) && (e.t > now ? 0 : now - e.t) < windowSecs {
             let (s, overflow) = sum.addingReportingOverflow(e.micros)
             sum = overflow ? .max : s
         }
-        return sum
+        return (sum, period.contains { $0.kind == "trip" })
     }
 
     /// Appends one line and syncs it to disk.
