@@ -31,3 +31,7 @@ ultron-keys/
 
 # OS
 .DS_Store
+
+# Local Claude Code settings and the (not built) Freefall virtualenv
+.claude/settings.local.json
+.venv-freefall/
