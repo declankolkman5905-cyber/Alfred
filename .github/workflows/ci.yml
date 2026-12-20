@@ -39,6 +39,8 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror -I crates/ffi/include \
             crates/ffi/tests/c/abi_test.c target/debug/libultron_ffi.a -o build/abi_test
           ./build/abi_test
+      - name: C ABI under ASan, UBSan and leaks
+        run: sh scripts/sanitize_c_abi.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

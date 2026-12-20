@@ -49,6 +49,7 @@ if [ "${1:-}" = "--release" ]; then
   gate "cargo test --release" cargo test --workspace --release
 fi
 gate "C ABI test" c_abi
+gate "C ABI under ASan, UBSan and leaks" sh scripts/sanitize_c_abi.sh
 gate "pytest" pytest_gate
 gate "swift test (UltronKit)" swift_gate
 
