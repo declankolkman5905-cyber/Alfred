@@ -284,3 +284,74 @@ fn chess_solver_through_the_abi() {
         call(|o, l| unsafe { ultron_chess_solve(bad.as_ptr(), bad.len(), 5, 1000, o, l) });
     assert_eq!(code, ULTRON_INVALID_ARGUMENT);
 }
+
+fn solve_json(req: &str) -> (i32, Vec<u8>) {
+    // SAFETY: valid buffers.
+    call(|o, l| unsafe { ultron_chess_solve_json(req.as_ptr(), req.len(), o, l) })
+}
+
+const MATE_IN_2: &str = "k7/8/2K5/8/8/8/8/7R w - - 0 1";
+
+#[test]
+fn chess_json_applies_defaults() {
+    let (code, json) = solve_json(&format!(r#"{{"fen":"{MATE_IN_2}"}}"#));
+    assert_eq!(code, ULTRON_OK);
+    let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(v["outcome"], "mate");
+    assert_eq!(v["moves"], 2);
+    assert_eq!(v["time_limit_ms"], 20_000);
+    assert!(v["fen"].is_string() && v["notes"].is_array());
+}
+
+#[test]
+fn chess_json_rejects_unknown_fields() {
+    let (code, msg) = solve_json(&format!(r#"{{"fen":"{MATE_IN_2}","depth":3}}"#));
+    assert_eq!(code, ULTRON_INVALID_ARGUMENT);
+    assert!(!msg.is_empty());
+}
+
+#[test]
+fn chess_json_rejects_out_of_range_values() {
+    for field in [
+        r#""time_limit_ms":0"#,
+        r#""time_limit_ms":120001"#,
+        r#""max_moves":0"#,
+        r#""max_moves":11"#,
+        r#""node_budget":0"#,
+    ] {
+        let (code, _) = solve_json(&format!(r#"{{"fen":"{MATE_IN_2}",{field}}}"#));
+        assert_eq!(code, ULTRON_INVALID_ARGUMENT, "{field}");
+    }
+}
+
+#[test]
+fn chess_json_rejects_wrong_types_and_shapes() {
+    for req in [
+        format!(r#"{{"fen":"{MATE_IN_2}","max_moves":"3"}}"#),
+        format!(r#"{{"fen":"{MATE_IN_2}","max_moves":2.5}}"#),
+        r#"{"max_moves":3}"#.to_owned(),
+        r#"{"fen":5}"#.to_owned(),
+        format!(r#"["{MATE_IN_2}"]"#),
+        "not json".to_owned(),
+    ] {
+        let (code, _) = solve_json(&req);
+        assert_eq!(code, ULTRON_INVALID_ARGUMENT, "{req}");
+    }
+}
+
+#[test]
+fn chess_json_stops_at_the_time_limit() {
+    let fen = "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 9";
+    let req =
+        format!(r#"{{"fen":"{fen}","max_moves":10,"node_budget":1000000000,"time_limit_ms":1}}"#);
+    let (code, json) = solve_json(&req);
+    assert_eq!(code, ULTRON_OK);
+    let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(v["outcome"], "unknown");
+    assert_eq!(v["time_limit_ms"], 1);
+    assert!(v["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n == "stopped at the time limit"));
+}

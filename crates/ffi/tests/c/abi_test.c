@@ -133,6 +133,11 @@ int main(void) {
     CHECK(memmem(out, out_len, "\"outcome\":\"mate\"", 16) != NULL);
     CHECK(memmem(out, out_len, "\"moves\":2", 9) != NULL);
     ultron_bytes_free(out, out_len);
+    const char *chess_req = "{\"fen\":\"k7/8/2K5/8/8/8/8/7R w - - 0 1\",\"max_moves\":3}";
+    CHECK(ultron_chess_solve_json((const uint8_t *)chess_req, strlen(chess_req), &out, &out_len) == ULTRON_OK);
+    CHECK(memmem(out, out_len, "\"moves\":2", 9) != NULL);
+    CHECK(memmem(out, out_len, "\"time_limit_ms\":20000", 21) != NULL);
+    ultron_bytes_free(out, out_len);
 
     /* Throttle: a hard spend cap with an all-or-nothing reservation. */
     const char *limits = "{\"max_context_tokens\":1000,\"max_vram_mb\":0,\"max_agent_slots\":1,"

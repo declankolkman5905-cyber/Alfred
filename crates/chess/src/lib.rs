@@ -18,4 +18,4 @@ mod mate;
 pub use board::{
     perft, square_name, Color, FenError, Move, Piece, PieceKind, Position, MAX_FEN_BYTES,
 };
-pub use mate::{solve_mate, MateMethod, MateOutcome, MateReport, MAX_MATE_MOVES};
+pub use mate::{solve_mate, solve_mate_until, MateMethod, MateOutcome, MateReport, MAX_MATE_MOVES};
