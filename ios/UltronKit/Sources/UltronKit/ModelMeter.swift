@@ -21,6 +21,9 @@ public enum MeterError: Error, Equatable, Sendable {
     /// A ledger line did not parse (1-based). The meter refuses to start rather than guess.
     case corruptLedger(line: Int)
     case ledger(String)
+    /// A finished call's spend line could not be written to the ledger. The
+    /// meter holds it and refuses new calls until it can write it.
+    case ledgerUnwritable
 }
 
 /// One model's prices, in micro-dollars per million tokens, as the owner
@@ -131,12 +134,14 @@ public struct TokenUsage: Sendable, Equatable {
 
     /// Gemini: `usageMetadata.promptTokenCount` and `candidatesTokenCount`.
     /// `thoughtsTokenCount` (thinking, billed as output) is added when present.
+    /// `toolUsePromptTokenCount` (missing or null is 0) is added to input;
+    /// `cachedContentTokenCount` is not, as `promptTokenCount` includes it.
     public static func gemini(_ response: [String: Any]) -> TokenUsage? {
         guard let u = response["usageMetadata"] as? [String: Any],
-              let input = count(u["promptTokenCount"]), let output = count(u["candidatesTokenCount"]) else { return nil }
+              let prompt = count(u["promptTokenCount"]), let output = count(u["candidatesTokenCount"]),
+              let toolUse = countOrZero(u["toolUsePromptTokenCount"]) else { return nil }
         let thoughts = count(u["thoughtsTokenCount"]) ?? 0
-        let (total, overflow) = output.addingReportingOverflow(thoughts)
-        return TokenUsage(input: input, output: overflow ? .max : total)
+        return TokenUsage(input: saturatingSum([prompt, toolUse]), output: saturatingSum([output, thoughts]))
     }
 
     /// OpenAI-compatible: `usage.prompt_tokens` and `completion_tokens`.
@@ -144,9 +149,19 @@ public struct TokenUsage: Sendable, Equatable {
         pair(response, "prompt_tokens", "completion_tokens")
     }
 
-    /// Anthropic: `usage.input_tokens` and `output_tokens`.
+    /// Anthropic: input is `usage.input_tokens` + `cache_creation_input_tokens`
+    /// + `cache_read_input_tokens` (each missing or null is 0), all charged at
+    /// the plain input price: cache reads really cost less and cache writes
+    /// more. The app sends no `cache_control`, so both cache counts are
+    /// normally 0. Output is `output_tokens`, which includes thinking.
     public static func anthropic(_ response: [String: Any]) -> TokenUsage? {
-        pair(response, "input_tokens", "output_tokens")
+        guard let u = response["usage"] as? [String: Any], let output = count(u["output_tokens"]) else { return nil }
+        var inputs: [UInt64] = []
+        for key in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"] {
+            guard let tokens = countOrZero(u[key]) else { return nil }
+            inputs.append(tokens)
+        }
+        return TokenUsage(input: saturatingSum(inputs), output: output)
     }
 
     public static func gemini(_ data: Data) -> TokenUsage? { object(data).flatMap(gemini) }
@@ -163,6 +178,19 @@ public struct TokenUsage: Sendable, Equatable {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
+    /// Missing or JSON null is 0; anything else must be a count.
+    private static func countOrZero(_ value: Any?) -> UInt64? {
+        guard let value, !(value is NSNull) else { return 0 }
+        return count(value)
+    }
+
+    private static func saturatingSum(_ values: [UInt64]) -> UInt64 {
+        values.reduce(0) { a, b in
+            let (sum, overflow) = a.addingReportingOverflow(b)
+            return overflow ? .max : sum
+        }
+    }
+
     /// A non-negative whole number; never a boolean.
     private static func count(_ value: Any?) -> UInt64? {
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
@@ -170,9 +198,22 @@ public struct TokenUsage: Sendable, Equatable {
     }
 }
 
+/// A random 128-bit name for one `ModelMeter`, carried by its tickets.
+struct MeterID: Sendable, Hashable {
+    let high: UInt64
+    let low: UInt64
+
+    static func random() -> MeterID {
+        var g = SystemRandomNumberGenerator()
+        return MeterID(high: g.next(), low: g.next())
+    }
+}
+
 /// Permission for one model call, from `ModelMeter.begin`.
 public struct MeterTicket: Sendable, Hashable {
     let id: UInt64
+    /// The meter that issued it; any other meter refuses it.
+    let meter: MeterID
     public let model: String
     /// What was reserved: the most this call can cost within its token limits.
     public let worstCaseMicros: UInt64
@@ -209,19 +250,37 @@ public typealias MeterClock = @Sendable () -> UInt64
 ///
 /// The ledger is JSON Lines, one `{"t", "kind", "micros", "model"}` object
 /// per line; it holds nothing else (no prompts, replies or keys). Entries
-/// are never deleted. Use one meter per ledger file.
+/// are never deleted.
+///
+/// Use one meter per ledger file at a time: two meters on one file each
+/// count only their own calls since launch. The ledger records a call when
+/// it finishes, so a crash (or the app being killed) between `begin` and
+/// `finish` loses that call's cost: it was never written down.
 public final class ModelMeter: @unchecked Sendable {
     public let settings: MeterSettings
     public let prices: PriceTable
-    private let throttle: UltronThrottle
-    private let lease: UInt64
+    private let id = MeterID.random()
     private let ledger: Ledger
     private let clock: MeterClock
     private let lock = NSLock()
+    // Guarded by `lock`. The throttle and lease are replaced by an owner reset.
+    private var throttle: UltronThrottle
+    private var lease: UInt64
     private var nextKey: UInt64 = 1
-    private var open: [UInt64: (reservation: UInt64, price: ModelPrice)] = [:]
+    private var open: [UInt64: OpenCall] = [:]
+    /// Spend lines of finished calls that could not be written yet, oldest first.
+    private var unwritten: [Ledger.Entry] = []
     /// Ledger spend at launch that reached the cap; refuses calls until reset.
     private var carriedOverCap: UInt64?
+
+    /// A call between `begin` and `finish`/`abandon`, as the meter recorded it.
+    private struct OpenCall {
+        var reservation: UInt64
+        let amounts: ResourceAmounts
+        let price: ModelPrice
+        let model: String
+        let worstCaseMicros: UInt64
+    }
 
     public init(settings: MeterSettings, prices: PriceTable, ledgerURL: URL,
                 clock: @escaping MeterClock = { UInt64(Date().timeIntervalSince1970) }) throws {
@@ -229,11 +288,7 @@ public final class ModelMeter: @unchecked Sendable {
         self.settings = settings
         self.prices = prices
         self.clock = clock
-        guard let context = settings.contextTokens else { throw MeterError.invalidSettings("token limits too large") }
-        throttle = try UltronThrottle(limits: ThrottleLimits(
-            maxContextTokens: context, maxAgentSlots: settings.maxConcurrentCalls,
-            maxSpendMicros: settings.capMicros, spendWindowSecs: settings.windowSecs))
-        lease = try throttle.registerAgent("jarvis-cloud-models")
+        (throttle, lease) = try Self.makeThrottle(settings)
         ledger = try Ledger(url: ledgerURL)
 
         let carried = try ledger.windowSpend(now: clock(), windowSecs: settings.windowSecs)
@@ -245,8 +300,18 @@ public final class ModelMeter: @unchecked Sendable {
         }
     }
 
+    /// A fresh throttle for `settings` and the meter's lease on it.
+    private static func makeThrottle(_ settings: MeterSettings) throws -> (UltronThrottle, UInt64) {
+        guard let context = settings.contextTokens else { throw MeterError.invalidSettings("token limits too large") }
+        let throttle = try UltronThrottle(limits: ThrottleLimits(
+            maxContextTokens: context, maxAgentSlots: settings.maxConcurrentCalls,
+            maxSpendMicros: settings.capMicros, spendWindowSecs: settings.windowSecs))
+        return (throttle, try throttle.registerAgent("jarvis-cloud-models"))
+    }
+
     /// Reserves the worst case for one call. Throws `MeterError` and
-    /// reserves nothing if the call may not go ahead.
+    /// reserves nothing if the call may not go ahead; `.ledgerUnwritable`
+    /// while an earlier call's spend line still cannot be written.
     public func begin(model: String, inputTokens: UInt64, maxOutputTokens: UInt64) throws -> MeterTicket {
         guard let price = prices.price(for: model) else { throw MeterError.noPrice(model: model) }
         guard inputTokens <= settings.maxInputTokens else {
@@ -259,44 +324,51 @@ public final class ModelMeter: @unchecked Sendable {
             throw MeterError.overflow
         }
         lock.lock(); defer { lock.unlock() }
+        try writeUnwritten()
         // The throttle checks its breaker only for calls that cost something;
         // the meter refuses every call while it is open.
         let breakerOpen = try throttle.usage().circuitOpen
         if carriedOverCap != nil || breakerOpen { throw MeterError.circuitOpen }
         let key = nextKey
+        let amounts = ResourceAmounts(contextTokens: inputTokens + maxOutputTokens, agentSlots: 1, spendMicros: worst)
         let reservation: UInt64
         do {
-            reservation = try throttle.reserve(lease: lease, requestKey: key, amounts: ResourceAmounts(
-                contextTokens: inputTokens + maxOutputTokens, agentSlots: 1, spendMicros: worst))
+            reservation = try throttle.reserve(lease: lease, requestKey: key, amounts: amounts)
         } catch UltronError.limitExceeded(let reason) {
             throw reason == "circuit_open" ? MeterError.circuitOpen : MeterError.refused(reason: reason)
         }
         nextKey += 1
-        open[key] = (reservation, price)
-        return MeterTicket(id: key, model: model, worstCaseMicros: worst)
+        open[key] = OpenCall(reservation: reservation, amounts: amounts, price: price, model: model, worstCaseMicros: worst)
+        return MeterTicket(id: key, meter: id, model: model, worstCaseMicros: worst)
     }
 
     /// Charges a finished call and records it in the ledger. With `usage`
     /// nil (the provider reported none, or the call failed after it was
     /// sent) the worst case is charged. Returns true if the circuit breaker
-    /// is now open. At most once per ticket.
+    /// is now open. At most once per ticket, and only on the meter that
+    /// issued it (otherwise `.unknownTicket`, and nothing changes).
+    ///
+    /// The spend line is written (and synced) before the throttle is
+    /// charged. If it cannot be written the call is still charged (the money
+    /// is spent) and `finish` returns normally; the line is held in memory
+    /// and `begin` throws `.ledgerUnwritable` until it has been written.
     @discardableResult
     public func finish(_ ticket: MeterTicket, usage: TokenUsage?) throws -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let entry = open.removeValue(forKey: ticket.id) else { throw MeterError.unknownTicket }
+        guard ticket.meter == id, let call = open.removeValue(forKey: ticket.id) else { throw MeterError.unknownTicket }
         // Usage comes from the network: a cost too large to represent is
         // charged as the maximum, which opens the breaker.
-        let actual = usage.map { Self.cost($0, entry.price) ?? .max } ?? ticket.worstCaseMicros
-        let opened = try throttle.settle(lease: lease, reservation: entry.reservation, actualSpendMicros: actual)
-        try ledger.append(kind: "spend", micros: actual, model: ticket.model, t: clock())
-        return opened
+        let actual = usage.map { Self.cost($0, call.price) ?? .max } ?? call.worstCaseMicros
+        unwritten.append(Ledger.Entry(t: clock(), kind: "spend", micros: actual, model: call.model))
+        try? writeUnwritten()
+        return try throttle.settle(lease: lease, reservation: call.reservation, actualSpendMicros: actual)
     }
 
     /// Releases a call that never left the device, without charging it.
     public func abandon(_ ticket: MeterTicket) throws {
         lock.lock(); defer { lock.unlock() }
-        guard let entry = open.removeValue(forKey: ticket.id) else { throw MeterError.unknownTicket }
-        try throttle.release(lease: lease, reservation: entry.reservation)
+        guard ticket.meter == id, let call = open.removeValue(forKey: ticket.id) else { throw MeterError.unknownTicket }
+        try throttle.release(lease: lease, reservation: call.reservation)
     }
 
     public func status() throws -> MeterStatus {
@@ -307,14 +379,60 @@ public final class ModelMeter: @unchecked Sendable {
                            capMicros: settings.capMicros, circuitOpen: carriedOverCap != nil || u.circuitOpen)
     }
 
-    /// Owner action: closes the circuit breaker (Face ID through `owner`),
-    /// then writes a reset marker; spend before it no longer counts at the
-    /// next launch. Other meter calls wait while the owner authenticates.
+    /// Owner action: closes the circuit breaker (Face ID through `owner`)
+    /// and starts a new spending period, as a restart after the reset would:
+    /// a reset marker is written and the window spend is zero. The owner
+    /// check runs without the meter's lock, so other meter calls answer
+    /// meanwhile. Calls in flight at the reset are charged to the new
+    /// period when they finish (their reservations move to it).
     public func resetCircuit(owner: SeedProvider, reason: String = "Resume cloud model calls after reaching the spending limit") throws {
+        lock.lock(); let current = throttle; lock.unlock()
+        try current.resetCircuit(owner: owner, reason: reason)
+
         lock.lock(); defer { lock.unlock() }
-        try throttle.resetCircuit(owner: owner, reason: reason)
+        let (fresh, freshLease) = try Self.makeThrottle(settings)
+        var moved = open
+        for (key, call) in open {
+            // These all fit at once in the old throttle, so they fit in an empty one.
+            moved[key]?.reservation = try fresh.reserve(lease: freshLease, requestKey: key, amounts: call.amounts)
+        }
+        // Earlier spend belongs before the marker.
+        try writeUnwritten()
+        try ledger.append(Ledger.Entry(t: clock(), kind: "reset", micros: 0, model: ""))
+        throttle = fresh
+        lease = freshLease
+        open = moved
         carriedOverCap = nil
-        try ledger.append(kind: "reset", micros: 0, model: "", t: clock())
+    }
+
+    /// Owner action, for a ledger the meter refuses to open
+    /// (`.corruptLedger`): after Face ID through `owner`, renames the damaged
+    /// file to `<name>.damaged-<unix seconds>` (kept, mode 0600, never
+    /// deleted) and starts a fresh ledger holding one reset marker. Returns
+    /// the kept file's URL. If the owner check fails, nothing changes.
+    public static func recoverDamagedLedger(at url: URL, owner: SeedProvider, reason: String,
+                                            clock: @escaping MeterClock = { UInt64(Date().timeIntervalSince1970) }) throws -> URL {
+        try owner.withSeed(reason: reason) { _ in
+            let kept = url.deletingLastPathComponent().appendingPathComponent("\(url.lastPathComponent).damaged-\(clock())")
+            do {
+                try FileManager.default.moveItem(at: url, to: kept)
+            } catch {
+                throw MeterError.ledger("cannot set the damaged ledger aside: \(error.localizedDescription)")
+            }
+            guard chmod(kept.path, 0o600) == 0 else {
+                throw MeterError.ledger("cannot set the damaged ledger's permissions (errno \(errno))")
+            }
+            try Ledger(url: url).append(Ledger.Entry(t: clock(), kind: "reset", micros: 0, model: ""))
+            return kept
+        }
+    }
+
+    /// Writes the held spend lines, oldest first. Caller holds `lock`.
+    private func writeUnwritten() throws {
+        while let entry = unwritten.first {
+            do { try ledger.append(entry) } catch { throw MeterError.ledgerUnwritable }
+            unwritten.removeFirst()
+        }
     }
 
     /// ceil(input × inputPrice / 1e6) + ceil(output × outputPrice / 1e6), or nil on overflow.
@@ -350,9 +468,13 @@ struct Ledger {
     /// Opens the ledger, creating it (mode 0600) and its directory if needed.
     init(url: URL) throws {
         self.url = url
+        var folder: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        #if os(iOS)
+        folder[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
+        #endif
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+                                                    attributes: folder)
         } catch {
             throw MeterError.ledger("cannot create the ledger folder: \(error.localizedDescription)")
         }
@@ -361,8 +483,13 @@ struct Ledger {
         defer { close(fd) }
         guard fchmod(fd, 0o600) == 0 else { throw MeterError.ledger("cannot set ledger permissions (errno \(errno))") }
         #if os(iOS)
+        // Readable from the first unlock after boot until shutdown, so a call
+        // that finishes after the phone locks is still recorded.
         do {
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+            for path in [url.deletingLastPathComponent().path, url.path] {
+                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                                      ofItemAtPath: path)
+            }
         } catch {
             throw MeterError.ledger("cannot protect the ledger: \(error.localizedDescription)")
         }
@@ -401,10 +528,11 @@ struct Ledger {
         return sum
     }
 
-    func append(kind: String, micros: UInt64, model: String, t: UInt64) throws {
+    /// Appends one line and syncs it to disk.
+    func append(_ entry: Entry) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var line = try encoder.encode(Entry(t: t, kind: kind, micros: micros, model: model))
+        var line = try encoder.encode(entry)
         line.append(UInt8(ascii: "\n"))
         let fd = open(url.path, O_WRONLY | O_APPEND | O_CLOEXEC)
         guard fd >= 0 else { throw MeterError.ledger("cannot open the ledger (errno \(errno))") }

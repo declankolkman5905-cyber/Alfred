@@ -227,7 +227,9 @@ func makeMeter(_ dir: LedgerDir, _ clock: FakeClock, cap: UInt64 = 1_000_000,
     let anthropic = #"{"content":[],"usage":{"input_tokens":9,"output_tokens":11}}"#
     #expect(TokenUsage.anthropic(Data(anthropic.utf8)) == TokenUsage(input: 9, output: 11))
     #expect(TokenUsage.anthropic(["usage": ["input_tokens": 9, "output_tokens": true]]) == nil)
-    #expect(TokenUsage.anthropic(["usage": ["output_tokens": 11]]) == nil)
+    // A missing input_tokens counts as 0 (any Anthropic usage field may be absent or null); output_tokens may not be.
+    #expect(TokenUsage.anthropic(["usage": ["output_tokens": 11]]) == TokenUsage(input: 0, output: 11))
+    #expect(TokenUsage.anthropic(["usage": ["input_tokens": 9]]) == nil)
     #expect(TokenUsage.anthropic(Data("not json".utf8)) == nil)
     // Each shape reads only its own fields.
     #expect(TokenUsage.openAI(Data(anthropic.utf8)) == nil)
@@ -257,4 +259,226 @@ func makeMeter(_ dir: LedgerDir, _ clock: FakeClock, cap: UInt64 = 1_000_000,
         try JSONDecoder().decode(MeterSettings.self, from: Data(
             #"{"capMicros":0,"windowSecs":60,"maxConcurrentCalls":1,"maxInputTokens":1,"maxOutputTokens":1}"#.utf8))
     }
+}
+
+// MARK: - Review fixes
+
+/// Settings with room for eight calls at once.
+func wideSettings(cap: UInt64 = 1_000_000) throws -> MeterSettings {
+    try MeterSettings(capMicros: cap, windowSecs: 3_600, maxConcurrentCalls: 8,
+                      maxInputTokens: 1_000_000, maxOutputTokens: 10_000)
+}
+
+@Test func aTicketFromAnotherMeterIsRefused() throws {
+    let dirA = LedgerDir(); defer { dirA.remove() }
+    let dirB = LedgerDir(); defer { dirB.remove() }
+    let clock = FakeClock(meterStart)
+    let a = try makeMeter(dirA, clock)
+    let b = try makeMeter(dirB, clock)
+    let ticketA = try a.begin(model: "m", inputTokens: 100, maxOutputTokens: 100)
+    let ticketB = try b.begin(model: "m", inputTokens: 10, maxOutputTokens: 10)
+    #expect(throws: MeterError.unknownTicket) { try b.finish(ticketA, usage: TokenUsage(input: 1, output: 1)) }
+    #expect(throws: MeterError.unknownTicket) { try b.abandon(ticketA) }
+    #expect(try b.status().reservedMicros == 30)
+    #expect(try b.finish(ticketB, usage: TokenUsage(input: 4, output: 5)) == false)
+    #expect(try b.status() == MeterStatus(windowSpendMicros: 14, reservedMicros: 0, capMicros: 1_000_000, circuitOpen: false))
+    #expect(try dirB.lines().map { $0["micros"] as? UInt64 } == [14])
+    // A's ticket is still open on A.
+    #expect(try a.status().reservedMicros == 300)
+    try a.abandon(ticketA)
+}
+
+@Test func finishChargesWhatTheMeterRecordedNotTheTicketsFields() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let meter = try makeMeter(dir, FakeClock(meterStart))
+    let real = try meter.begin(model: "m", inputTokens: 10, maxOutputTokens: 10)
+    let forged = MeterTicket(id: real.id, meter: real.meter, model: "other", worstCaseMicros: 1)
+    try meter.finish(forged, usage: nil)
+    let line = try #require(try dir.lines().last)
+    #expect(line["micros"] as? UInt64 == 30 && line["model"] as? String == "m")
+}
+
+@Test func aLedgerThatCannotBeWrittenStopsNewCallsUntilItCan() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let clock = FakeClock(meterStart)
+    let meter = try makeMeter(dir, clock)
+    let ticket = try meter.begin(model: "m", inputTokens: 10, maxOutputTokens: 10)
+    do {
+        #expect(chmod(dir.url.path, 0o400) == 0)
+        defer { chmod(dir.url.path, 0o600) }
+        clock.advance(3)
+        // The call happened: finish charges it and returns normally.
+        #expect(try meter.finish(ticket, usage: TokenUsage(input: 2, output: 3)) == false)
+        #expect(try meter.status().windowSpendMicros == 8)
+        #expect(throws: MeterError.ledgerUnwritable) { try meter.begin(model: "m", inputTokens: 1, maxOutputTokens: 1) }
+        #expect(throws: MeterError.ledgerUnwritable) { try meter.begin(model: "m", inputTokens: 1, maxOutputTokens: 1) }
+        #expect(try String(decoding: Data(contentsOf: dir.url), as: UTF8.self).isEmpty)
+    }
+    try meter.abandon(try meter.begin(model: "m", inputTokens: 1, maxOutputTokens: 1))
+    #expect(try dir.lines().count == 1)
+    let line = try #require(try dir.lines().first)
+    #expect(line["micros"] as? UInt64 == 8 && line["t"] as? UInt64 == meterStart + 3 && line["kind"] as? String == "spend")
+    #expect(try meter.status().windowSpendMicros == 8)
+}
+
+@Test func aResetStartsANewPeriodInTheSameSession() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let meter = try makeMeter(dir, FakeClock(meterStart))
+    #expect(try meter.finish(try meter.begin(model: "m", inputTokens: 100, maxOutputTokens: 100), usage: TokenUsage(input: 100, output: 5_000)))
+    #expect(try meter.status().circuitOpen)
+    try meter.resetCircuit(owner: InMemorySeeds(seed: try Ultron.generateSeed()))
+    #expect(try meter.status() == MeterStatus(windowSpendMicros: 0, reservedMicros: 0, capMicros: 1_000_000, circuitOpen: false))
+    // A call costing the full cap fits.
+    let full = try meter.begin(model: "m", inputTokens: 1_000_000, maxOutputTokens: 0)
+    #expect(try meter.finish(full, usage: TokenUsage(input: 1_000_000, output: 0)) == false)
+    #expect(try meter.status() == MeterStatus(windowSpendMicros: 1_000_000, reservedMicros: 0, capMicros: 1_000_000, circuitOpen: false))
+    #expect(try dir.lines().map { $0["kind"] as? String } == ["spend", "reset", "spend"])
+}
+
+@Test func aCallInFlightAtTheResetIsChargedToTheNewPeriod() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let meter = try makeMeter(dir, FakeClock(meterStart))
+    let inFlight = try meter.begin(model: "m", inputTokens: 1_000, maxOutputTokens: 1_000)
+    #expect(try meter.finish(try meter.begin(model: "m", inputTokens: 1, maxOutputTokens: 1), usage: TokenUsage(input: 1, output: 5_000)))
+    try meter.resetCircuit(owner: InMemorySeeds(seed: try Ultron.generateSeed()))
+    #expect(try meter.status() == MeterStatus(windowSpendMicros: 0, reservedMicros: 3_000, capMicros: 1_000_000, circuitOpen: false))
+    // It used more than it reserved: the new period's breaker opens.
+    #expect(try meter.finish(inFlight, usage: TokenUsage(input: 1_000, output: 2_000)))
+    #expect(try meter.status() == MeterStatus(windowSpendMicros: 5_000, reservedMicros: 0, capMicros: 1_000_000, circuitOpen: true))
+    #expect(try dir.lines().map { $0["kind"] as? String } == ["spend", "reset", "spend"])
+    #expect(try dir.lines().last?["micros"] as? UInt64 == 5_000)
+}
+
+/// An owner whose Face ID prompt stays up until the test releases it.
+final class SlowOwner: SeedProvider, @unchecked Sendable {
+    let asked = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    func withSeed<T>(reason: String, _ body: ([UInt8]) throws -> T) throws -> T {
+        asked.signal()
+        release.wait()
+        return try body([UInt8](repeating: 7, count: 32))
+    }
+}
+
+@Test func theMeterAnswersWhileTheOwnerAuthenticates() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let meter = try makeMeter(dir, FakeClock(meterStart))
+    let owner = SlowOwner()
+    let resetDone = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        _ = try? meter.resetCircuit(owner: owner)
+        resetDone.signal()
+    }
+    #expect(owner.asked.wait(timeout: .now() + 10) == .success)
+    let statusDone = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        _ = try? meter.status()
+        statusDone.signal()
+    }
+    let answered = statusDone.wait(timeout: .now() + 3) == .success
+    owner.release.signal()
+    #expect(answered)
+    #expect(resetDone.wait(timeout: .now() + 10) == .success)
+    if !answered { _ = statusDone.wait(timeout: .now() + 10) }
+    #expect(try dir.lines().map { $0["kind"] as? String } == ["reset"])
+}
+
+@Test func aDamagedLedgerIsKeptAndReplacedOnlyByTheOwner() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let clock = FakeClock(meterStart)
+    try dir.write([spend(meterStart - 5, 10), "{not json"])
+    let original = try Data(contentsOf: dir.url)
+    #expect(throws: MeterError.corruptLedger(line: 2)) { try makeMeter(dir, clock) }
+    let folder = dir.url.deletingLastPathComponent()
+
+    #expect(throws: UltronError.denied(reason: "owner_not_authenticated")) {
+        try ModelMeter.recoverDamagedLedger(at: dir.url, owner: NoOwner(), reason: "Recover", clock: clock.meterClock)
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["ledger.jsonl"])
+    #expect(try Data(contentsOf: dir.url) == original)
+    #expect(throws: MeterError.corruptLedger(line: 2)) { try makeMeter(dir, clock) }
+
+    let kept = try ModelMeter.recoverDamagedLedger(at: dir.url, owner: InMemorySeeds(seed: try Ultron.generateSeed()),
+                                                   reason: "Recover", clock: clock.meterClock)
+    #expect(kept == folder.appendingPathComponent("ledger.jsonl.damaged-\(meterStart)"))
+    #expect(try Data(contentsOf: kept) == original)
+    #expect((try FileManager.default.attributesOfItem(atPath: kept.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    let meter = try makeMeter(dir, clock)
+    #expect(try meter.status() == MeterStatus(windowSpendMicros: 0, reservedMicros: 0, capMicros: 1_000_000, circuitOpen: false))
+    #expect(try dir.lines().map { $0["kind"] as? String } == ["reset"])
+}
+
+@Test func aFreeModelIsRefusedWhileTheBreakerIsOpen() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let prices = try PriceTable(["m": ModelPrice(inputMicrosPerMillion: 1_000_000, outputMicrosPerMillion: 2_000_000),
+                                 "local": ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0)])
+    let meter = try makeMeter(dir, FakeClock(meterStart), prices: prices)
+    #expect(try meter.finish(try meter.begin(model: "m", inputTokens: 1, maxOutputTokens: 1), usage: TokenUsage(input: 1, output: 100)))
+    #expect(throws: MeterError.circuitOpen) { try meter.begin(model: "local", inputTokens: 1, maxOutputTokens: 1) }
+    #expect(try meter.status().reservedMicros == 0)
+}
+
+@Test func aWorstCaseThatOverflowsIsRefusedByBegin() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let settings = try MeterSettings(capMicros: 1_000_000, windowSecs: 3_600, maxConcurrentCalls: 1,
+                                     maxInputTokens: UInt64.max - 1, maxOutputTokens: 1)
+    let prices = try PriceTable(["dear": ModelPrice(inputMicrosPerMillion: PriceTable.maxPrice, outputMicrosPerMillion: 0)])
+    let meter = try ModelMeter(settings: settings, prices: prices, ledgerURL: dir.url, clock: FakeClock(meterStart).meterClock)
+    #expect(throws: MeterError.overflow) { try meter.begin(model: "dear", inputTokens: UInt64.max - 1, maxOutputTokens: 0) }
+    #expect(try meter.status().reservedMicros == 0)
+}
+
+@Test func cacheAndToolUseTokensCountAsInput() throws {
+    let anthropic = #"{"usage":{"input_tokens":9,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"output_tokens":11}}"#
+    #expect(TokenUsage.anthropic(Data(anthropic.utf8)) == TokenUsage(input: 1_109, output: 11))
+    let nulls = #"{"usage":{"input_tokens":null,"cache_creation_input_tokens":null,"cache_read_input_tokens":5,"output_tokens":11}}"#
+    #expect(TokenUsage.anthropic(Data(nulls.utf8)) == TokenUsage(input: 5, output: 11))
+    let allNull = #"{"usage":{"input_tokens":null,"cache_creation_input_tokens":null,"cache_read_input_tokens":null,"output_tokens":4}}"#
+    #expect(TokenUsage.anthropic(Data(allNull.utf8)) == TokenUsage(input: 0, output: 4))
+    #expect(TokenUsage.anthropic(Data(#"{"usage":{"input_tokens":1,"output_tokens":null}}"#.utf8)) == nil)
+    #expect(TokenUsage.anthropic(["usage": ["input_tokens": 1, "cache_read_input_tokens": -1, "output_tokens": 1]]) == nil)
+    #expect(TokenUsage.anthropic(["usage": ["input_tokens": UInt64.max, "cache_read_input_tokens": 1, "output_tokens": 1]])
+            == TokenUsage(input: .max, output: 1))
+
+    let gemini = #"{"usageMetadata":{"promptTokenCount":12,"toolUsePromptTokenCount":30,"cachedContentTokenCount":8,"candidatesTokenCount":34,"thoughtsTokenCount":6}}"#
+    #expect(TokenUsage.gemini(Data(gemini.utf8)) == TokenUsage(input: 42, output: 40))
+    #expect(TokenUsage.gemini(Data(#"{"usageMetadata":{"promptTokenCount":12,"toolUsePromptTokenCount":null,"candidatesTokenCount":34}}"#.utf8))
+            == TokenUsage(input: 12, output: 34))
+}
+
+@Test func anExistingLedgerIsMadePrivate() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    try dir.write([spend(meterStart - 5, 10)])
+    #expect(chmod(dir.url.path, 0o644) == 0)
+    _ = try makeMeter(dir, FakeClock(meterStart))
+    #expect((try FileManager.default.attributesOfItem(atPath: dir.url.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+}
+
+@Test func concurrentCallsAreAllChargedAndRecorded() throws {
+    let dir = LedgerDir(); defer { dir.remove() }
+    let meter = try ModelMeter(settings: try wideSettings(), prices: meterPrices, ledgerURL: dir.url,
+                               clock: FakeClock(meterStart).meterClock)
+    let failures = TallyCounter()
+    DispatchQueue.concurrentPerform(iterations: 8) { thread in
+        for i in 0..<50 {
+            do {
+                let ticket = try meter.begin(model: "m", inputTokens: 100, maxOutputTokens: 100)
+                // Thread t's call i costs (t + 1) + 2 × i micro-dollars.
+                try meter.finish(ticket, usage: TokenUsage(input: UInt64(thread + 1), output: UInt64(i)))
+            } catch { failures.add() }
+        }
+    }
+    // Σ over 8 threads of Σ_i ((t + 1) + 2i) = 50 × 36 + 8 × 2 × 1,225 = 21,400.
+    #expect(failures.value == 0)
+    #expect(try meter.status() == MeterStatus(windowSpendMicros: 21_400, reservedMicros: 0, capMicros: 1_000_000, circuitOpen: false))
+    let lines = try dir.lines()
+    #expect(lines.count == 400)
+    #expect(lines.reduce(UInt64(0)) { $0 + (($1["micros"] as? UInt64) ?? 0) } == 21_400)
+}
+
+final class TallyCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func add() { lock.lock(); n += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return n }
 }
