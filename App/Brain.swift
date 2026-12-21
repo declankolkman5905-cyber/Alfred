@@ -305,8 +305,10 @@ enum Agent {
             )
             if screenConsentGranted {
                 (image, imageNote) = await ScreenGrab.get()
+                ActionLogStore.shared.record(tool: "look_at_screen", outcome: image == nil ? .failed : .done, code: image == nil ? "no_access" : "ok")
                 if image == nil { imageNote = "Screen reading was approved, but no current screen frame or screenshot was available." }
             } else {
+                ActionLogStore.shared.record(tool: "look_at_screen", outcome: .declined, code: "consent_denied")
                 imageNote = "The user declined screen access for this request. Answer without screen data and do not ask again during this turn."
             }
         }
@@ -346,7 +348,11 @@ enum Agent {
                 }
                 if screenConsentGranted {
                     let g = await ScreenGrab.get()
+                    ActionLogStore.shared.record(tool: "look_at_screen", outcome: g.0 == nil ? .failed : .done, code: g.0 == nil ? "no_access" : "ok")
                     if g.0 != nil { image = g.0; imageNote = g.1; c = await build(); continue }
+                } else {
+                    env.screenAccessDenied = true
+                    ActionLogStore.shared.record(tool: "look_at_screen", outcome: .declined, code: "consent_denied")
                 }
             }
             if !r.text.isEmpty { final = r.text }
