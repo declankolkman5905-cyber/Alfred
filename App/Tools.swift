@@ -233,6 +233,16 @@ enum Tools {
         await askOwner(title, message, approve: approve, phase: .reading)
     }
 
+    /// Direct writes and billable operations require a native approval. If untrusted material
+    /// influenced the request, require device-owner authentication as a second, independent check.
+    private static func askAction(_ env: ToolEnv, _ title: String, _ message: String,
+                                  approve: String = "Confirm", action: String) async -> Bool {
+        guard await askOwner(title, message, approve: approve, phase: .approving) else { return false }
+        guard env.sawOutsideContent || env.hasImage else { return true }
+        let reason = ActionGate.reason(assistant: Settings.shared.name, label: action)
+        return await Assistant.shared.ownerConfirms(reason)
+    }
+
     private static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
         env.fail("consent_denied", "I haven't \(action), master. You didn't approve it.")
     }
@@ -264,6 +274,9 @@ enum Tools {
             if env.screenAccessDenied { return "The owner declined screen access for this request. Do not ask again during this turn; answer without screen data." }
             return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to share a screenshot only if they still need help with the screen."
         case "find_checkmate":
+            if env.screenAccessDenied {
+                return env.fail("consent_denied", "You declined screen access for this request, master. I won't ask again.")
+            }
             guard settings.screenMode != "never" else {
                 return env.fail("no_access", "Screen reading is off in Settings, master.")
             }
@@ -273,13 +286,13 @@ enum Tools {
             return untrusted(env, "chessboard image and analysis", await ChessFlow.find(moves: wholeNumber(n(a, "moves"), 5, 1...99)))
         case "remember":
             let fact = s(a, "fact")
-            guard await askOwner("Save this to memory?", "Alfred wants to add this fact to long-term memory:\n\n\(fact)") else {
+            guard await askAction(env, "Save this to memory?", "Alfred wants to add this fact to long-term memory:\n\n\(fact)", approve: "Save memory", action: "save a memory") else {
                 return consentDenied(env, "saved that memory")
             }
             return MemoryStore.shared.remember(fact)
         case "forget":
             let about = s(a, "about")
-            guard await askOwner("Delete saved memory?", "Alfred wants to remove memories matching:\n\n\(about)", approve: "Delete memory") else {
+            guard await askAction(env, "Delete saved memory?", "Alfred wants to remove memories matching:\n\n\(about)", approve: "Delete memory", action: "delete saved memory") else {
                 return consentDenied(env, "deleted that memory")
             }
             return MemoryStore.shared.forget(about)
@@ -290,7 +303,7 @@ enum Tools {
             return untrusted(env, "saved memory", MemoryStore.shared.search(s(a, "query")))
         case "save_note":
             let note = s(a, "text")
-            guard await askOwner("Save this note?", "Alfred wants to add this to Jarvis Notes:\n\n\(note)", approve: "Save note") else {
+            guard await askAction(env, "Save this note?", "Alfred wants to add this to Jarvis Notes:\n\n\(note)", approve: "Save note", action: "save a note") else {
                 return consentDenied(env, "saved that note")
             }
             return MemoryStore.shared.saveNote(note)
@@ -298,7 +311,7 @@ enum Tools {
         case "get_news": return untrusted(env, "news", await Web.news(s(a, "topic")))
         case "read_webpage": return untrusted(env, "web page", await Web.readPage(s(a, "url")))
         case "deep_research":
-            guard await askOwner("Start deep research?", "Alfred will use your configured AI provider to research this question and save a report to the Reports tab. Usage may count toward your provider's charges or limits.\n\n\(s(a, "question"))", approve: "Start research") else {
+            guard await askAction(env, "Start deep research?", "Alfred will use your configured AI provider to research this question and save a report to the Reports tab. Usage may count toward your provider's charges or limits.\n\n\(s(a, "question"))", approve: "Start research", action: "start deep research") else {
                 return consentDenied(env, "started deep research")
             }
             return untrusted(env, "research report", await Research.run(s(a, "question")))
@@ -311,7 +324,7 @@ enum Tools {
         case "run_agent":
             let name = s(a, "name")
             let task = s(a, "task")
-            guard await askOwner("Run this custom agent?", "Alfred will run \(name) on this task. The agent may use the tools enabled for it:\n\n\(task)", approve: "Run agent") else {
+            guard await askAction(env, "Run this custom agent?", "Alfred will run \(name) on this task. The agent may use the tools enabled for it:\n\n\(task)", approve: "Run agent", action: "run custom agent \(name)") else {
                 return consentDenied(env, "ran that agent")
             }
             return untrusted(env, "custom agent result", await CustomAgents.run(name, task: task, env: env))
@@ -349,7 +362,7 @@ enum Tools {
             guard await askRead("Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone.", approve: "Read status") else {
                 return consentDenied(env, "read iPhone status")
             }
-            return await MainActor.run { Telemetry.summary() }
+            return untrusted(env, "device status", await MainActor.run { Telemetry.summary() })
         case "find_contact":
             let name = s(a, "name")
             guard await askRead("Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to your configured AI provider.", approve: "Look up contact") else {
@@ -362,7 +375,7 @@ enum Tools {
             let notes = s(a, "notes")
             let dueText = due.map { $0.0.formatted(date: .abbreviated, time: $0.1 ? .shortened : .omitted) } ?? "No due date"
             let preview = "Reminder: \(title)\nDue: \(dueText)\nNotes: \(notes)"
-            guard await askOwner("Create this reminder?", preview, approve: "Create reminder") else {
+            guard await askAction(env, "Create this reminder?", preview, approve: "Create reminder", action: "create reminder") else {
                 return consentDenied(env, "created that reminder")
             }
             return await CalendarService.addReminder(title: title, due: due?.0, hasTime: due?.1 ?? false, notes: notes.isEmpty ? nil : notes)
@@ -379,7 +392,7 @@ enum Tools {
             let startText = start.0.formatted(date: .full, time: start.1 ? .shortened : .omitted)
             let endText = end?.formatted(date: .omitted, time: .shortened) ?? "One hour after start"
             let preview = "Event: \(title)\nStart: \(startText)\nEnd: \(endText)\nLocation: \(loc)\nNotes: \(notes)"
-            guard await askOwner("Create this calendar event?", preview, approve: "Create event") else {
+            guard await askAction(env, "Create this calendar event?", preview, approve: "Create event", action: "create calendar event") else {
                 return consentDenied(env, "created that calendar event")
             }
             return await CalendarService.addEvent(title: title, start: start.0, end: end,
@@ -397,7 +410,7 @@ enum Tools {
                              preview: "Shortcut: \(h.name)\nTimer: \(Int(m.rounded())) minutes")
             }
             let label = s(a, "label").isEmpty ? "Timer" : s(a, "label")
-            guard await askOwner("Set this timer?", "Alfred will start a \(Int(m.rounded()))-minute timer labelled \(label).", approve: "Set timer") else {
+            guard await askAction(env, "Set this timer?", "Alfred will start a \(Int(m.rounded()))-minute timer labelled \(label).", approve: "Set timer", action: "set timer") else {
                 return consentDenied(env, "set that timer")
             }
             let endDate = Date().addingTimeInterval(m * 60)
@@ -412,7 +425,7 @@ enum Tools {
                              preview: "Shortcut: \(h.name)\nTime: \(when.0.formatted(date: .full, time: .shortened))")
             }
             let label = s(a, "label").isEmpty ? "Alarm" : s(a, "label")
-            guard await askOwner("Set this alarm?", "Alfred will schedule an alert for \(when.0.formatted(date: .full, time: .shortened)), labelled \(label).", approve: "Set alarm") else {
+            guard await askAction(env, "Set this alarm?", "Alfred will schedule an alert for \(when.0.formatted(date: .full, time: .shortened)), labelled \(label).", approve: "Set alarm", action: "set alarm") else {
                 return consentDenied(env, "set that alarm")
             }
             await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0)
@@ -448,7 +461,7 @@ enum Tools {
         case "start_pilot":
             let goal = s(a, "goal").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
-            guard await askOwner("Start the screen pilot?", "Alfred will open the screen pilot for this goal. The pilot may read on-screen information that you choose to share:\n\n\(goal)", approve: "Open pilot") else {
+            guard await askAction(env, "Start the screen pilot?", "Alfred will open the screen pilot for this goal. The pilot may read on-screen information that you choose to share:\n\n\(goal)", approve: "Open pilot", action: "start screen pilot") else {
                 return consentDenied(env, "started the screen pilot")
             }
             let opened = await MainActor.run { () -> Bool in
@@ -471,7 +484,7 @@ enum Tools {
                               preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones the user named out loud.")
         case "copy_to_clipboard":
             let t = s(a, "text")
-            guard await askOwner("Copy this to the clipboard?", String(t.prefix(1000)), approve: "Copy text") else {
+            guard await askAction(env, "Copy this to the clipboard?", String(t.prefix(1000)), approve: "Copy text", action: "copy text to clipboard") else {
                 return consentDenied(env, "copied that text")
             }
             await MainActor.run { UIPasteboard.general.string = t }
@@ -484,14 +497,14 @@ enum Tools {
             return t.isEmpty ? "The clipboard is empty or isn't text." : untrusted(env, "clipboard", String(t.prefix(4000)))
         case "flashlight":
             let on = (a["on"] as? Bool) ?? (s(a, "on") == "true")
-            guard await askOwner(on ? "Turn on the flashlight?" : "Turn off the flashlight?", "Alfred will \(on ? "turn on" : "turn off") the iPhone flashlight.", approve: "Continue") else {
+            guard await askAction(env, on ? "Turn on the flashlight?" : "Turn off the flashlight?", "Alfred will \(on ? "turn on" : "turn off") the iPhone flashlight.", approve: "Continue", action: on ? "turn on flashlight" : "turn off flashlight") else {
                 return consentDenied(env, "changed the flashlight")
             }
             return await MainActor.run { Telemetry.torch(on) }
         case "set_brightness":
             let level = n(a, "level") ?? 0.5
             guard level.isFinite, (0...1).contains(level) else { return env.fail("bad_input", "Brightness must be between 0 and 1.") }
-            guard await askOwner("Change screen brightness?", "Alfred will set brightness to \(Int(level * 100)) percent.", approve: "Change brightness") else {
+            guard await askAction(env, "Change screen brightness?", "Alfred will set brightness to \(Int(level * 100)) percent.", approve: "Change brightness", action: "change screen brightness") else {
                 return consentDenied(env, "changed screen brightness")
             }
             return await MainActor.run { Telemetry.setBrightness(level) }
