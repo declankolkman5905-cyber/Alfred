@@ -26,6 +26,9 @@ key stop working once the kernel no longer lists it.
 
 ## 2. The kernel (every launch)
 
+This is a generic example that turns the built-in file tools on. The Jarvis app
+itself does not: see section 12 for what it configures.
+
 ```swift
 let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: true)
@@ -376,12 +379,15 @@ so those counts are normally 0.
 ### The ledger
 
 The ledger is a JSON Lines file with one `{"t", "kind", "micros", "model"}`
-object per line. It holds no prompts, replies or keys. Kinds are `spend` and
-`reset`. It is created owner-only, each line is synced as it is written, and
+object per line, plus a `ticket` string (a hex meter id and a counter) on hold,
+release and newer spend lines. It holds no prompts, replies or keys. Kinds are
+`hold`, `spend`, `release`, `reset` and `trip`. It is created owner-only, each line is synced as it is written, and
 entries are never deleted. At launch the meter adds up the spend after the last
 reset marker that is still inside the window. If that reaches the cap, calls
-are refused until the owner resets. A call that is killed between `begin` and
-`finish` is never written down.
+are refused until the owner resets. `begin` writes a `hold` line at the call's
+worst-case cost, and `finish` or `abandon` settles it with a `spend` or
+`release` line. A call killed in between leaves its hold unsettled, and the
+next launch counts the hold at its worst case.
 
 ### Reset and recovery, with owner approval
 
@@ -437,9 +443,13 @@ vision model's reading of the board.
   The app creates it on first launch and keeps only the public key beside it,
   which is not secret, so the kernel starts without a Face ID prompt.
 * Each action gets its own single-use token, approved with Face ID. A token
-  covers exactly one action. The kernel allows up to 300 seconds; the app mints
-  tokens for 120 seconds, to leave room for a passcode fallback.
-* The kernel is built with process execution off and no built-in file tools.
+  covers exactly one action. The kernel's own default cap on token lifetime is
+  3600 seconds; the app sets it to 300, and mints tokens for 120 seconds, to
+  leave room for a passcode fallback.
+* The app builds its kernel with process execution off (also the kernel
+  default) and `builtinFileTools: false` (also the kernel default; the section 2
+  example turns them on). Its workspace roots are its storage folder and the
+  shared app-group container.
 * An `https` link maps onto the NETWORK resource (host and port; port 443 when
   none is given). The app registers one tool that opens the link only if it
   matches the approved host and port, and reports whether iOS opened it.
