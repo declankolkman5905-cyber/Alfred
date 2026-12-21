@@ -18,7 +18,7 @@ const MAGIC: &[u8; 16] = b"ULTRON-SPEND-V1\0";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 200_000;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpendSnapshot {
     pub high_water_secs: u64,
     pub next_reservation_id: u64,
@@ -143,6 +143,13 @@ impl SpendStore {
     /// Atomically persists a full snapshot before publishing it in memory.
     pub(crate) fn commit(&self, next: SpendSnapshot) -> Result<(), ()> {
         let mut current = self.state.lock().map_err(|_| ())?;
+        // Detect external replacement or corruption rather than overwriting
+        // the journal with a stale in-memory copy.
+        let mut file = self.open_file().map_err(|_| ())?;
+        let on_disk = self.read_snapshot(&mut file, true).map_err(|_| ())?;
+        if on_disk != *current {
+            return Err(());
+        }
         self.write_snapshot(&next).map_err(|_| ())?;
         *current = next;
         Ok(())
@@ -428,6 +435,21 @@ mod tests {
         )
         .unwrap();
         assert!(SpendStore::open(&path, 10_000, 1_000_000).is_err());
+    }
+
+    #[test]
+    fn tampered_journal_is_not_overwritten_by_a_stale_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_path(&dir);
+        let (store, snapshot) = SpendStore::open(&path, 10_000, 1_000_000).unwrap();
+        std::fs::write(&path, b"corrupted by another writer").unwrap();
+        std::fs::set_permissions(
+            &path,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
+        assert!(store.commit(snapshot).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"corrupted by another writer");
     }
 
     #[test]
