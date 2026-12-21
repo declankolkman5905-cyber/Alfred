@@ -61,7 +61,7 @@ impl SpendStore {
         let parent_meta = std::fs::symlink_metadata(parent)?;
         if !parent_meta.is_dir()
             || parent_meta.file_type().is_symlink()
-            || parent_meta.mode() & 0o777 != 0o700
+            || parent_meta.mode() & 0o7777 != 0o700
         {
             return Err(permission(
                 "spend state directory must be a real private directory (mode 0700)",
@@ -329,7 +329,7 @@ impl SpendStore {
 
 fn validate_private_file(file: &File, label: &str) -> std::io::Result<()> {
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.mode() & 0o777 != 0o600 || meta.nlink() != 1 {
+    if !meta.is_file() || meta.mode() & 0o7777 != 0o600 || meta.nlink() != 1 {
         return Err(permission(&format!(
             "{label} must be an owner-only regular file (mode 0600)"
         )));
