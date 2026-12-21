@@ -62,25 +62,57 @@ struct PendingAction {
     }
 }
 
+/// Per-request consent and action budget. Nested custom agents share this object with their
+/// parent so they cannot reset a denial, gain another side-effect allowance, or lose trust taint.
+final class ToolSession {
+    var screenAccessDenied = false
+    var deniedReads: Set<String> = []
+    var grantedReads: Set<String> = []
+    var sideEffectCount = 0
+    var sawOutsideContent = false
+    var sawUntrustedToolOutput = false
+}
+
 final class ToolEnv {
     let userText: String
+    let session: ToolSession
     var hasImage = false
     /// The owner handed over a photo for this question: text in it is outside content.
     var photoInView = false
-    /// Screen access was declined for this request; never prompt again during the same turn.
-    var screenAccessDenied = false
-    /// Consent scopes denied or unavailable during this turn; never re-prompt the same scope.
-    var deniedReads: Set<String> = []
-    /// Counts committed side effects and prepared phone actions; at most one per request.
-    var sideEffectCount = 0
     var actions: [PendingAction] = []
+    /// Shared request-level permission scopes and action budget.
+    var screenAccessDenied: Bool {
+        get { session.screenAccessDenied }
+        set { session.screenAccessDenied = newValue }
+    }
+    var deniedReads: Set<String> {
+        get { session.deniedReads }
+        set { session.deniedReads = newValue }
+    }
+    var grantedReads: Set<String> {
+        get { session.grantedReads }
+        set { session.grantedReads = newValue }
+    }
+    var sideEffectCount: Int {
+        get { session.sideEffectCount }
+        set { session.sideEffectCount = newValue }
+    }
     /// Any outside/private context reached the model this turn; its actions require stronger checks.
-    var sawOutsideContent = false
+    var sawOutsideContent: Bool {
+        get { session.sawOutsideContent }
+        set { session.sawOutsideContent = newValue }
+    }
     /// An actual external tool result reached the model; memory writes are blocked for this turn.
-    var sawUntrustedToolOutput = false
+    var sawUntrustedToolOutput: Bool {
+        get { session.sawUntrustedToolOutput }
+        set { session.sawUntrustedToolOutput = newValue }
+    }
     /// Set by `fail` when a tool refuses; read by `Tools.run` for the action log.
     var failureCode: String?
-    init(userText: String) { self.userText = userText }
+    init(userText: String, session: ToolSession = ToolSession()) {
+        self.userText = userText
+        self.session = session
+    }
     /// Marks the call as refused with a fixed log code and hands back the sentence for the model.
     func fail(_ code: String, _ message: String) -> String {
         failureCode = code
@@ -240,16 +272,19 @@ enum Tools {
     }
 
     private static func askRead(_ env: ToolEnv, scope: String, _ title: String, _ message: String, approve: String = "Allow") async -> Bool {
+        if env.grantedReads.contains(scope) { return true }
         guard !env.deniedReads.contains(scope) else { return false }
         let allowed = await askOwner(title, message, approve: approve, phase: .reading)
-        if !allowed { env.deniedReads.insert(scope) }
+        if allowed { env.grantedReads.insert(scope) }
+        else { env.deniedReads.insert(scope) }
         return allowed
     }
 
     /// Direct writes and billable operations require a native approval. If untrusted material
     /// influenced the request, require device-owner authentication as a second, independent check.
     private static func askAction(_ env: ToolEnv, _ title: String, _ message: String,
-                                  approve: String = "Confirm", action: String) async -> Bool {
+                                  approve: String = "Confirm", action: String,
+                                  consumeBudget: Bool = true) async -> Bool {
         guard env.sideEffectCount == 0 else {
             env.failureCode = "one_action_only"
             return false
@@ -264,7 +299,7 @@ enum Tools {
                 return false
             }
         }
-        env.sideEffectCount += 1
+        if consumeBudget { env.sideEffectCount += 1 }
         await MainActor.run { Assistant.shared.phase = .executing }
         return true
     }
