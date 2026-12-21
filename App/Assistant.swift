@@ -272,6 +272,8 @@ final class Assistant: ObservableObject {
     func cancelCurrent() {
         turn += 1
         current?.cancel()
+        resolveConsent(false)
+        pendingAction = nil
         voice.stopSpeaking()
         phase = settings.alwaysListen ? .listening : .sleeping
         voice.resume()
