@@ -17,6 +17,13 @@ settings:
 packages:
   UltronKit:
     path: ULTRON/ios/UltronKit
+schemes:
+  Jarvis:
+    build:
+      targets:
+        Jarvis: all
+    archive:
+      config: Release
 targets:
   Jarvis:
     type: application
