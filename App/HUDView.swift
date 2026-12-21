@@ -15,11 +15,11 @@ struct RootView: View {
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(Theme.accent)
-        .sheet(item: $assistant.consentPrompt, onDismiss: { assistant.resolveConsent(false) }) { prompt in
+        .sheet(item: $assistant.consentPrompt) { prompt in
             ConsentApprovalSheet(
                 prompt: prompt,
-                onApprove: { assistant.resolveConsent(true) },
-                onDeny: { assistant.resolveConsent(false) }
+                onApprove: { assistant.resolveConsent(true, requestID: prompt.id) },
+                onDeny: { assistant.resolveConsent(false, requestID: prompt.id) }
             )
             .interactiveDismissDisabled(true)
             .presentationDetents([.medium, .large])
