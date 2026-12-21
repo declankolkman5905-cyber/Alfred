@@ -139,7 +139,7 @@ enum Tools {
         switch name {
         case "look_at_screen":
             return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to turn on screen sharing in Alfred, or take a screenshot and ask again."
-        case "find_checkmate": return await ChessFlow.find(moves: Int(min(max(n(a, "moves") ?? 5, 1), 99))) // ChessFlow caps the search at ten and tells the owner; 99 only keeps the Int conversion safe.
+        case "find_checkmate": return await ChessFlow.find(moves: wholeNumber(n(a, "moves"), 5, 1...99)) // ChessFlow caps the search at ten and tells the owner; 99 only keeps the Int conversion safe.
         case "remember": return MemoryStore.shared.remember(s(a, "fact"))
         case "forget": return MemoryStore.shared.forget(s(a, "about"))
         case "search_memory": return MemoryStore.shared.search(s(a, "query"))
@@ -175,9 +175,9 @@ enum Tools {
             let loc = s(a, "location"), notes = s(a, "notes")
             return await CalendarService.addEvent(title: s(a, "title"), start: start.0, end: parseWhen(s(a, "end"))?.0,
                                                   location: loc.isEmpty ? nil : loc, notes: notes.isEmpty ? nil : notes, allDay: (a["all_day"] as? Bool) ?? false)
-        case "list_events": return untrusted(env, "calendar", await CalendarService.listEvents(days: Int(n(a, "days") ?? 1)))
+        case "list_events": return untrusted(env, "calendar", await CalendarService.listEvents(days: wholeNumber(n(a, "days"), 1, 0...366)))
         case "set_timer":
-            guard let m = n(a, "minutes"), m > 0 else { return "Need a positive number of minutes." }
+            guard let m = n(a, "minutes"), m.isFinite, m > 0, m <= 10_080 else { return "Need a number of minutes from 1 to 10,080 (a week)." }
             if let h = settings.helpers.first(where: { $0.name.lowercased().contains("timer") }) {
                 return queue(env, shortcutLink(h.name, String(Int(m.rounded()))), "a \(Int(m.rounded()))-minute Clock timer via \"\(h.name)\"")
             }
@@ -376,4 +376,11 @@ enum CustomAgents {
             return "Agent \(def.name) failed: \(error.localizedDescription)"
         }
     }
+}
+
+/// A whole number from the model's tool arguments: the fallback when the value is missing or not finite,
+/// otherwise truncated and clamped to the range, so a stray NaN or 1e30 can't crash the app.
+fileprivate func wholeNumber(_ x: Double?, _ fallback: Int, _ range: ClosedRange<Int>) -> Int {
+    guard let x, x.isFinite else { return fallback }
+    return Int(min(max(x, Double(range.lowerBound)), Double(range.upperBound)))
 }

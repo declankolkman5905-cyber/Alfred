@@ -54,6 +54,7 @@ targets:
         NSPhotoLibraryUsageDescription: "Alfred can look at your latest screenshot when you ask."
         NSCameraUsageDescription: "Alfred can look through the camera when you ask."
         NSFaceIDUsageDescription: "Alfred uses Face ID so only you can approve risky actions and reset spending."
+        NSLocalNetworkUsageDescription: "Alfred talks to your own AI server on this Wi-Fi network, if you set one up."
     entitlements:
       path: App/Jarvis.entitlements
       properties:

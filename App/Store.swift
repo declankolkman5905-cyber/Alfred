@@ -299,7 +299,7 @@ final class MemoryStore: ObservableObject {
             if diary.count > 60 { diary.removeFirst(diary.count - 60) }
             save()
         }
-        turns.removeFirst(25)
+        turns.removeFirst(min(25, turns.count)) // clearHistory may have run during the await
         Files.write("history.json", turns)
     }
     func clearAll() { onMain { facts = []; diary = []; save() } }
