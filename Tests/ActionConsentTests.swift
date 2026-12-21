@@ -137,6 +137,14 @@ final class ActionConsentTests: XCTestCase {
         XCTAssertFalse(ToolAuthorization.shortcutActionAllowed(
             "Unknown", request: "Run Unknown.", configuredNames: configured
         ))
+        XCTAssertFalse(ToolAuthorization.shortcutActionAllowed(
+            "Focus Mode",
+            request: "What is the best way to run a routine? I have a Focus Mode shortcut.",
+            configuredNames: configured
+        ))
+        XCTAssertTrue(ToolAuthorization.shortcutActionAllowed(
+            "Focus Mode", request: "I configured Focus Mode; please run it.", configuredNames: configured
+        ))
     }
 
     func testClipboardReadRequiresAnExplicitCurrentRequest() {
