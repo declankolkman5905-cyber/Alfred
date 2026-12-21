@@ -332,8 +332,14 @@ Implemented in the follow-up branch:
   validity window before persisting the revocation.
 * Rust and Swift regression tests were added for restart replay, restart
   revocation, persisted clock high-water, independent kernels sharing state,
-  corrupt journals, unsafe directory permissions, and tool access to the
-  journal. **These new tests have not yet been run in this environment.**
+  corrupt journals, unsafe directory permissions, tool access to the journal,
+  and rejecting revocation by an untrusted issuer. These tests passed in
+  GitHub Actions on this branch.
+* The complete CI workflow passed: Rust formatting and Clippy, Rust debug and
+  release tests, FFI static-library build, C ABI tests, ASan/UBSan/leak checks,
+  Python tests, Swift package tests, and Xcode builds for iPhone and Simulator.
+  The workflow itself was corrected to build the FFI static library before
+  linking the C ABI test.
 
 Operational notes and remaining work:
 
@@ -348,9 +354,11 @@ Operational notes and remaining work:
 * Throttle spend events and circuit-breaker state remain in memory and reset
   when the app launches. A durable spend ledger with conservative handling of
   wall-clock changes is a separate recommended hardening task.
-* CI, Xcode/iOS compilation, and an on-device test have not been run as part
-  of this follow-up. Do not call the changes production-verified until those
-  gates have passed.
+* CI and Xcode compilation passed, but no physical-device acceptance test or
+  independent third-party security audit has been performed. The actual
+  Jarvis app initializer is not in this repository and still needs to opt in
+  to the documented persistent state path. Do not treat the feature as fully
+  deployed until that app integration and a device test are complete.
 * Keep the frozen FILE/NETWORK/PROCESS token encoding and scope unchanged.
   Phone actions, desktop input and phone-to-Mac handoff remain outside this
   change and still require separate owner approval.
