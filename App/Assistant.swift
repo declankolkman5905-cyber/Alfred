@@ -106,10 +106,18 @@ final class Assistant: ObservableObject {
 
     func appBecameActive() {
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
-        if let a = pendingAction { pendingAction = nil; open(a) }
-        if settings.alwaysListen && micReady && !voice.isRunning { voice.start(); phase = .listening }
+        if let action = pendingAction {
+            pendingAction = nil
+            open(action)
+            // Do not restart listening or begin a briefing while the action awaits approval.
+        } else {
+            if consentPrompt == nil && settings.alwaysListen && micReady && !voice.isRunning {
+                voice.start()
+                phase = .listening
+            }
+            briefingIfDue()
+        }
         Task { await ButlerReminders.refreshSigningReminder() }
-        briefingIfDue()
     }
 
     // MARK: input
