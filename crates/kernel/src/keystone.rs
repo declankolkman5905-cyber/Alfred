@@ -721,9 +721,25 @@ impl TokenStateJournal {
         if !path.is_absolute() {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path must be absolute"));
         }
-        let parent = path.parent().filter(|p| p.is_dir()).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, "token state parent directory must already exist")
+        let parent = path.parent().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path has no parent")
         })?;
+        let parent_meta = std::fs::symlink_metadata(parent)?;
+        if !parent_meta.is_dir() || parent_meta.mode() & 0o077 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "token state directory must be a real private directory (mode 0700)",
+            ));
+        }
+        // Reject symlinked or non-canonical parent paths. This also prevents
+        // the lock and journal from being redirected through an intermediate
+        // symlink after the app has selected its Application Support directory.
+        if std::fs::canonicalize(parent)? != parent {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "token state directory must be canonical and symlink-free",
+            ));
+        }
         let name = path.file_name().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path has no filename")
         })?;
@@ -796,6 +812,10 @@ impl TokenStateJournal {
             file.seek(SeekFrom::Start(0))?;
             file.write_all(TOKEN_STATE_MAGIC)?;
             file.sync_all()?;
+            if let Some(parent) = self.path.parent() {
+                // Persist the new directory entry as well as the journal header.
+                File::open(parent)?.sync_all()?;
+            }
             return Ok(TokenState::default());
         }
         if bytes.len() < TOKEN_STATE_MAGIC.len() || &bytes[..TOKEN_STATE_MAGIC.len()] != TOKEN_STATE_MAGIC {
@@ -1115,8 +1135,8 @@ impl Keystone {
 
     /// True if the token id is revoked. An unavailable store is not reported
     /// as authoritative state; authorization itself fails closed on I/O error.
-    pub fn is_revoked(&self, token_id: &[u8; 16]) -> bool {
-        self.with_state(|state| Ok(state.revoked.contains_key(token_id))).unwrap_or(false)
+    pub fn is_revoked(&self, token_id: &[u8; 16]) -> Result<bool, TokenError> {
+        self.with_state(|state| Ok(state.revoked.contains_key(token_id)))
     }
 
     /// Drops replay and revocation records after expiry. A persisted high-water
@@ -1247,8 +1267,143 @@ mod tests {
         assert_eq!(ks.consume(&v), Err(TokenError::AlreadyUsed));
         let t2 = owner.issue(&request()).unwrap();
         let v2 = ks.verify(&t2.to_bytes()).unwrap();
-        ks.revoke_token(t2.claims().token_id);
+        ks.revoke_token(t2.claims().token_id, t2.claims().expires_at)
+            .unwrap();
+        assert_eq!(ks.is_revoked(&t2.claims().token_id), Ok(true));
         assert_eq!(ks.consume(&v2), Err(TokenError::Revoked));
+    }
+
+    #[test]
+    fn persistent_consumption_survives_reopening_the_kernel() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token-state.bin");
+        let owner = OwnerSigningKey::generate().unwrap();
+        let mut registry = KeyRegistry::new();
+        registry.trust(&owner.public_key()).unwrap();
+        let clock = ManualClock::new(1_000, 0);
+        let config = KeystoneConfig::default();
+
+        let first = Keystone::with_state_file(
+            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
+        ).unwrap();
+        let token = owner.issue(&request()).unwrap();
+        let verified = first.verify(&token.to_bytes()).unwrap();
+        first.consume(&verified).unwrap();
+        drop(first);
+
+        let reopened = Keystone::with_state_file(
+            registry, config, Arc::new(clock), &path,
+        ).unwrap();
+        let verified_again = reopened.verify(&token.to_bytes()).unwrap();
+        assert_eq!(reopened.consume(&verified_again), Err(TokenError::AlreadyUsed));
+    }
+
+    #[test]
+    fn persistent_revocation_survives_reopening_the_kernel() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token-state.bin");
+        let owner = OwnerSigningKey::generate().unwrap();
+        let mut registry = KeyRegistry::new();
+        registry.trust(&owner.public_key()).unwrap();
+        let clock = ManualClock::new(1_000, 0);
+        let config = KeystoneConfig::default();
+        let token = owner.issue(&request()).unwrap();
+
+        let first = Keystone::with_state_file(
+            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
+        ).unwrap();
+        first.revoke_token(token.claims().token_id, token.claims().expires_at).unwrap();
+        assert_eq!(first.is_revoked(&token.claims().token_id), Ok(true));
+        drop(first);
+
+        let reopened = Keystone::with_state_file(
+            registry, config, Arc::new(clock), &path,
+        ).unwrap();
+        let verified = reopened.verify(&token.to_bytes()).unwrap();
+        assert_eq!(reopened.consume(&verified), Err(TokenError::Revoked));
+    }
+
+    #[test]
+    fn persistent_high_water_prevents_clock_rollback_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token-state.bin");
+        let owner = OwnerSigningKey::generate().unwrap();
+        let mut registry = KeyRegistry::new();
+        registry.trust(&owner.public_key()).unwrap();
+        let clock = ManualClock::new(1_000, 0);
+        let config = KeystoneConfig::default();
+        let token = owner.issue(&request()).unwrap();
+
+        let first = Keystone::with_state_file(
+            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
+        ).unwrap();
+        clock.set_wall(1_200);
+        assert_eq!(first.verify(&token.to_bytes()), Err(TokenError::Expired));
+        drop(first);
+
+        clock.set_wall(1_000);
+        let reopened = Keystone::with_state_file(
+            registry, config, Arc::new(clock), &path,
+        ).unwrap();
+        assert_eq!(reopened.verify(&token.to_bytes()), Err(TokenError::Expired));
+    }
+
+    #[test]
+    fn two_kernel_instances_share_the_durable_replay_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token-state.bin");
+        let owner = OwnerSigningKey::generate().unwrap();
+        let mut registry = KeyRegistry::new();
+        registry.trust(&owner.public_key()).unwrap();
+        let clock = ManualClock::new(1_000, 0);
+        let config = KeystoneConfig::default();
+        let first = Keystone::with_state_file(
+            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
+        ).unwrap();
+        let second = Keystone::with_state_file(
+            registry, config, Arc::new(clock), &path,
+        ).unwrap();
+        let token = owner.issue(&request()).unwrap();
+        let first_verified = first.verify(&token.to_bytes()).unwrap();
+        let second_verified = second.verify(&token.to_bytes()).unwrap();
+
+        first.consume(&first_verified).unwrap();
+        assert_eq!(second.consume(&second_verified), Err(TokenError::AlreadyUsed));
+    }
+
+    #[test]
+    fn corrupt_persistent_state_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token-state.bin");
+        std::fs::write(&path, b"not-a-valid-journal").unwrap();
+        std::fs::set_permissions(
+            &path,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        ).unwrap();
+        let owner = OwnerSigningKey::generate().unwrap();
+        let mut registry = KeyRegistry::new();
+        registry.trust(&owner.public_key()).unwrap();
+        let result = Keystone::with_state_file(
+            registry, KeystoneConfig::default(), Arc::new(ManualClock::new(1_000, 0)), &path,
+        );
+        assert!(matches!(result, Err(KeystoneError::StateStore(_))));
+    }
+
+    #[test]
+    fn persistent_state_rejects_a_public_parent_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        ).unwrap();
+        let path = dir.path().join("token-state.bin");
+        let owner = OwnerSigningKey::generate().unwrap();
+        let mut registry = KeyRegistry::new();
+        registry.trust(&owner.public_key()).unwrap();
+        let result = Keystone::with_state_file(
+            registry, KeystoneConfig::default(), Arc::new(ManualClock::new(1_000, 0)), &path,
+        );
+        assert!(matches!(result, Err(KeystoneError::StateStore(_))));
     }
 
     #[test]
