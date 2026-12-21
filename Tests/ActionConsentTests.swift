@@ -61,6 +61,24 @@ final class ActionConsentTests: XCTestCase {
         XCTAssertEqual(ActionLog.reason("opened_for_review"), "The destination opened; any final step remains for you.")
     }
 
+    func testNestedAgentsShareConsentScopesAndActionBudget() {
+        let session = ToolSession()
+        let parent = ToolEnv(userText: "Plan my day.", session: session)
+        let child = ToolEnv(userText: "Check my calendar.", session: session)
+
+        parent.deniedReads.insert("calendar")
+        parent.grantedReads.insert("contacts")
+        parent.screenAccessDenied = true
+        parent.sideEffectCount = 1
+        child.sawUntrustedToolOutput = true
+
+        XCTAssertTrue(child.deniedReads.contains("calendar"))
+        XCTAssertTrue(child.grantedReads.contains("contacts"))
+        XCTAssertTrue(child.screenAccessDenied)
+        XCTAssertEqual(child.sideEffectCount, 1)
+        XCTAssertTrue(parent.sawUntrustedToolOutput)
+    }
+
     func testOnlyOnePhoneActionCanBePreparedPerTurn() {
         let env = ToolEnv(userText: "Open the calendar link.")
         let first = Tools.queue(env, "https://example.com/first", "Open the first link")
