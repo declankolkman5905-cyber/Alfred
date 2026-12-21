@@ -354,15 +354,34 @@ final class Assistant: ObservableObject {
         if UIApplication.shared.applicationState == .active { appBecameActive() }
     }
 
-    /// Answers without opening the app (used by the "Ask Jarvis" shortcut action).
+    /// Answers without opening the app (used by the "Ask Alfred" shortcut action).
+    /// This is still a new turn: it must supersede a live microphone turn and its approvals.
     func answer(_ text: String, speak: Bool) async -> String {
+        turn += 1
+        let answerTurn = turn
+        current?.cancel()
+        resolveConsent(false)
+        discardPendingAction()
+        if !pilotActive {
+            if voice.mode == .speaking { voice.stopSpeaking() }
+            voice.pauseListening()
+        }
         addLog("you", text)
         let out = await process(text, image: nil)
+        guard !Task.isCancelled, turn == answerTurn else { return "Stopped." }
         addLog(settings.name, out.text)
-        if let a = out.actions.first { perform(a) }
-        let spoken = Agent.speakable(out.text)
-        if speak && !pilotActive { voice.speak(spoken) }
-        return spoken
+        if let a = out.actions.first {
+            perform(a)
+        } else if speak && !pilotActive {
+            let spoken = Agent.speakable(out.text)
+            voice.speak(spoken) { [weak self] in
+                guard let self, self.turn == answerTurn else { return }
+                self.resumeListeningIfNeeded(force: true)
+            }
+        } else if UIApplication.shared.applicationState == .active {
+            resumeListeningIfNeeded(force: true)
+        }
+        return Agent.speakable(out.text)
     }
 
     private func localCommand(_ text: String) -> String? {
