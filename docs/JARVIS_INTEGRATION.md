@@ -179,32 +179,67 @@ read from the compiled app.
 ## 5. A hard spending cap on model calls
 
 ```swift
+// Reuse the canonical, mode-0700 Application Support/ULTRON directory
+// created in section 2. Keep one UltronThrottle instance for the app lifetime.
+let spendStatePath = stateDirectory + "/spend-state.bin"
 let throttle = try UltronThrottle(limits: ThrottleLimits(
     maxContextTokens: 400_000, maxAgentSlots: 2,
-    maxSpendMicros: 5_000_000,            // $5.00 ...
-    spendWindowSecs: 86_400))              // ... per rolling 24 hours
+    maxSpendMicros: 5_000_000,             // $5.00 ...
+    spendWindowSecs: 86_400,               // ... per rolling 24 hours
+    spendStatePath: spendStatePath))        // durable across app launches
 let lease = try throttle.registerAgent("jarvis")
 
-// Around each model request:
-let reservation = try throttle.reserve(lease: lease, requestKey: requestNumber,
-    amounts: ResourceAmounts(contextTokens: estimatedTokens, spendMicros: estimatedCostMicros))
+// Reserve before each provider request.
+let reservation = try throttle.reserve(
+    lease: lease,
+    requestKey: requestNumber,
+    amounts: ResourceAmounts(contextTokens: estimatedTokens, spendMicros: estimatedCostMicros)
+)
+
+let response: ModelResponse
 do {
-    let response = try await model.send(request)
-    let opened = try throttle.settle(lease: lease, reservation: reservation,
-                                     actualSpendMicros: costMicros(of: response.usage))
-    if opened { speak("I've hit the spending limit. I need your Face ID to continue.") }
+    response = try await model.send(request)
 } catch {
+    // Release only when the provider call itself failed before a response.
     try? throttle.release(lease: lease, reservation: reservation)
     throw error
 }
 
-// After reviewing an overspend:
+// Do not release on a settle/storage error: the provider may already have
+// billed the request. Durable pending state is retained and the breaker
+// closes further spend until the owner reconciles the provider usage.
+do {
+    let opened = try throttle.settle(
+        lease: lease,
+        reservation: reservation,
+        actualSpendMicros: costMicros(of: response.usage)
+    )
+    if opened { speak("I've hit the spending limit. I need your review to continue.") }
+} catch {
+    speak("I could not safely record that model cost. I've paused further requests.")
+    throw error
+}
+
+// Only after checking the provider's actual usage and the durable ledger:
 try throttle.resetCircuit(owner: seeds)      // Face ID
 ```
 
 Compute costs from your provider's published per-token prices and the usage
-numbers in each response. The window is kept in memory and starts empty when
-the app launches.
+numbers in each response. The spend journal lives beside the token journal in
+the private ULTRON Application Support directory. The directory must be
+canonical and mode `0700`; the spend file and lock file are owner-only
+(`0600`). Corrupt or unavailable state refuses new reservations. Keep one
+`UltronThrottle` instance alive: a second live instance using the same path is
+rejected by its exclusive file lock.
+
+On each restart, existing spend is conservatively held for a complete rolling
+window from the restart time. This intentionally refuses to trust a device
+clock jump to erase old spend; frequently restarting the app can extend the
+restriction. A request left pending by a crash is charged at its full
+reservation and opens the breaker for owner review. Resetting the breaker does
+not delete settled spend history; a full spend window must still pass before
+the budget becomes available again. Omitting `spendStatePath` preserves the
+legacy in-memory behavior and resets the window on launch.
 
 ## 6. Letting Jarvis push back (the movie part)
 
