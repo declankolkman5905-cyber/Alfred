@@ -143,7 +143,7 @@ pub enum DenyReason {
     MismatchedResponse,
 }
 
-const TOKEN_ERRORS: [TokenError; 17] = [
+const TOKEN_ERRORS: [TokenError; 18] = [
     TokenError::Malformed,
     TokenError::UnsupportedVersion,
     TokenError::TrailingBytes,
@@ -161,6 +161,7 @@ const TOKEN_ERRORS: [TokenError; 17] = [
     TokenError::ClockUnavailable,
     TokenError::Revoked,
     TokenError::AlreadyUsed,
+    TokenError::StateUnavailable,
 ];
 
 impl DenyReason {
