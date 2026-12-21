@@ -2,7 +2,7 @@ import Foundation
 
 /// The lifecycle of an action prepared for the owner.
 /// Preparing and previewing never creates a capability token or runs a tool.
-public enum PreparedActionState: String, Sendable {
+public enum PreparedActionState: String, Sendable, Equatable {
     case prepared
     case requestingConsent
     case executing
