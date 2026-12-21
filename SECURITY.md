@@ -26,7 +26,12 @@ guarantee is removed.
    classification, never a permission.
 2. **Single use is atomic with authorization.** Verification and consumption
    happen under one lock; concurrent replays of one token yield exactly one
-   permit (tested with 32 and 16 threads, in Rust and through the C interface).
+   permit. When `token_state_path` is configured, consumption and revocation
+   are committed to a locked, checksummed journal before success is returned;
+   replay protection and the wall-clock high-water mark survive kernel and app
+   restarts. The journal stores token IDs and expiry times only, never bearer
+   tokens or signing keys. Revocation accepts only a trusted, signed, in-window
+   token. The iPhone integration guide configures this persistent mode.
 3. **Fail closed.** Unknown kinds, ambiguous paths (`.`/`..` segments,
    control characters, invalid UTF-8, over-long values), unknown JSON fields,
    type coercion, an unclassifiable action, a missing, late, malformed,
@@ -66,12 +71,15 @@ These are real and you should weigh them before relying on ULTRON.
    App code that calls `FileManager`, `URLSession` or Messages directly
    bypasses ULTRON. Keep tool implementations private to the kernel
    registration code and review new code for direct calls.
-2. **Single use and revocation are remembered in memory.** If the app
-   restarts, a token that was already used (or revoked) but has not yet
-   expired could be presented again. Token lifetimes bound this window
-   (`OwnerApproval` defaults to 5 minutes; the kernel accepts at most
-   `max_token_lifetime_secs`, default 1 hour). Persisting the used and
-   revoked token IDs until they expire is the recommended next step.
+2. **Durability is opt-in at the configuration boundary.** If
+   `token_state_path` is omitted, replay and revocation state remains in
+   memory and an unexpired token can be replayed after a restart. The iPhone
+   integration must configure the journal under a dedicated, canonical
+   Application Support directory (mode `0700`); ULTRON creates files with
+   mode `0600` and automatically forbids that directory to agent tools.
+   Journal corruption or I/O failure denies authorization. Do not delete,
+   replace or restore an older copy of the journal while tokens may remain
+   valid.
 3. **Phone actions have no resource kind yet.** The frozen canonical
    encoding has exactly three kinds: FILE, NETWORK and PROCESS. Sending a
    message, calling, or editing contacts and calendars cannot be expressed
@@ -83,10 +91,16 @@ These are real and you should weigh them before relying on ULTRON.
    (this device only, biometry required) and is copied into Swift arrays while
    signing. Swift cannot guarantee those copies are wiped; the Rust copy is.
    Python's `generate_seed`/`issue_token` are for development and tests only.
-5. **Throttle state is in memory.** The spend window starts empty when the
-   app launches.
-6. **Time comes from the device clock.** Keystone never lets its clock run
-   backwards within a run (a high-water mark), but a restart forgets that.
+5. **Throttle state is still in memory.** The rolling spend window
+   and circuit-breaker state start empty when the app launches. This is a
+   remaining budget-control gap: a restart can reset the in-process spend cap.
+   A durable spend ledger with explicit wall-clock rollback handling is a
+   recommended follow-up; it is not part of this token-state change.
+6. **Time comes from the device clock.** In persistent token-state mode,
+   the highest wall-clock value observed is stored with the replay journal and
+   survives a restart. Without persistence, the high-water mark is in memory.
+   A device clock set far into the future can still expire tokens early; the
+   kernel fails closed rather than accepting time-invalid capabilities.
 7. **Aether-Bus is not zero-copy.** It copies frames word by word into a
    shared memory ring, and it is not used on iPhone.
 8. **Tokens do not bind write modes or process arguments.** The token scope
@@ -98,6 +112,24 @@ These are real and you should weigh them before relying on ULTRON.
 9. **Not independently audited.** This code was written and tested by an AI
    assistant. CI has not run yet, and nothing has been built with Xcode or run
    on an iPhone.
+
+## Operational recommendations
+
+* Configure `token_state_path` for every production iPhone kernel instance.
+  Follow [JARVIS_INTEGRATION.md](docs/JARVIS_INTEGRATION.md) for the private,
+  backup-excluded Application Support directory. Do not silently fall back to
+  volatile state if initialization fails.
+* Keep the ULTRON state directory separate from documents, App Group screen
+  frames and agent workspaces. The kernel forbids it automatically, but the
+  app should also avoid granting direct file access to that directory.
+* Keep side-effecting tool implementations private behind Sentinel. A token
+  cannot protect a tool that the app can call directly through
+  `FileManager`, `URLSession`, or another system API.
+* Treat persistent Throttle spend accounting as a separate security task.
+  Its rolling-window events and open circuit breaker still reset at launch.
+* Do not add Messages, Contacts, Calendar, desktop-input or phone-to-Mac
+  resources by reusing FILE or NETWORK. New resource kinds change the signed
+  canonical contract and require explicit owner approval.
 
 ## iPhone app
 
