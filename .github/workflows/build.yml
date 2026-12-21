@@ -60,13 +60,6 @@ jobs:
       - name: Build UltronFFI.xcframework
         run: |
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
-          # build_xcframework.sh loads $HOME/.cargo/env, which GitHub's runners don't have (rustup is
-          # already on PATH). macOS's shell quits silently when that file is missing, even with
-          # "|| true", so give it an empty one.
-          if [ ! -f "$HOME/.cargo/env" ]; then
-            mkdir -p "$HOME/.cargo" && : > "$HOME/.cargo/env"
-            echo "Made an empty $HOME/.cargo/env"
-          fi
           cd ULTRON
           sh scripts/build_xcframework.sh
 
