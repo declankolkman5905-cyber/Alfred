@@ -112,13 +112,26 @@ final class Assistant: ObservableObject {
             open(action)
             // Do not restart listening or begin a briefing while the action awaits approval.
         } else {
-            if consentPrompt == nil && settings.alwaysListen && micReady && !voice.isRunning {
-                voice.start()
-                phase = .listening
-            }
+            if consentPrompt == nil { resumeListeningIfNeeded() }
             briefingIfDue()
         }
         Task { await ButlerReminders.refreshSigningReminder() }
+    }
+
+    /// Restores the recognizer after returning from another app or finishing a prepared action.
+    /// isRunning alone is not enough: speaking leaves the audio engine running but no recognition task.
+    private func resumeListeningIfNeeded() {
+        guard !pilotActive, consentPrompt == nil else { return }
+        guard settings.alwaysListen && micReady else {
+            phase = .sleeping
+            return
+        }
+        if !voice.isRunning {
+            voice.start()
+        } else if voice.mode == .busy || voice.mode == .off {
+            voice.resume()
+        }
+        phase = (voice.mode == .wake || voice.mode == .command) ? .listening : .sleeping
     }
 
     // MARK: input
@@ -260,13 +273,14 @@ final class Assistant: ObservableObject {
 
     func run(_ text: String, speak: Bool, image: ImageInput? = nil) {
         turn += 1
+        let runTurn = turn
         current?.cancel()
         promptedOnce = false
         phase = .thinking
         current = Task { [weak self] in
             guard let self = self else { return }
             let out = await self.process(text, image: image)
-            if Task.isCancelled { return }
+            guard !Task.isCancelled, self.turn == runTurn else { return }
             if !out.text.isEmpty { self.addLog(self.settings.name, out.text) }
             if speak && !out.text.isEmpty { self.respond(out) } else { self.finish(out, spoken: false) }
         }
@@ -287,7 +301,9 @@ final class Assistant: ObservableObject {
     /// microphone already running stays on; the pilotActive guards ignore it, so neither side's speech replaces the other's.
     func pilotBegan() {
         pilotActive = true
+        turn += 1
         current?.cancel()
+        resolveConsent(false)
         promptedOnce = false
         voice.beginKeepAlive()
         phase = .sleeping
@@ -349,11 +365,15 @@ final class Assistant: ObservableObject {
 
     // MARK: output
     private func respond(_ out: AgentOutcome) {
+        let responseTurn = turn
         let spoken = Agent.speakable(out.text)
         guard !pilotActive else { finish(out, spoken: false); return }
         guard !spoken.isEmpty else { finish(out, spoken: true); return }
         phase = .speaking
-        voice.speak(String(spoken.prefix(1500))) { [weak self] in self?.finish(out, spoken: true) }
+        voice.speak(String(spoken.prefix(1500))) { [weak self] in
+            guard let self, self.turn == responseTurn else { return }
+            self.finish(out, spoken: true)
+        }
     }
 
     private func finish(_ out: AgentOutcome, spoken: Bool) {
@@ -513,7 +533,10 @@ final class Assistant: ObservableObject {
             ActionLogStore.shared.record(tool: tool, outcome: outcome, code: code)
             Task { @MainActor in
                 guard let self else { return }
-                self.phase = self.settings.alwaysListen && self.voice.isRunning ? .listening : .sleeping
+                self.phase = .sleeping
+                if UIApplication.shared.applicationState == .active {
+                    self.resumeListeningIfNeeded()
+                }
             }
         }
     }
