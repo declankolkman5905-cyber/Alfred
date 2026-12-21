@@ -325,19 +325,25 @@ enum Tools {
     }
 
     /// Shows the sheet. Off screen nothing can be asked, which is not the owner declining.
-    private static func askOwner(_ env: ToolEnv, _ title: String, _ message: String, approve: String = "Allow", phase: Assistant.Phase = .approving) async -> Bool {
-        guard await MainActor.run(body: { UIApplication.shared.applicationState == .active }) else {
+    /// `spokenYes`: a clear "yes" counts too; only for the owner's own request, with nothing on the sheet he must see first.
+    private static func askOwner(_ env: ToolEnv, _ title: String, _ message: String, approve: String = "Allow",
+                                 phase: Assistant.Phase = .approving, spokenYes: Bool = false) async -> Bool {
+        let trips = await MainActor.run { UIApplication.shared.applicationState == .active ? Assistant.shared.backgroundCount : -1 }
+        guard trips >= 0 else {
             env.failureCode = "needs_approval"
             return false
         }
-        return await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase)
+        if await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase, spokenYes: spokenYes) { return true }
+        // Leaving the app closes the sheet; that is not the owner saying no.
+        if await MainActor.run(body: { Assistant.shared.backgroundCount != trips }) { env.failureCode = "needs_approval" }
+        return false
     }
 
     static func askRead(_ env: ToolEnv, tool: String? = nil, scope: String, _ title: String, _ message: String, approve: String = "Allow") async -> Bool {
         if env.grantedReads.contains(scope) { return true }
         guard !env.deniedReads.contains(scope) else { return false }
         if await env.decide(tool ?? env.tool) == .run { return true }
-        let allowed = await askOwner(env, title, message, approve: approve, phase: .reading)
+        let allowed = await askOwner(env, title, message, approve: approve, phase: .reading, spokenYes: await env.facts().ownerDirect)
         if allowed { env.grantedReads.insert(scope) }
         else if env.failureCode != "needs_approval" { env.deniedReads.insert(scope) }
         return allowed
@@ -355,7 +361,9 @@ enum Tools {
         let decision = await env.decide(env.tool)
         if decision != .run {
             await MainActor.run { Assistant.shared.phase = .preparing }
-            guard await askOwner(env, title, message, approve: approve, phase: .approving) else { return false }
+            // Deleting can't be undone, so what goes must be seen, not just agreed to aloud.
+            guard await askOwner(env, title, message, approve: approve, phase: .approving,
+                                 spokenYes: decision == .ask && env.tool != "forget") else { return false }
         }
         if decision == .askWithOwnerCheck {
             await MainActor.run { Assistant.shared.phase = .approving }
