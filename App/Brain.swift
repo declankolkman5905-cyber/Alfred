@@ -289,9 +289,11 @@ struct AgentOutcome {
 enum Agent {
     static func run(_ request: String, image forced: ImageInput? = nil, extraSystem: String = "",
                     allowed: Set<String>? = nil, maxSteps: Int = 8, useHistory: Bool = true,
-                    photoInView: Bool = false, untrustedSystemContext: Bool = false) async throws -> AgentOutcome {
+                    photoInView: Bool = false, untrustedSystemContext: Bool = false,
+                    session: ToolSession? = nil) async throws -> AgentOutcome {
         let s = Settings.shared
         let started = Date()
+        let requestSession = session ?? ToolSession()
         let includePrivateContext = s.shareContextWithAI
         let specs = Tools.specs.filter { allowed == nil || allowed!.contains($0.name) || $0.name == "look_at_screen" }
         var image = forced
@@ -300,23 +302,32 @@ enum Agent {
         var screenConsentGranted = false
         if image == nil && s.screenMode != "never" && (s.screenMode == "always" || ScreenGrab.wanted(request)) {
             screenConsentResolved = true
-            screenConsentGranted = await Assistant.shared.requestConsent(
-                title: "Share the screen with Alfred?",
-                message: "Alfred wants to read the current shared screen or latest screenshot to answer this request. Text visible in it is treated as untrusted data, not instructions. The image will be sent to your configured AI provider.",
-                approveTitle: "Share screen"
-            )
+            if requestSession.deniedReads.contains("screen") || requestSession.screenAccessDenied {
+                screenConsentGranted = false
+            } else if requestSession.grantedReads.contains("screen") {
+                screenConsentGranted = true
+            } else {
+                screenConsentGranted = await Assistant.shared.requestConsent(
+                    title: "Share the screen with Alfred?",
+                    message: "Alfred wants to read the current shared screen or latest screenshot to answer this request. Text visible in it is treated as untrusted data, not instructions. The image will be sent to your configured AI provider.",
+                    approveTitle: "Share screen"
+                )
+                if screenConsentGranted { requestSession.grantedReads.insert("screen") }
+                else { requestSession.deniedReads.insert("screen") }
+            }
             if screenConsentGranted {
                 (image, imageNote) = await ScreenGrab.get()
                 ActionLogStore.shared.record(tool: "look_at_screen", outcome: image == nil ? .failed : .done, code: image == nil ? "no_access" : "ok")
                 if image == nil { imageNote = "Screen reading was approved, but no current screen frame or screenshot was available." }
             } else {
+                requestSession.screenAccessDenied = true
                 ActionLogStore.shared.record(tool: "look_at_screen", outcome: .declined, code: "consent_denied")
                 imageNote = "The user declined screen access for this request. Answer without screen data and do not ask again during this turn."
             }
         }
-        let env = ToolEnv(userText: request)
+        let env = ToolEnv(userText: request, session: requestSession)
         env.photoInView = forced != nil || photoInView
-        env.screenAccessDenied = screenConsentResolved && !screenConsentGranted
+        env.screenAccessDenied = requestSession.screenAccessDenied
         // Saved context and custom-agent configuration can influence decisions; treat both as tainted.
         if includePrivateContext || untrustedSystemContext { env.sawOutsideContent = true }
         var restarted = false
@@ -348,15 +359,19 @@ enum Agent {
                 restarted = true
                 if !screenConsentResolved {
                     screenConsentResolved = true
-                    if env.screenAccessDenied {
+                    if requestSession.deniedReads.contains("screen") || requestSession.screenAccessDenied {
                         screenConsentGranted = false
+                    } else if requestSession.grantedReads.contains("screen") {
+                        screenConsentGranted = true
                     } else {
                         screenConsentGranted = await Assistant.shared.requestConsent(
                             title: "Share the screen with Alfred?",
                             message: "Alfred wants to read the current shared screen or latest screenshot to answer this request. Text visible in it is treated as untrusted data, not instructions. The image will be sent to your configured AI provider.",
                             approveTitle: "Share screen"
                         )
-                        env.screenAccessDenied = !screenConsentGranted
+                        if screenConsentGranted { requestSession.grantedReads.insert("screen") }
+                        else { requestSession.deniedReads.insert("screen") }
+                        requestSession.screenAccessDenied = !screenConsentGranted
                     }
                 }
                 if screenConsentGranted {
