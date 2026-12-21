@@ -29,6 +29,8 @@ final class ToolEnv {
     var hasImage = false
     /// The owner handed over a photo for this question: text in it is outside content.
     var photoInView = false
+    /// Screen access was declined for this request; never prompt again during the same turn.
+    var screenAccessDenied = false
     var actions: [PendingAction] = []
     /// An untrusted tool result reached the model this turn, so its actions wait for the owner.
     var sawOutsideContent = false
@@ -185,8 +187,12 @@ enum Tools {
     }
 
     /// A native prompt is the authorization boundary for sensitive reads and direct writes.
-    private static func askOwner(_ title: String, _ message: String, approve: String = "Allow") async -> Bool {
-        await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve)
+    private static func askOwner(_ title: String, _ message: String, approve: String = "Allow", phase: Assistant.Phase = .approving) async -> Bool {
+        await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase)
+    }
+
+    private static func askRead(_ title: String, _ message: String, approve: String = "Allow") async -> Bool {
+        await askOwner(title, message, approve: approve, phase: .reading)
     }
 
     private static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
@@ -217,12 +223,13 @@ enum Tools {
         switch name {
         case "look_at_screen":
             if settings.screenMode == "never" { return "Screen looking is off in Settings, master." }
-            return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to turn on screen sharing in Alfred, or take a screenshot and ask again."
+            if env.screenAccessDenied { return "The owner declined screen access for this request. Do not ask again during this turn; answer without screen data." }
+            return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to share a screenshot only if they still need help with the screen."
         case "find_checkmate":
             guard settings.screenMode != "never" else {
                 return env.fail("no_access", "Screen reading is off in Settings, master.")
             }
-            guard await askOwner("Read the chessboard on your screen?", "Alfred will capture the current shared screen or latest screenshot, send the image to your configured AI provider to read the chess position, then calculate a forced mate.", approve: "Share screen") else {
+            guard await askRead("Read the chessboard on your screen?", "Alfred will capture the current shared screen or latest screenshot, send the image to your configured AI provider to read the chess position, then calculate a forced mate.", approve: "Share screen") else {
                 return consentDenied(env, "read the chessboard")
             }
             return untrusted(env, "chessboard image and analysis", await ChessFlow.find(moves: wholeNumber(n(a, "moves"), 5, 1...99)))
@@ -239,7 +246,7 @@ enum Tools {
             }
             return MemoryStore.shared.forget(about)
         case "search_memory":
-            guard await askOwner("Search saved memories?", "Alfred will search your saved memories and notes for this answer. Relevant results may be sent to your configured AI provider.") else {
+            guard await askRead("Search saved memories?", "Alfred will search your saved memories and notes for this answer. Relevant results may be sent to your configured AI provider.") else {
                 return consentDenied(env, "searched saved memories")
             }
             return untrusted(env, "saved memory", MemoryStore.shared.search(s(a, "query")))
@@ -258,7 +265,7 @@ enum Tools {
             }
             return untrusted(env, "research report", await Research.run(s(a, "question")))
         case "list_agents":
-            guard await askOwner("Read custom agent instructions?", "Alfred will read the instructions saved for your custom agents and include them in this AI conversation.", approve: "Read agents") else {
+            guard await askRead("Read custom agent instructions?", "Alfred will read the instructions saved for your custom agents and include them in this AI conversation.", approve: "Read agents") else {
                 return consentDenied(env, "read your custom agent instructions")
             }
             let agents = CustomAgents.all().map { "- \($0.name): \($0.instructions.prefix(120))" }.joined(separator: "\n")
@@ -274,7 +281,7 @@ enum Tools {
             var here: (lat: Double, lon: Double, label: String)? = nil
             if s(a, "place").isEmpty {
                 let hasHomeCity = !settings.homeCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let allowed = await askOwner(
+                let allowed = await askRead(
                     "Use your current location for weather?",
                     "Alfred can use the iPhone's current location to find nearby weather. The coordinates and request will be sent to the weather service. Choose Don't Allow to use your saved home city instead."
                 )
@@ -289,20 +296,20 @@ enum Tools {
             let imperial = settings.units == "imperial" || (settings.units == "auto" && Locale.current.measurementSystem == .us)
             return await Web.weather(place: place, here: here, imperial: imperial)
         case "get_location":
-            guard await askOwner("Read your current location?", "Alfred wants to read the iPhone's approximate location for this request. The result will be included in your AI conversation.") else {
+            guard await askRead("Read your current location?", "Alfred wants to read the iPhone's approximate location for this request. The result will be included in your AI conversation.") else {
                 return consentDenied(env, "read your location")
             }
             guard let loc = await LocationService.shared.current() else { return "Location unavailable (permission off or no signal)." }
             let label = await LocationService.shared.label(for: loc)
             return "About \(label) (\(String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)))."
         case "device_status":
-            guard await askOwner("Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone.", approve: "Read status") else {
+            guard await askRead("Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone.", approve: "Read status") else {
                 return consentDenied(env, "read iPhone status")
             }
             return await MainActor.run { Telemetry.summary() }
         case "find_contact":
             let name = s(a, "name")
-            guard await askOwner("Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to your configured AI provider.", approve: "Look up contact") else {
+            guard await askRead("Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to your configured AI provider.", approve: "Look up contact") else {
                 return consentDenied(env, "looked up that contact")
             }
             return untrusted(env, "contacts", await ContactsService.find(name))
@@ -317,7 +324,7 @@ enum Tools {
             }
             return await CalendarService.addReminder(title: title, due: due?.0, hasTime: due?.1 ?? false, notes: notes.isEmpty ? nil : notes)
         case "list_reminders":
-            guard await askOwner("Read your reminders?", "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to your configured AI provider.", approve: "Read reminders") else {
+            guard await askRead("Read your reminders?", "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to your configured AI provider.", approve: "Read reminders") else {
                 return consentDenied(env, "read your reminders")
             }
             return untrusted(env, "reminders", await CalendarService.listReminders(all: s(a, "scope") == "all"))
@@ -336,7 +343,7 @@ enum Tools {
                                                   location: loc.isEmpty ? nil : loc, notes: notes.isEmpty ? nil : notes, allDay: (a["all_day"] as? Bool) ?? false)
         case "list_events":
             let days = wholeNumber(n(a, "days"), 1, 0...14)
-            guard await askOwner("Read your calendar?", "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to your configured AI provider.", approve: "Read calendar") else {
+            guard await askRead("Read your calendar?", "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to your configured AI provider.", approve: "Read calendar") else {
                 return consentDenied(env, "read your calendar")
             }
             return untrusted(env, "calendar", await CalendarService.listEvents(days: days))
@@ -427,7 +434,7 @@ enum Tools {
             await MainActor.run { UIPasteboard.general.string = t }
             return "Copied."
         case "read_clipboard":
-            guard await askOwner("Read the clipboard?", "The clipboard may contain passwords, one-time codes, private messages, or other sensitive text. Alfred will include its contents in this AI conversation and send them to your configured AI provider.", approve: "Read clipboard") else {
+            guard await askRead("Read the clipboard?", "The clipboard may contain passwords, one-time codes, private messages, or other sensitive text. Alfred will include its contents in this AI conversation and send them to your configured AI provider.", approve: "Read clipboard") else {
                 return consentDenied(env, "read the clipboard")
             }
             let t = await MainActor.run { UIPasteboard.general.string ?? "" }
