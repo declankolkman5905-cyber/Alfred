@@ -18,6 +18,14 @@ struct BackgroundJob: Identifiable {
     var task: Task<Void, Never>?
 }
 
+/// The native approval prompt currently awaiting the owner's response.
+struct ConsentPrompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let approveTitle: String
+}
+
 /// The coordinator: wake word → understand → act → speak.
 @MainActor
 final class Assistant: ObservableObject {
@@ -31,6 +39,7 @@ final class Assistant: ObservableObject {
     @Published var log: [LogLine] = []
     @Published var jobs: [BackgroundJob] = []
     @Published var pendingAction: PendingAction?
+    @Published var consentPrompt: ConsentPrompt?
     @Published var micReady = false
     /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
     @Published var pilotRequest: String?
@@ -44,6 +53,7 @@ final class Assistant: ObservableObject {
     let voice = VoiceEngine()
     let settings = Settings.shared
     private var current: Task<Void, Never>?
+    private var consentContinuation: CheckedContinuation<Bool, Never>?
     private var booted = false
     private var promptedOnce = false
     /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
@@ -316,7 +326,8 @@ final class Assistant: ObservableObject {
         }
     }
 
-    /// Opens a link/app now if Jarvis is on screen; otherwise sends a tap-to-continue notification.
+    /// Presents a native, explicit approval before any queued action is executed.
+    /// If the app is backgrounded, retain the action until the owner returns.
     func perform(_ a: PendingAction) {
         if UIApplication.shared.applicationState == .active {
             open(a)
@@ -324,32 +335,64 @@ final class Assistant: ObservableObject {
             pendingAction = a
             let name = settings.name
             Task {
-                await Notify.schedule(title: "\(name): tap to continue", body: a.label, at: Date().addingTimeInterval(1),
+                await Notify.schedule(title: "\(name): tap to review", body: a.label, at: Date().addingTimeInterval(1),
                                       info: ["url": a.url.absoluteString, "label": a.label])
             }
         }
     }
 
-    /// Opens a queued action while Alfred is on screen. One that follows outside content (or is unmarked)
-    /// waits for the owner: Face ID or passcode. If they decline, or can't authenticate, nothing opens.
+    /// Every queued action requires an explicit in-app approval. Actions derived from outside
+    /// content or reconstructed after a restart also require device-owner authentication.
     private func open(_ a: PendingAction) {
-        guard ActionGate.needsOwner(a.origin) else { openAndLog(a); return }
-        // Never authenticate from the background: keep it for appBecameActive.
         guard UIApplication.shared.applicationState == .active else {
             pendingAction = a
             ActionLogStore.shared.record(tool: a.tool, outcome: .waited, code: "needs_approval")
             return
         }
-        let reason = ActionGate.reason(assistant: settings.name, label: a.label)
         Task {
-            if await ownerConfirms(reason) {
-                openAndLog(a)
-            } else {
-                ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "not_confirmed")
+            let approved = await requestConsent(
+                title: "Approve this action?",
+                message: a.approvalMessage,
+                approveTitle: "Approve & open"
+            )
+            guard approved else {
+                ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "consent_denied")
                 addLog(settings.name, ActionGate.declined)
                 if !pilotActive { voice.speak(ActionGate.declined) { self.voice.resume() } }
+                return
             }
+
+            if ActionGate.needsOwner(a.origin) {
+                let reason = ActionGate.reason(assistant: settings.name, label: a.label)
+                guard await ownerConfirms(reason) else {
+                    ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "not_confirmed")
+                    addLog(settings.name, ActionGate.declined)
+                    if !pilotActive { voice.speak(ActionGate.declined) { self.voice.resume() } }
+                    return
+                }
+            }
+            openAndLog(a)
         }
+    }
+
+    /// Shows an approval dialog and suspends the tool until the owner makes a choice.
+    /// A missing UI, a backgrounded app, or a second simultaneous request fails closed.
+    func requestConsent(title: String, message: String, approveTitle: String = "Allow") async -> Bool {
+        guard UIApplication.shared.applicationState == .active,
+              consentContinuation == nil,
+              consentPrompt == nil else { return false }
+        consentPrompt = ConsentPrompt(title: title, message: message, approveTitle: approveTitle)
+        return await withCheckedContinuation { continuation in
+            consentContinuation = continuation
+        }
+    }
+
+    /// Resolves the current native prompt. Repeated dismiss/press callbacks are harmless.
+    func resolveConsent(_ approved: Bool) {
+        let continuation = consentContinuation
+        consentContinuation = nil
+        consentPrompt = nil
+        continuation?.resume(returning: approved)
     }
 
     /// Opens the action and logs how it ended: one line per queued action.
