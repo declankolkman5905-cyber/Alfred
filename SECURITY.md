@@ -109,9 +109,12 @@ These are real and you should weigh them before relying on ULTRON.
    the workspace is T2, so a T1 token can only create a new file. Process
    execution is off on iPhone; on a Mac with it switched on, a token for an
    executable allows any arguments up to its ceiling.
-9. **Not independently audited.** This code was written and tested by an AI
-   assistant. CI has not run yet, and nothing has been built with Xcode or run
-   on an iPhone.
+9. **Not independently audited or device-accepted.** This code was
+   written with AI assistance and has passed repository CI, including Rust
+   debug/release tests, Clippy, C ABI and sanitizer checks, Python tests,
+   Swift tests, and iPhone/Simulator Xcode builds. It has not received an
+   independent third-party security audit or a physical-device acceptance
+   test; the production Jarvis app must still configure persistent state.
 
 ## Operational recommendations
 
