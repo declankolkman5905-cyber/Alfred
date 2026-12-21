@@ -391,6 +391,7 @@ final class Assistant: ObservableObject {
             }
 
             if ActionGate.needsOwner(a.origin) {
+                phase = .approving
                 let reason = ActionGate.reason(assistant: settings.name, label: a.label)
                 guard await ownerConfirms(reason) else {
                     ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "not_confirmed")
