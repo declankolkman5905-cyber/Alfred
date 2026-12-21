@@ -1018,6 +1018,42 @@ mod tests {
     }
 
     #[test]
+    fn revocation_requires_a_trusted_signed_token() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let trusted = OwnerSigningKey::generate().unwrap();
+        let untrusted = OwnerSigningKey::generate().unwrap();
+        let trusted_seed = trusted.export_seed();
+        let untrusted_seed = untrusted.export_seed();
+        let config = json!({
+            "workspace_roots": ["/w"],
+            "trusted_owner_keys": [hex::encode(trusted.public_key())]
+        });
+        let kernel = UltronKernel::from_config_json(config.to_string().as_bytes()).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let request = json!({
+            "subject": "jarvis",
+            "tool": "files.read",
+            "action": {"kind": "file_read", "path": "/w/a"},
+            "ceiling": "T0",
+            "not_before": now.saturating_sub(1),
+            "expires_at": now + 60
+        });
+        let request_bytes = request.to_string();
+
+        let forged = issue_token(&untrusted_seed, request_bytes.as_bytes());
+        assert_eq!(forged.0, ULTRON_OK);
+        assert_eq!(kernel.revoke(forged.1.as_bytes()), ULTRON_DENIED);
+
+        let valid = issue_token(&trusted_seed, request_bytes.as_bytes());
+        assert_eq!(valid.0, ULTRON_OK);
+        assert_eq!(kernel.revoke(valid.1.as_bytes()), ULTRON_OK);
+    }
+
+    #[test]
     fn config_is_strict() {
         assert!(UltronKernel::from_config_json(b"{}").is_err());
         assert!(UltronKernel::from_config_json(
