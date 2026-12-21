@@ -93,9 +93,22 @@ struct CreaturePose {
             browLift = 1.4; yaw = 0.05; rim = 1; handUp = 0.95; earCup = 1; gesture = 0.25
         case .heard:
             tilt = 0.5; lift = -2.0; bow = 0.3; browLift = 4.0; browRaise = 2.5; yaw = 0.2; lean = 2.5
+        case .reading:
+            tilt = -2.5 + sin(c * 0.9) * 0.8; lift = -1.5; browRaise = 4
+            lookX = sin(c * 1.1) * 0.55; lookY = 0.35; yaw = 0.25
+            spectacles = 0.9; glow = 0.35; handUp = 0.85; gesture = 0.1; rim = 0.45
         case .thinking:
             tilt = -3 + sin(c * 0.8) * 1.0; lift = -1.0; browLift = -0.5; browRaise = 6; lookX = 0.8; lookY = -0.9
             spectacles = 1; glow = 1; handUp = 1.0; gesture = 0.2
+        case .preparing:
+            tilt = -1.5 + sin(c * 0.7) * 0.6; lift = 0.5; browLift = 1; browRaise = 4
+            lookX = 0.55; lookY = 0.15; handUp = 0.7; gesture = 0.18; glow = 0.25; rim = 0.65
+        case .approving:
+            tilt = 0.8; lift = 0.5; browLift = 3.5; yaw = 0.15; lean = 1
+            handUp = 0.35; gesture = 1; rim = 1; glow = 0.55
+        case .executing:
+            tilt = sin(c * 1.1) * 1.2; lift = 1.3; browLift = 1.8; yaw = 0.05; lean = 1.5
+            handUp = 0.4; gesture = 0.85; rim = 1; glow = 0.3
         case .speaking:
             tilt = sin(c * 1.5) * 2.2; lift = sin(c * 2.0) * 1.2; talk = 1; browLift = 1.5; yaw = 0.4
             gesture = 0.6 + 0.4 * sin(c * 2.5); handUp = 0.3
