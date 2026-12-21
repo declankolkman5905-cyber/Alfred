@@ -2,9 +2,9 @@ import Foundation
 import CoreGraphics
 import ImageIO
 
-// Draws the app icon: a cartoon butler taking a bow, in comic-book style (bold ink outlines, flat colour
-// with one cel-shade tone per surface, halftone dots) on a navy sunburst with brass accents. No text.
-// Colours match App/Theme.swift. Run by the build: icon-maker <output.png>
+// Draws the app icon: an original cartoon butler taking a bow, styled like a dramatic superhero comic-book cover
+// (moody night palette, hard-edged diagonal spotlight, heavy black ink shadows, angular inking, cold rim lighting,
+// and halftone dots). No text or logos. Run by the build: icon-maker <output.png>
 
 func makeIcon(to path: String) {
     let cs = CGColorSpaceCreateDeviceRGB()
@@ -13,30 +13,56 @@ func makeIcon(to path: String) {
                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
         fatalError("Could not create the canvas")
     }
-    // Draw with y pointing down, like the app's own drawing.
+    // Draw with y pointing down, matching original icon coordinates.
     ctx.translateBy(x: 0, y: 1024)
     ctx.scaleBy(x: 1, y: -1)
 
     func hex(_ v: UInt32, _ a: CGFloat = 1) -> CGColor {
-        CGColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
-                blue: CGFloat(v & 0xFF) / 255, alpha: a)
+        CGColor(red: CGFloat((v >> 16) & 0xFF) / 255,
+                green: CGFloat((v >> 8) & 0xFF) / 255,
+                blue: CGFloat(v & 0xFF) / 255,
+                alpha: a)
     }
-    let navy = hex(0x0B1222), navyLight = hex(0x1C2A44)
-    let brass = hex(0xD4B06A), brassShade = hex(0x9C7E3E)
-    let cream = hex(0xF6F3EC), creamShade = hex(0xDAD5CB)
-    let coat = hex(0x15171C), coatSheen = hex(0x2A2E36), trouser = hex(0x3A4254)
-    let skin = hex(0xEBC9AE), skinShade = hex(0xD2A88B)
-    let hair = hex(0xC3C8CF), hairShade = hex(0x8E949C), brow = hex(0x7D838C)
-    let ink = hex(0x1B1F27)
-    let line: CGFloat = 26
 
-    func fill(_ path: CGPath, _ color: CGColor) { ctx.addPath(path); ctx.setFillColor(color); ctx.fillPath() }
-    func stroke(_ path: CGPath, _ color: CGColor = ink, _ width: CGFloat = line) {
-        ctx.addPath(path); ctx.setStrokeColor(color); ctx.setLineWidth(width)
-        ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.strokePath()
+    // Palette: superhero noir night
+    let bgDark = hex(0x05070D)
+    let bgMid = hex(0x0B1222)
+    let bgBlue = hex(0x1C2A44)
+    let spotLight = hex(0x8FB3D9, 0.17)
+    let rimLight = hex(0x8FB3D9)
+    let ink = hex(0x07090F)
+    let coat = hex(0x0E1117)
+    let coatHighlight = hex(0x2A3A5A)
+    let trouser = hex(0x161E2D)
+    let trouserShade = hex(0x090D14)
+    let shirt = hex(0xE8ECF2)
+    let shirtShade = hex(0x8C9AB0)
+    let skin = hex(0xE3BC9A)
+    let skinShade = hex(0x2A1E1C)
+    let hair = hex(0xC3C8CF)
+    let hairShade = hex(0x5E6670)
+    let gold = hex(0xD4B06A)
+
+    let outerLine: CGFloat = 15
+    let innerLine: CGFloat = 7
+
+    func fill(_ path: CGPath, _ color: CGColor) {
+        ctx.addPath(path)
+        ctx.setFillColor(color)
+        ctx.fillPath()
     }
-    /// A filled shape with its ink outline.
-    func shape(_ path: CGPath, _ color: CGColor, width: CGFloat = line) { fill(path, color); stroke(path, ink, width) }
+    func stroke(_ path: CGPath, _ color: CGColor = ink, _ width: CGFloat = outerLine) {
+        ctx.addPath(path)
+        ctx.setStrokeColor(color)
+        ctx.setLineWidth(width)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+    func shape(_ path: CGPath, _ color: CGColor, width: CGFloat = outerLine, strokeColor: CGColor = ink) {
+        fill(path, color)
+        stroke(path, strokeColor, width)
+    }
     func poly(_ pts: [(CGFloat, CGFloat)]) -> CGPath {
         let p = CGMutablePath()
         p.move(to: CGPoint(x: pts[0].0, y: pts[0].1))
@@ -47,13 +73,18 @@ func makeIcon(to path: String) {
     func oval(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> CGPath {
         CGPath(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2), transform: nil)
     }
-    /// The cel-shade tone: `tone` fills only the part of `base` that `cut` covers.
     func cel(_ base: CGPath, _ cut: CGPath, _ tone: CGColor) {
-        ctx.saveGState(); ctx.addPath(base); ctx.clip(); fill(cut, tone); ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(base)
+        ctx.clip()
+        fill(cut, tone)
+        ctx.restoreGState()
     }
-    /// Ben-Day dots on a staggered grid, only inside `base`.
     func dots(in base: CGPath, _ color: CGColor, pitch: CGFloat, radius: CGFloat, within: CGRect) {
-        ctx.saveGState(); ctx.addPath(base); ctx.clip(); ctx.setFillColor(color)
+        ctx.saveGState()
+        ctx.addPath(base)
+        ctx.clip()
+        ctx.setFillColor(color)
         var row = 0
         var y = within.minY
         while y <= within.maxY {
@@ -62,174 +93,297 @@ func makeIcon(to path: String) {
                 ctx.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
                 x += pitch
             }
-            y += pitch * 0.866; row += 1
+            y += pitch * 0.866
+            row += 1
         }
         ctx.restoreGState()
     }
 
-    // 1. Navy sunburst with halftone dots that thin out along the dark rays.
-    fill(CGPath(rect: CGRect(x: 0, y: 0, width: 1024, height: 1024), transform: nil), navy)
-    let hub = CGPoint(x: 512, y: 540)
-    let rays = 24
-    for i in 0..<rays {
-        let a0 = CGFloat(i) * 2 * .pi / CGFloat(rays), a1 = a0 + .pi / CGFloat(rays)
-        let wedge = CGMutablePath()
-        wedge.move(to: hub)
-        wedge.addLine(to: CGPoint(x: hub.x + 1400 * cos(a0), y: hub.y + 1400 * sin(a0)))
-        wedge.addLine(to: CGPoint(x: hub.x + 1400 * cos(a1), y: hub.y + 1400 * sin(a1)))
-        wedge.closeSubpath()
-        fill(wedge, navyLight)
+    // 1. Background: near-black navy night with a subtle halftone dot field
+    let bgGradColors = [bgBlue, bgMid, bgDark] as CFArray
+    let bgLocations: [CGFloat] = [0.0, 0.42, 1.0]
+    if let bgGrad = CGGradient(colorsSpace: cs, colors: bgGradColors, locations: bgLocations) {
+        ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 100, y: 0), end: CGPoint(x: 880, y: 1024), options: [])
+    } else {
+        fill(CGPath(rect: CGRect(x: 0, y: 0, width: 1024, height: 1024), transform: nil), bgDark)
     }
-    ctx.setFillColor(hex(0x2C3D5E))
-    var gy: CGFloat = 0
+
+    ctx.setFillColor(hex(0x1C2A44, 0.38))
+    var gy: CGFloat = 8
     var gr = 0
     while gy < 1024 {
-        var gx: CGFloat = gr % 2 == 0 ? 0 : 17
+        var gx: CGFloat = (gr % 2 == 0) ? 8 : 22
         while gx < 1024 {
-            let d = hypot(gx - hub.x, gy - hub.y)
-            let r = max(0, 8.5 - (d - 330) / 70)
-            if r > 0.8 { ctx.fillEllipse(in: CGRect(x: gx - r, y: gy - r, width: r * 2, height: r * 2)) }
-            gx += 34
+            ctx.fillEllipse(in: CGRect(x: gx - 2.2, y: gy - 2.2, width: 4.4, height: 4.4))
+            gx += 28
         }
-        gy += 29.4; gr += 1
+        gy += 24.2
+        gr += 1
     }
 
-    // 2. Brass medallion behind the butler.
-    let disc = oval(512, 548, 345, 345)
-    fill(disc, brass)
-    ctx.saveGState(); ctx.addPath(disc); ctx.clip()
-    let lit = CGMutablePath(); lit.addEllipse(in: CGRect(x: 512 - 345 - 70, y: 548 - 345 - 60, width: 690, height: 690))
-    ctx.addPath(CGPath(rect: CGRect(x: 0, y: 0, width: 1024, height: 1024), transform: nil))
-    ctx.addPath(lit)
-    ctx.setFillColor(brassShade); ctx.fillPath(using: .evenOdd)
-    ctx.restoreGState()
-    dots(in: disc, brass, pitch: 20, radius: 4.2, within: CGRect(x: 300, y: 500, width: 600, height: 420))
-    stroke(disc, ink, 30)
-    stroke(oval(512, 548, 318, 318), brass, 7)
+    // Hard-edged diagonal spotlight beam from upper left across the scene
+    let spotlight = poly([(-70, -40), (360, -40), (1080, 1060), (380, 1060)])
+    fill(spotlight, spotLight)
+    let spotlightCore = poly([(40, -40), (240, -40), (890, 1060), (530, 1060)])
+    fill(spotlightCore, hex(0x8FB3D9, 0.08))
 
-    // 3. The butler, bowing about 30 degrees, facing right.
+    let beamEdge = CGMutablePath()
+    beamEdge.move(to: CGPoint(x: -70, y: -40)); beamEdge.addLine(to: CGPoint(x: 380, y: 1060))
+    stroke(beamEdge, hex(0x8FB3D9, 0.35), 2.5)
+
+    // 2. The butler, bowing about 30 degrees, facing right
+    // Scaled and centered to occupy ~75% of icon height (768 px) with a bold, legible silhouette
     ctx.saveGState()
-    ctx.translateBy(x: -22, y: 8)
-    let hip = CGPoint(x: 440, y: 612), sh = CGPoint(x: 572, y: 388)
+    ctx.translateBy(x: -42, y: -72)
+    ctx.scaleBy(x: 1.075, y: 1.075)
+
+    let hip = CGPoint(x: 436, y: 610), sh = CGPoint(x: 568, y: 386)
     let ux = (sh.x - hip.x), uy = (sh.y - hip.y), ul = hypot(ux, uy)
-    let ax = ux / ul, ay = uy / ul          // along the spine, up and forward
-    let nx = -ay, ny = ax                    // across the body, towards his front
-    func body(_ t: CGFloat, _ s: CGFloat) -> (CGFloat, CGFloat) { (hip.x + ax * ul * t + nx * s, hip.y + ay * ul * t + ny * s) }
+    let ax = ux / ul, ay = uy / ul
+    let nx = -ay, ny = ax
+    func body(_ t: CGFloat, _ s: CGFloat) -> (CGFloat, CGFloat) {
+        (hip.x + ax * ul * t + nx * s, hip.y + ay * ul * t + ny * s)
+    }
 
-    // Legs and shoes
-    let legBack = poly([(424, 600), (486, 600), (470, 868), (410, 868)])
-    shape(legBack, trouser)
-    let legFront = poly([(452, 600), (520, 600), (528, 868), (468, 868)])
-    shape(legFront, trouser)
-    cel(legFront, poly([(452, 600), (480, 600), (492, 868), (468, 868)]), hex(0x2A3040))
-    shape(poly([(398, 868), (472, 868), (480, 904), (392, 904)]), coat)
+    // Legs and shoes (heavy spot blacks on shadow side, thicker comic stance)
+    let legBack = poly([(416, 598), (490, 598), (472, 868), (398, 868)])
+    shape(legBack, trouserShade, width: outerLine)
+    cel(legBack, poly([(398, 598), (450, 598), (438, 868), (398, 868)]), ink)
+
+    let legFront = poly([(450, 598), (530, 598), (540, 868), (464, 868)])
+    shape(legFront, trouser, width: outerLine)
+    cel(legFront, poly([(450, 598), (492, 598), (502, 868), (464, 868)]), trouserShade)
+    cel(legFront, poly([(450, 598), (474, 598), (484, 868), (464, 868)]), ink)
+    dots(in: legFront, hex(0x07090F, 0.6), pitch: 14, radius: 2.8, within: CGRect(x: 450, y: 630, width: 90, height: 230))
+
+    let shoeBack = poly([(386, 868), (470, 868), (478, 904), (380, 904)])
+    shape(shoeBack, ink, width: outerLine)
+
     let shoeFront = CGMutablePath()
-    shoeFront.move(to: CGPoint(x: 466, y: 866)); shoeFront.addLine(to: CGPoint(x: 534, y: 866))
-    shoeFront.addQuadCurve(to: CGPoint(x: 590, y: 904), control: CGPoint(x: 580, y: 872))
-    shoeFront.addLine(to: CGPoint(x: 462, y: 904)); shoeFront.closeSubpath()
-    shape(shoeFront, coat)
+    shoeFront.move(to: CGPoint(x: 462, y: 866)); shoeFront.addLine(to: CGPoint(x: 540, y: 866))
+    shoeFront.addQuadCurve(to: CGPoint(x: 602, y: 904), control: CGPoint(x: 592, y: 870))
+    shoeFront.addLine(to: CGPoint(x: 458, y: 904)); shoeFront.closeSubpath()
+    shape(shoeFront, coat, width: outerLine)
+    cel(shoeFront, poly([(458, 888), (602, 888), (602, 906), (458, 906)]), ink)
+    let shoeSheen = CGMutablePath()
+    shoeSheen.move(to: CGPoint(x: 476, y: 872)); shoeSheen.addQuadCurve(to: CGPoint(x: 566, y: 878), control: CGPoint(x: 530, y: 870))
+    stroke(shoeSheen, coatHighlight, 4)
 
-    // Tailcoat: the torso, with two tails hanging behind.
-    let tails = poly([(392, 560), (330, 770), (398, 724), (432, 790), (486, 640)])
-    shape(tails, coat)
-    cel(tails, poly([(432, 790), (470, 700), (486, 640), (440, 640)]), coatSheen)
-    let torso = poly([body(0, -78), body(1, -78), body(1, 78), body(0, 78)])
+    // Tailcoat: tails hanging behind
+    let tails = poly([(386, 558), (320, 770), (394, 724), (430, 792), (486, 638)])
+    shape(tails, coat, width: outerLine)
+    cel(tails, poly([(320, 680), (440, 680), (440, 800), (320, 800)]), ink)
+    cel(tails, poly([(430, 792), (470, 700), (486, 638), (438, 638)]), coatHighlight)
+
+    // Torso: broader, substantial silhouette with angular superhero shadows
+    let torso = poly([body(0, -90), body(1, -90), body(1, 90), body(0, 90)])
     let torsoPath = CGMutablePath()
     torsoPath.addPath(torso)
-    torsoPath.addPath(oval(sh.x, sh.y, 82, 82))
-    shape(torsoPath, coat)
-    // Cel-shade tone on the front of the coat, and halftone on its lower back.
-    cel(torso, poly([body(0, 8), body(1, 8), body(1, 78), body(0, 78)]), coatSheen)
-    dots(in: torso, hex(0x000000, 0.55), pitch: 17, radius: 3.4, within: CGRect(x: 360, y: 470, width: 160, height: 160))
-    // Shirt front and waistcoat edge, brass buttons
-    let shirt = poly([body(0.05, 52), body(0.98, 52), body(0.98, 82), body(0.05, 82)])
-    shape(shirt, cream, width: 14)
-    for t: CGFloat in [0.25, 0.5] {
-        let b = body(t, 66)
-        shape(oval(b.0, b.1, 11, 11), brass, width: 6)
-    }
+    torsoPath.addPath(oval(sh.x, sh.y, 92, 92))
+    shape(torsoPath, coat, width: outerLine)
+    // Key light highlight on upper chest/shoulder facing light
+    cel(torso, poly([body(0.32, 14), body(1.0, 14), body(1.0, 90), body(0.32, 90)]), coatHighlight)
+    // Heavy spot black shadow on underside
+    cel(torso, poly([body(0, -90), body(0.50, -90), body(0.34, 90), body(0, 90)]), ink)
+    dots(in: torso, hex(0x07090F, 0.55), pitch: 16, radius: 3.2, within: CGRect(x: 330, y: 440, width: 200, height: 180))
 
-    // Upper arm over the chest, forearm folded across it, gloved hand.
+    // Shirt front and waistcoat
+    let shirtPath = poly([body(0.04, 60), body(0.98, 60), body(0.98, 94), body(0.04, 94)])
+    shape(shirtPath, shirt, width: innerLine)
+    cel(shirtPath, poly([body(0.04, 60), body(0.55, 60), body(0.55, 94), body(0.04, 94)]), shirtShade)
+    cel(shirtPath, poly([body(0.04, 60), body(0.24, 60), body(0.24, 94), body(0.04, 94)]), ink)
+
+    // The single gold accent: an elegant pocket watch chain draped across his waistcoat
+    let chain = CGMutablePath()
+    let c1 = body(0.56, 56)
+    let c2 = body(0.20, 60)
+    let cm = body(0.36, 86)
+    chain.move(to: CGPoint(x: c1.0, y: c1.1))
+    chain.addQuadCurve(to: CGPoint(x: c2.0, y: c2.1), control: CGPoint(x: cm.0, y: cm.1))
+    stroke(chain, gold, 5.5)
+    fill(oval(c1.0, c1.1, 4.5, 4.5), gold)
+    fill(oval(cm.0 + 1, cm.1 + 7, 3.5, 6), gold)
+
+    // Upper arm and folded forearm
     let arm = CGMutablePath()
     let sx = sh.x - 6, sy = sh.y + 22
-    arm.move(to: CGPoint(x: sx - 34, y: sy - 8))
-    arm.addCurve(to: CGPoint(x: 626, y: 560), control1: CGPoint(x: sx - 6, y: sy + 70), control2: CGPoint(x: 598, y: 500))
-    arm.addLine(to: CGPoint(x: 560, y: 560))
-    arm.addCurve(to: CGPoint(x: sx + 38, y: sy + 8), control1: CGPoint(x: 540, y: 520), control2: CGPoint(x: sx + 40, y: sy + 60))
+    arm.move(to: CGPoint(x: sx - 38, y: sy - 8))
+    arm.addCurve(to: CGPoint(x: 638, y: 566), control1: CGPoint(x: sx - 4, y: sy + 76), control2: CGPoint(x: 608, y: 506))
+    arm.addLine(to: CGPoint(x: 568, y: 566))
+    arm.addCurve(to: CGPoint(x: sx + 42, y: sy + 8), control1: CGPoint(x: 546, y: 524), control2: CGPoint(x: sx + 44, y: sy + 64))
     arm.closeSubpath()
-    shape(arm, coat)
-    cel(arm, poly([(560, 440), (640, 440), (640, 580), (560, 580)]), coatSheen)
-    let forearm = poly([(620, 566), (556, 574), (528, 486), (590, 462)])
-    shape(forearm, coat)
-    shape(poly([(590, 462), (528, 486), (522, 516), (590, 500)]), brass, width: 14) // cuff link band
-    let glove = oval(548, 456, 46, 40)
-    shape(glove, cream)
-    cel(glove, oval(540, 482, 60, 34), creamShade)
-    stroke({ let f = CGMutablePath(); f.move(to: CGPoint(x: 530, y: 432)); f.addLine(to: CGPoint(x: 568, y: 470)); return f }(), ink, 9)
+    shape(arm, coat, width: outerLine)
+    cel(arm, poly([(540, 420), (650, 420), (650, 524), (540, 524)]), coatHighlight)
+    cel(arm, poly([(530, 514), (650, 514), (650, 584), (530, 584)]), ink)
 
-    // Wing collar and bow tie
-    let collar = poly([(584, 368), (640, 346), (668, 392), (610, 416)])
-    shape(collar, cream, width: 16)
+    let forearm = poly([(632, 572), (564, 580), (534, 486), (602, 458)])
+    shape(forearm, coat, width: innerLine)
+    cel(forearm, poly([(564, 456), (632, 456), (632, 524), (564, 524)]), coatHighlight)
+    cel(forearm, poly([(524, 532), (640, 532), (640, 586), (524, 586)]), ink)
+
+    // Shirt cuff
+    let cuff = poly([(602, 458), (534, 486), (526, 518), (600, 498)])
+    shape(cuff, shirt, width: innerLine)
+    cel(cuff, poly([(526, 498), (600, 484), (600, 506), (526, 518)]), shirtShade)
+
+    // Gloved hand: a white glove laid flat on the chest, fingers together with finger lines and visible thumb
+    let glove = CGMutablePath()
+    glove.move(to: CGPoint(x: 556, y: 472))
+    glove.addLine(to: CGPoint(x: 528, y: 442))
+    glove.addLine(to: CGPoint(x: 486, y: 400))
+    glove.addQuadCurve(to: CGPoint(x: 498, y: 382), control: CGPoint(x: 486, y: 388))
+    glove.addLine(to: CGPoint(x: 524, y: 408))
+    glove.addLine(to: CGPoint(x: 538, y: 384))
+    glove.addQuadCurve(to: CGPoint(x: 548, y: 394), control: CGPoint(x: 546, y: 384))
+    glove.addCurve(to: CGPoint(x: 578, y: 446), control1: CGPoint(x: 556, y: 412), control2: CGPoint(x: 568, y: 428))
+    glove.closeSubpath()
+    shape(glove, shirt, width: outerLine)
+    cel(glove, poly([(520, 420), (578, 446), (556, 476), (510, 446)]), shirtShade)
+
+    // Short finger lines
+    let finger1 = CGMutablePath()
+    finger1.move(to: CGPoint(x: 495, y: 394)); finger1.addLine(to: CGPoint(x: 512, y: 412))
+    stroke(finger1, ink, 4.5)
+
+    let finger2 = CGMutablePath()
+    finger2.move(to: CGPoint(x: 491, y: 402)); finger2.addLine(to: CGPoint(x: 507, y: 420))
+    stroke(finger2, ink, 4.5)
+
+    let finger3 = CGMutablePath()
+    finger3.move(to: CGPoint(x: 488, y: 410)); finger3.addLine(to: CGPoint(x: 502, y: 426))
+    stroke(finger3, ink, 4.5)
+
+    // Thumb crease line
+    let thumbLine = CGMutablePath()
+    thumbLine.move(to: CGPoint(x: 524, y: 408)); thumbLine.addLine(to: CGPoint(x: 536, y: 422))
+    stroke(thumbLine, ink, 4)
+
+    // Wing collar and bow tie (noir black tie)
+    let collar = poly([(584, 354), (642, 330), (672, 378), (612, 404)])
+    shape(collar, shirt, width: outerLine)
+    cel(collar, poly([(584, 376), (642, 352), (672, 404), (612, 404)]), shirtShade)
+
     let tie = CGMutablePath()
-    tie.move(to: CGPoint(x: 636, y: 398))
-    tie.addLine(to: CGPoint(x: 588, y: 376)); tie.addLine(to: CGPoint(x: 584, y: 424)); tie.closeSubpath()
-    tie.move(to: CGPoint(x: 636, y: 398))
-    tie.addLine(to: CGPoint(x: 688, y: 384)); tie.addLine(to: CGPoint(x: 684, y: 438)); tie.closeSubpath()
-    shape(tie, hex(0x0D0E11), width: 16)
-    shape(oval(636, 402, 15, 15), brass, width: 9)
+    tie.move(to: CGPoint(x: 636, y: 388))
+    tie.addLine(to: CGPoint(x: 586, y: 364)); tie.addLine(to: CGPoint(x: 582, y: 414)); tie.closeSubpath()
+    tie.move(to: CGPoint(x: 636, y: 388))
+    tie.addLine(to: CGPoint(x: 690, y: 372)); tie.addLine(to: CGPoint(x: 686, y: 428)); tie.closeSubpath()
+    shape(tie, ink, width: outerLine)
+    shape(oval(636, 392, 14, 14), coat, width: innerLine)
+    let tieSheen = CGMutablePath()
+    tieSheen.move(to: CGPoint(x: 598, y: 380)); tieSheen.addLine(to: CGPoint(x: 624, y: 388))
+    stroke(tieSheen, coatHighlight, 4)
 
-    // Head, drawn facing right and tipped forward.
+    // Head: tipped forward, graphic superhero lighting with clear profile features
     ctx.saveGState()
-    ctx.translateBy(x: 650, y: 286)
-    ctx.rotate(by: 0.5)
-    let ear = oval(-14, 14, 20, 30)
+    ctx.translateBy(x: 646, y: 274)
+    ctx.rotate(by: 0.48)
+
+    let ear = oval(-12, 18, 18, 28)
     let face = CGMutablePath()
-    face.move(to: CGPoint(x: 60, y: -70))
-    face.addCurve(to: CGPoint(x: 78, y: 8), control1: CGPoint(x: 74, y: -50), control2: CGPoint(x: 76, y: -14))
-    face.addLine(to: CGPoint(x: 104, y: 36)) // nose
-    face.addQuadCurve(to: CGPoint(x: 76, y: 46), control: CGPoint(x: 96, y: 52))
-    face.addCurve(to: CGPoint(x: 18, y: 96), control1: CGPoint(x: 78, y: 78), control2: CGPoint(x: 52, y: 96))
-    face.addCurve(to: CGPoint(x: -66, y: 40), control1: CGPoint(x: -30, y: 98), control2: CGPoint(x: -66, y: 74))
-    face.addLine(to: CGPoint(x: -66, y: -60))
+    face.move(to: CGPoint(x: 52, y: -62))
+    face.addCurve(to: CGPoint(x: 74, y: -8), control1: CGPoint(x: 64, y: -45), control2: CGPoint(x: 72, y: -25))
+    face.addLine(to: CGPoint(x: 70, y: -2))
+    face.addLine(to: CGPoint(x: 108, y: 22))
+    face.addQuadCurve(to: CGPoint(x: 78, y: 34), control: CGPoint(x: 98, y: 36))
+    face.addLine(to: CGPoint(x: 76, y: 48))
+    face.addLine(to: CGPoint(x: 70, y: 54))
+    face.addQuadCurve(to: CGPoint(x: 82, y: 72), control: CGPoint(x: 80, y: 58))
+    face.addQuadCurve(to: CGPoint(x: 62, y: 92), control: CGPoint(x: 80, y: 88))
+    face.addLine(to: CGPoint(x: 14, y: 88))
+    face.addLine(to: CGPoint(x: -24, y: 94))
+    face.addLine(to: CGPoint(x: -64, y: 40))
+    face.addLine(to: CGPoint(x: -64, y: -55))
     face.closeSubpath()
-    shape(face, skin)
-    cel(face, poly([(-70, 56), (80, 56), (80, 110), (-70, 110)]), skinShade)
-    dots(in: face, hex(0x8A5F48, 0.55), pitch: 15, radius: 3, within: CGRect(x: -70, y: 34, width: 160, height: 66))
-    shape(ear, skinShade, width: 16)
-    // Silver hair over the crown and back of the head, combed back
+
+    shape(face, skin, width: outerLine)
+
+    // Narrow hard shadow along the back of the jaw and under the cheekbone (no beard patch)
+    let jawShadow = poly([(-24, 94), (14, 88), (40, 82), (18, 72), (-18, 76)])
+    cel(face, jawShadow, skinShade)
+    let cheekShadow = poly([(12, 28), (44, 26), (36, 36), (10, 34)])
+    cel(face, cheekShadow, skinShade)
+
+    shape(ear, skin, width: innerLine)
+    let earInner = CGMutablePath()
+    earInner.move(to: CGPoint(x: -12, y: 6)); earInner.addQuadCurve(to: CGPoint(x: -12, y: 28), control: CGPoint(x: -4, y: 17))
+    stroke(earInner, skinShade, 4)
+
+    // Swept-back grey cap over the top and back of the head only
     let hairCap = CGMutablePath()
-    hairCap.move(to: CGPoint(x: 66, y: -62))
-    hairCap.addCurve(to: CGPoint(x: -20, y: -102), control1: CGPoint(x: 52, y: -100), control2: CGPoint(x: 14, y: -108))
-    hairCap.addCurve(to: CGPoint(x: -82, y: -6), control1: CGPoint(x: -66, y: -98), control2: CGPoint(x: -92, y: -56))
-    hairCap.addCurve(to: CGPoint(x: -58, y: 54), control1: CGPoint(x: -78, y: 20), control2: CGPoint(x: -72, y: 40))
-    hairCap.addLine(to: CGPoint(x: -40, y: 20))
-    hairCap.addQuadCurve(to: CGPoint(x: 6, y: -26), control: CGPoint(x: -30, y: -20))
-    hairCap.addQuadCurve(to: CGPoint(x: 66, y: -62), control: CGPoint(x: 40, y: -22))
+    hairCap.move(to: CGPoint(x: 58, y: -58))
+    hairCap.addCurve(to: CGPoint(x: -22, y: -108), control1: CGPoint(x: 48, y: -94), control2: CGPoint(x: 14, y: -106))
+    hairCap.addCurve(to: CGPoint(x: -84, y: -10), control1: CGPoint(x: -68, y: -102), control2: CGPoint(x: -92, y: -58))
+    hairCap.addCurve(to: CGPoint(x: -56, y: 54), control1: CGPoint(x: -78, y: 18), control2: CGPoint(x: -72, y: 40))
+    hairCap.addLine(to: CGPoint(x: -36, y: 22))
+    hairCap.addQuadCurve(to: CGPoint(x: 6, y: -24), control: CGPoint(x: -28, y: -18))
+    hairCap.addQuadCurve(to: CGPoint(x: 58, y: -58), control: CGPoint(x: 38, y: -22))
     hairCap.closeSubpath()
-    shape(hairCap, hair)
-    cel(hairCap, poly([(-100, -4), (-20, 20), (-50, 60), (-100, 60)]), hairShade)
-    stroke({ let h = CGMutablePath(); h.move(to: CGPoint(x: 30, y: -80)); h.addQuadCurve(to: CGPoint(x: -34, y: -70), control: CGPoint(x: -4, y: -92)); return h }(), cream, 9)
-    // Closed, contented eye with a brow, a small moustache and a smile
+
+    shape(hairCap, hair, width: outerLine)
+    cel(hairCap, poly([(-100, -6), (-16, 20), (-46, 70), (-100, 70)]), hairShade)
+    let hairSpotBlack = CGMutablePath()
+    hairSpotBlack.move(to: CGPoint(x: -84, y: -8))
+    hairSpotBlack.addLine(to: CGPoint(x: -56, y: 54))
+    hairSpotBlack.addLine(to: CGPoint(x: -38, y: 22))
+    hairSpotBlack.addLine(to: CGPoint(x: -64, y: 14))
+    hairSpotBlack.closeSubpath()
+    fill(hairSpotBlack, ink)
+
+    // Cold rim light along the back of the head
+    let headRim = CGMutablePath()
+    headRim.move(to: CGPoint(x: -52, y: 48))
+    headRim.addCurve(to: CGPoint(x: -82, y: -8), control1: CGPoint(x: -72, y: 32), control2: CGPoint(x: -88, y: 16))
+    headRim.addCurve(to: CGPoint(x: -22, y: -106), control1: CGPoint(x: -90, y: -58), control2: CGPoint(x: -66, y: -100))
+    headRim.addCurve(to: CGPoint(x: 40, y: -82), control1: CGPoint(x: -2, y: -110), control2: CGPoint(x: 24, y: -96))
+    stroke(headRim, rimLight, 5)
+
+    // Facial features: confident, unflappable, sharp comic inking
     let eye = CGMutablePath()
-    eye.move(to: CGPoint(x: 36, y: -4)); eye.addQuadCurve(to: CGPoint(x: 70, y: -2), control: CGPoint(x: 53, y: 18))
-    stroke(eye, ink, 11)
+    eye.move(to: CGPoint(x: 36, y: -4))
+    eye.addQuadCurve(to: CGPoint(x: 70, y: -2), control: CGPoint(x: 53, y: 14))
+    stroke(eye, ink, 9)
+
     let browLine = CGMutablePath()
-    browLine.move(to: CGPoint(x: 30, y: -24)); browLine.addQuadCurve(to: CGPoint(x: 72, y: -26), control: CGPoint(x: 52, y: -38))
-    stroke(browLine, brow, 13)
+    browLine.move(to: CGPoint(x: 28, y: -22))
+    browLine.addQuadCurve(to: CGPoint(x: 74, y: -23), control: CGPoint(x: 52, y: -36))
+    stroke(browLine, ink, 11)
+
+    // Grey moustache
     let stache = CGMutablePath()
-    stache.move(to: CGPoint(x: 46, y: 44))
-    stache.addQuadCurve(to: CGPoint(x: 92, y: 48), control: CGPoint(x: 70, y: 34))
-    stache.addQuadCurve(to: CGPoint(x: 80, y: 66), control: CGPoint(x: 96, y: 64))
-    stache.addQuadCurve(to: CGPoint(x: 46, y: 44), control: CGPoint(x: 60, y: 62))
-    shape(stache, hair, width: 12)
+    stache.move(to: CGPoint(x: 52, y: 40))
+    stache.addQuadCurve(to: CGPoint(x: 98, y: 40), control: CGPoint(x: 74, y: 26))
+    stache.addQuadCurve(to: CGPoint(x: 88, y: 58), control: CGPoint(x: 104, y: 56))
+    stache.addQuadCurve(to: CGPoint(x: 52, y: 40), control: CGPoint(x: 68, y: 56))
+    stache.closeSubpath()
+    shape(stache, hair, width: innerLine)
+    cel(stache, poly([(52, 48), (104, 48), (104, 62), (52, 62)]), hairShade)
+
     let smile = CGMutablePath()
-    smile.move(to: CGPoint(x: 40, y: 72)); smile.addQuadCurve(to: CGPoint(x: 68, y: 72), control: CGPoint(x: 54, y: 82))
-    stroke(smile, ink, 8)
-    ctx.restoreGState()
+    smile.move(to: CGPoint(x: 54, y: 64))
+    smile.addQuadCurve(to: CGPoint(x: 74, y: 64), control: CGPoint(x: 64, y: 72))
+    stroke(smile, ink, 6)
 
     ctx.restoreGState()
 
-    // 4. Save as PNG
+    // 3. Thin cold rim light (#8FB3D9) along his back and shoulder on the shadow side
+    let bodyRim = CGMutablePath()
+    bodyRim.move(to: CGPoint(x: 322, y: 765))
+    bodyRim.addLine(to: CGPoint(x: 388, y: 562))
+    let p0 = body(0, -90), p1 = body(1, -90)
+    bodyRim.addLine(to: CGPoint(x: p0.0, y: p0.1))
+    bodyRim.addLine(to: CGPoint(x: p1.0, y: p1.1))
+    bodyRim.addArc(center: sh, radius: 92, startAngle: .pi * 1.25, endAngle: .pi * 1.62, clockwise: false)
+    stroke(bodyRim, rimLight, 5.5)
+
+    let legRim = CGMutablePath()
+    legRim.move(to: CGPoint(x: 400, y: 864))
+    legRim.addLine(to: CGPoint(x: 416, y: 600))
+    stroke(legRim, rimLight, 4.5)
+
+    ctx.restoreGState()
+
+    // 4. Save as PNG (1024 x 1024, no alpha)
     guard let image = ctx.makeImage(),
           let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL,
                                                      "public.png" as CFString, 1, nil) else {
