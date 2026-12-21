@@ -83,6 +83,14 @@ struct OriginFacts: Equatable {
     var privateData = false
     var screenMentioned = false
     var clipboardMentioned = false
+    /// The answer just before this request was built on other people's words.
+    var followsOutside = false
+    /// Any earlier turn sent along was.
+    var outsideInHistory = false
+    /// Saved memories or earlier chats are in the prompt.
+    var memoryAttached = false
+    /// What a web tool would send is the owner's own words, empty, or a link this turn's searches listed.
+    var knownText = false
 
     var ownerDirect: Bool { !(outsideContent || image || agent || background || pilot) }
 }
@@ -99,7 +107,13 @@ enum ConsentPolicy {
 
     /// `mode` is Settings.approvalMode: anything but "smart" asks every time. Unknown tools fail closed.
     static func decide(_ tool: String, _ f: OriginFacts, mode: String) -> ConsentDecision {
-        if webTools.contains(tool) { return f.privateData ? .ask : .run }
+        if webTools.contains(tool) {
+            if f.knownText { return .run }
+            if f.privateData { return .ask }
+            // Only a page's address can go to a stranger's server, carrying the memories along.
+            let outside = f.outsideContent || f.image || f.personalText || f.outsideInHistory
+            return tool == "read_webpage" && f.memoryAttached && outside ? .ask : .run
+        }
         let smart = mode == "smart"
         if reads.contains(tool) {
             let mentioned = (tool != "look_at_screen" || f.screenMentioned) && (tool != "read_clipboard" || f.clipboardMentioned)
@@ -111,6 +125,7 @@ enum ConsentPolicy {
         if tool == "open_url" || tool == "run_shortcut" { tainted = tainted || f.personalText || f.contacts }
         if tainted { return .askWithOwnerCheck }
         if tool == "deep_research" && f.privateData { return .ask }
+        if contactTools.contains(tool) && f.followsOutside { return .ask }
         if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents"].contains(tool) { return .ask }
         return .askWithOwnerCheck
@@ -138,7 +153,35 @@ extension ActionGate {
     }
 
     static func isEmail(_ s: String) -> Bool {
-        s.range(of: "^[^\\s@,;:/?&#]+@[^\\s@,;:/?&#]+$", options: .regularExpression) != nil
+        s.range(of: "^[^\\s@,;:/?&#%]+@[^\\s@,;:/?&#%]+$", options: .regularExpression) != nil
+    }
+
+    /// Whether what goes to the web is empty or stands in the owner's words as whole words. Case, repeated
+    /// spaces and outer punctuation don't count; nor do a link's http(s)://, leading www. and trailing slash.
+    static func knownText(_ sent: String, in words: String) -> Bool {
+        func spaced(_ s: String) -> String { s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
+        let outer = CharacterSet.punctuationCharacters.union(.symbols).union(.whitespaces)
+        let text = spaced(sent)
+        if text.isEmpty { return true }
+        let core = text.trimmingCharacters(in: outer)
+            .replacingOccurrences(of: "^(?:https?://)?(?:www\\.)?", with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: outer)
+        guard !core.isEmpty else { return false }
+        let pattern = "(?<!\\S)[\\p{P}\\p{S}]*(?:https?://)?(?:www\\.)?\(NSRegularExpression.escapedPattern(for: core))[\\p{P}\\p{S}]*(?!\\S)"
+        return spaced(words).range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The results' own links in Web.search's text: the third line of each "1. title / snippet / link", or
+    /// the address that ends the Wikipedia fallback. Links inside titles and snippets are left out.
+    static func resultLinks(_ results: String) -> Set<String> {
+        let lines = results.components(separatedBy: "\n")
+        var links = Set(lines.indices.dropFirst(2).filter {
+            lines[$0].hasPrefix("http") && lines[$0 - 2].range(of: "^[0-9]+\\. ", options: .regularExpression) != nil
+        }.map { lines[$0] })
+        if let r = results.range(of: "(?<=\\()https://en\\.wikipedia\\.org/wiki/[^\\s()]+(?=\\)$)", options: .regularExpression) {
+            links.insert(String(results[r]))
+        }
+        return links
     }
 
     /// The digits (with a leading +) of one phone number, or nil when the text is anything else.

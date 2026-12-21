@@ -248,7 +248,13 @@ enum TextTools {
 
 struct Fact: Codable, Identifiable, Hashable { var id = UUID(); var text: String; var date: Date }
 struct Diary: Codable, Identifiable, Hashable { var id = UUID(); var text: String; var period: String }
-struct Turn: Codable, Hashable { var u: String; var a: String; var date: Date }
+struct Turn: Codable, Hashable {
+    var u: String; var a: String; var date: Date
+    /// The answer was built on other people's words. History files from before this was saved have no value.
+    var outside: Bool? = nil
+    /// Unknown counts as yes.
+    var carriesOthersWords: Bool { outside != false }
+}
 private struct MemoryFile: Codable { var facts: [Fact]; var diary: [Diary] }
 
 final class MemoryStore: ObservableObject {
@@ -256,8 +262,6 @@ final class MemoryStore: ObservableObject {
     @Published var facts: [Fact] = []
     @Published var diary: [Diary] = []
     private(set) var turns: [Turn] = []
-    /// Replies built on outside content, so a follow-up knows. Memory only.
-    var outsideReplies: Set<String> = []
     // File name kept as-is so notes you already saved aren't lost.
     private var notesURL: URL { Files.root.appendingPathComponent("Jarvis Notes.md") }
 
@@ -315,8 +319,8 @@ final class MemoryStore: ObservableObject {
         try? (notes() + line).write(to: notesURL, atomically: true, encoding: .utf8)
         return "Saved to your notes (Files app › Alfred › Jarvis Notes)."
     }
-    func addTurn(_ u: String, _ a: String) {
-        turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date()))
+    func addTurn(_ u: String, _ a: String, outside: Bool) {
+        turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside))
         Files.write("history.json", turns)
     }
     func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {
@@ -330,13 +334,16 @@ final class MemoryStore: ObservableObject {
         }
         return out.reversed()
     }
-    func earlierNote() -> String {
+    /// `outside`: one of the exchanges quoted here was built on other people's words.
+    func earlierNote() -> (text: String, outside: Bool) {
         var out: [String] = []
+        var outside = false
         if !diary.isEmpty { out.append("Summaries of older conversations:\n" + diary.suffix(3).map { "- (\($0.period)) \($0.text)" }.joined(separator: "\n")) }
         if !turns.isEmpty && sessionTurns().isEmpty {
+            outside = turns.suffix(4).contains { $0.carriesOthersWords }
             out.append("Last exchanges from an earlier session (use only if relevant):\n" + turns.suffix(4).map { "- user: \"\($0.u.prefix(120))\" / you: \"\($0.a.prefix(160))\"" }.joined(separator: "\n"))
         }
-        return out.joined(separator: "\n\n")
+        return (out.joined(separator: "\n\n"), outside)
     }
     /// Called occasionally: folds old turns into a short diary summary (session summaries).
     func compact(summarize: (String) async -> String) async {
