@@ -86,17 +86,17 @@ struct CreaturePose {
     init(_ phase: Assistant.Phase, clock c: Double) {
         switch phase {
         case .sleeping:
-            tilt = -3; lift = -6; bow = 1; eyeOpen = 0; sleepy = 1; lean = 1.5
+            tilt = -4; lift = -7; bow = 1; eyeOpen = 0; sleepy = 1; lean = 3.0
         case .listening:
-            tilt = 2 + sin(c * 0.7) * 1.2; lift = sin(c * 0.9) * 0.6; browLift = 1.5; yaw = 0.1; rim = 1
+            tilt = sin(c * 0.7) * 0.8; lift = 1.5 + sin(c * 0.9) * 0.5; browLift = 1.0; yaw = 0.05; rim = 1
         case .heard:
-            tilt = 1; lift = 2.5; browLift = 3.5; yaw = 0.5
+            tilt = 0.5; lift = -2.0; bow = 0.3; browLift = 4.0; browRaise = 2.5; yaw = 0.2; lean = 2.5
         case .thinking:
-            tilt = -2 + sin(c * 0.8) * 1.5; browLift = 0.5; browRaise = 5; lookX = 0.75; lookY = -0.8
-            spectacles = 1; glow = 1; handUp = 0.4
+            tilt = -3 + sin(c * 0.8) * 1.0; lift = -1.0; browLift = -0.5; browRaise = 6; lookX = 0.8; lookY = -0.9
+            spectacles = 1; glow = 1; handUp = 1.0; gesture = 0.2
         case .speaking:
-            tilt = sin(c * 1.3) * 1.8; talk = 1; browLift = 0.6; yaw = 0.6
-            gesture = 0.75 + 0.25 * sin(c * 1.7)
+            tilt = sin(c * 1.5) * 2.2; lift = sin(c * 2.0) * 1.2; talk = 1; browLift = 1.5; yaw = 0.4
+            gesture = 0.6 + 0.4 * sin(c * 2.5); handUp = 0.3
         }
     }
 
@@ -219,8 +219,10 @@ private struct CreaturePainter {
     }
 
     private var mouthOpen: CGFloat {
-        let chatter = still ? 0.35 : 0.2 + 0.2 * CGFloat(sin(time * 12))
-        return CGFloat(pose.talk) * min(1, max(level, chatter))
+        let voiceFactor = CGFloat(min(max(level, 0), 1))
+        let chatter = still ? 0.4 : 0.05 + 0.95 * abs(CGFloat(sin(time * 14)))
+        let activeLevel = voiceFactor > 0.02 ? voiceFactor : chatter
+        return CGFloat(pose.talk) * activeLevel
     }
 
     func paint(_ ctx: inout GraphicsContext) {
@@ -735,23 +737,22 @@ private struct CreaturePainter {
         ctx.fill(Figure.underLipShadow, with: .color(Palette.skinShadow))
 
         if open > 0.03 {
-            let h = 6 + open * 20
+            let h = 4 + open * 22
             var mouth = Path()
-            mouth.move(to: CGPoint(x: 126, y: 168))
-            mouth.addQuadCurve(to: CGPoint(x: 154, y: 168), control: CGPoint(x: 140, y: 164))
-            mouth.addQuadCurve(to: CGPoint(x: 140, y: 168 + h), control: CGPoint(x: 156, y: 168 + h))
-            mouth.addQuadCurve(to: CGPoint(x: 126, y: 168), control: CGPoint(x: 124, y: 168 + h))
+            mouth.move(to: CGPoint(x: 124, y: 168))
+            mouth.addQuadCurve(to: CGPoint(x: 156, y: 168), control: CGPoint(x: 140, y: 164))
+            mouth.addQuadCurve(to: CGPoint(x: 140, y: 168 + h), control: CGPoint(x: 160, y: 168 + h * 0.9))
+            mouth.addQuadCurve(to: CGPoint(x: 124, y: 168), control: CGPoint(x: 120, y: 168 + h * 0.9))
             mouth.closeSubpath()
 
             ctx.fill(mouth, with: .color(Palette.mouthInside))
 
             var teeth = ctx
             teeth.clip(to: mouth)
-            teeth.fill(Path(CGRect(x: 126, y: 165, width: 28, height: 4 + open * 2)), with: .color(Palette.shirtLit))
-            teeth.fill(Path(CGRect(x: 139, y: 165, width: 15, height: 4 + open * 2)), with: .color(Palette.shirtShadow))
-            teeth.fill(Path(ellipseIn: CGRect(x: 128, y: 168 + h * 0.55, width: 24, height: h * 0.6)), with: .color(Palette.lipWarm.opacity(0.55)))
+            teeth.fill(Path(CGRect(x: 124, y: 166, width: 32, height: 4 + open * 3)), with: .color(Palette.shirtLit))
+            teeth.fill(Path(ellipseIn: CGRect(x: 126, y: 168 + h * 0.6, width: 28, height: h * 0.4)), with: .color(Palette.lipWarm.opacity(0.4)))
 
-            ctx.stroke(mouth, with: .color(Palette.ink), style: lineStyle(2.6))
+            ctx.stroke(mouth, with: .color(Palette.ink), style: lineStyle(2.8))
         } else {
             // Firm, stern mouth line
             ctx.stroke(Figure.mouthClosed, with: .color(Palette.ink), style: lineStyle(3.0))
@@ -760,10 +761,10 @@ private struct CreaturePainter {
 
         ctx.stroke(Figure.chin, with: .color(Palette.ink.opacity(0.65)), style: lineStyle(2.0))
 
-        // Moustache rides up subtly during speech
+        // Moustache lifts clearly with speech level
         var stache = ctx
-        stache.translateBy(x: 140, y: 160 - open * 1.8)
-        stache.scaleBy(x: 1 + open * 0.05, y: 1)
+        stache.translateBy(x: 140, y: 160 - open * 6.0)
+        stache.scaleBy(x: 1 + open * 0.08, y: 1)
         stache.translateBy(x: -140, y: -160)
 
         // Base lit & shadow wings
