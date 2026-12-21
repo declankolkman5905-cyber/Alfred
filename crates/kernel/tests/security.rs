@@ -313,7 +313,9 @@ fn revoked_tokens_and_keys_are_denied() {
             NOW + 300,
         ))
         .unwrap();
-    fx.keystone.revoke_token(token.claims().token_id);
+    fx.keystone
+        .revoke_token(token.claims().token_id, token.claims().expires_at)
+        .unwrap();
     fx.expect_denied(
         fx.run("jarvis", "files.read", a.clone(), token.to_bytes()),
         DenyReason::Token(TokenError::Revoked),
