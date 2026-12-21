@@ -1,9 +1,9 @@
 //! Throttle over the C ABI: the four hard limits for the app's model calls
 //! (context tokens, VRAM, agent slots, rolling spend in micro-dollars).
 //!
-//! State lives in memory: the spend window starts empty each time the
-//! process starts. Leases are handed to callers as numbers; the lease
-//! values themselves never leave this module.
+//! Spend state is in memory by default. An optional private journal keeps
+//! the rolling spend window and circuit breaker across process restarts.
+//! Leases are handed to callers as numbers; lease values never leave here.
 
 use std::collections::HashMap;
 use std::fmt;
