@@ -120,7 +120,7 @@ final class Assistant: ObservableObject {
 
     /// Restores the recognizer after returning from another app or finishing a prepared action.
     /// isRunning alone is not enough: speaking leaves the audio engine running but no recognition task.
-    private func resumeListeningIfNeeded() {
+    private func resumeListeningIfNeeded(force: Bool = false) {
         guard !pilotActive, consentPrompt == nil else { return }
         guard settings.alwaysListen && micReady else {
             if voice.isRunning { voice.stop() }
@@ -129,7 +129,7 @@ final class Assistant: ObservableObject {
         }
         if !voice.isRunning {
             voice.start()
-        } else if voice.mode == .busy || voice.mode == .off {
+        } else if voice.mode == .busy || voice.mode == .off || (force && voice.mode == .speaking) {
             voice.resume()
         }
         phase = (voice.mode == .wake || voice.mode == .command) ? .listening : .sleeping
@@ -278,6 +278,7 @@ final class Assistant: ObservableObject {
         current?.cancel()
         resolveConsent(false)
         discardPendingAction()
+        if !pilotActive && voice.mode == .speaking { voice.stopSpeaking() }
         promptedOnce = false
         phase = .thinking
         current = Task { [weak self] in
@@ -295,7 +296,7 @@ final class Assistant: ObservableObject {
         resolveConsent(false)
         discardPendingAction()
         voice.stopSpeaking()
-        resumeListeningIfNeeded()
+        resumeListeningIfNeeded(force: true)
     }
 
     /// Drops a prepared action when its originating turn is replaced or stopped.
