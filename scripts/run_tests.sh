@@ -1,9 +1,3 @@
-  # Rebuild the xcframework when it is missing or older than any Rust source or manifest, so the
-  # Swift tests never run against a stale library (a stale one once hid a new FFI function).
-  x=ios/UltronKit/UltronFFI.xcframework/Info.plist
-  if [ ! -f "$x" ] || [ -n "$(find crates Cargo.toml Cargo.lock -newer "$x" -print 2>/dev/null | head -1)" ]; then
-    scripts/build_xcframework.sh || return 1
-  fi
 #!/bin/sh
 # Runs every build gate and prints a PASS/FAIL table. A gate whose tool is
 # missing counts as FAIL: a skipped security check is a silent hole.
@@ -44,7 +38,12 @@ pytest_gate() {
 }
 swift_gate() {
   command -v swift >/dev/null 2>&1 || { echo "swift not found"; return 1; }
-  [ -d ios/UltronKit/UltronFFI.xcframework ] || scripts/build_xcframework.sh || return 1
+  # Rebuild the xcframework when it is missing or older than any Rust source or manifest, so the
+  # Swift tests never run against a stale library (a stale one once hid a new FFI function).
+  x=ios/UltronKit/UltronFFI.xcframework/Info.plist
+  if [ ! -f "$x" ] || [ -n "$(find crates Cargo.toml Cargo.lock -newer "$x" -print 2>/dev/null | head -1)" ]; then
+    scripts/build_xcframework.sh || return 1
+  fi
   (cd ios/UltronKit && swift test)
 }
 
