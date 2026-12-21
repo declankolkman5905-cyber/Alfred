@@ -17,9 +17,11 @@ final class Counter: @unchecked Sendable {
 
 func now() -> UInt64 { UInt64(Date().timeIntervalSince1970) }
 
-func makeKernel(_ seed: [UInt8], root: String = "/w", builtin: Bool = false) throws -> UltronKernel {
+func makeKernel(_ seed: [UInt8], root: String = "/w", builtin: Bool = false,
+                statePath: String? = nil) throws -> UltronKernel {
     try UltronKernel(configuration: KernelConfiguration(
-        workspaceRoots: [root], trustedOwnerKeys: [try Ultron.publicKey(seed: seed).hex], builtinFileTools: builtin))
+        workspaceRoots: [root], trustedOwnerKeys: [try Ultron.publicKey(seed: seed).hex],
+        builtinFileTools: builtin, tokenStatePath: statePath))
 }
 
 @Test func versionIsUltron() {
@@ -49,6 +51,66 @@ func makeKernel(_ seed: [UInt8], root: String = "/w", builtin: Bool = false) thr
     }
     #expect(throws: UltronError.alreadyExists) { try kernel.registerTool("notes.read") { _, _ in Data() } }
     #expect(calls.value == 1)
+}
+
+@Test func durableTokenStateSurvivesKernelRecreation() throws {
+    let seed = try Ultron.generateSeed()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ultron-state-\(UUID().uuidString)")
+    let stateDir = dir.appendingPathComponent("ULTRON", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true,
+                                           attributes: [.posixPermissions: 0o700])
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateDir.path)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let root = try #require(canonicalFilePath(dir))
+    let privateStateDirectory = try #require(canonicalFilePath(stateDir))
+    let statePath = privateStateDirectory + "/token-state.bin"
+    let action = Action.fileRead(path: root + "/note.txt")
+    let first = try makeKernel(seed, root: root, statePath: statePath)
+    try first.registerTool("notes.read") { _, _ in Data("ok".utf8) }
+    let usedToken = try Ultron.issueToken(seed: seed, request: IssueRequest(
+        subject: "jarvis", tool: "notes.read", action: action, ceiling: .t0,
+        notBefore: now() - 5, expiresAt: now() + 120))
+    let usedRequest = ExecuteRequest(subject: "jarvis", tool: "notes.read", action: action, token: usedToken)
+    #expect(try first.execute(usedRequest) == Data("ok".utf8))
+
+    let second = try makeKernel(seed, root: root, statePath: statePath)
+    try second.registerTool("notes.read") { _, _ in Data("unexpected".utf8) }
+    #expect(throws: UltronError.denied(reason: "token_already_used")) {
+        try second.execute(usedRequest)
+    }
+
+    let revokedToken = try Ultron.issueToken(seed: seed, request: IssueRequest(
+        subject: "jarvis", tool: "notes.read", action: action, ceiling: .t0,
+        notBefore: now() - 5, expiresAt: now() + 120))
+    try second.revoke(token: revokedToken)
+    let third = try makeKernel(seed, root: root, statePath: statePath)
+    try third.registerTool("notes.read") { _, _ in Data("unexpected".utf8) }
+    #expect(throws: UltronError.denied(reason: "token_revoked")) {
+        try third.execute(ExecuteRequest(subject: "jarvis", tool: "notes.read", action: action, token: revokedToken))
+    }
+}
+
+@Test func tokenStateDirectoryCannotBeReadThroughBuiltinFileTools() throws {
+    let seed = try Ultron.generateSeed()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ultron-state-\(UUID().uuidString)")
+    let stateDir = dir.appendingPathComponent("ULTRON", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true,
+                                           attributes: [.posixPermissions: 0o700])
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateDir.path)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let root = try #require(canonicalFilePath(dir))
+    let privateStateDirectory = try #require(canonicalFilePath(stateDir))
+    let statePath = privateStateDirectory + "/token-state.bin"
+    let kernel = try makeKernel(seed, root: root, builtin: true, statePath: statePath)
+    let action = Action.fileRead(path: statePath)
+    let token = try Ultron.issueToken(seed: seed, request: IssueRequest(
+        subject: "jarvis", tool: "files.read", action: action, ceiling: .t3,
+        notBefore: now() - 5, expiresAt: now() + 120))
+    #expect(throws: UltronError.denied(reason: "mandatory_restriction")) {
+        try kernel.execute(ExecuteRequest(subject: "jarvis", tool: "files.read", action: action, token: token))
+    }
 }
 
 @Test func throwingToolsAreFailuresNotSuccess() throws {
