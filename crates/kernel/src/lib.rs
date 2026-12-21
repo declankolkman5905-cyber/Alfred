@@ -29,8 +29,8 @@ pub mod hex;
 pub mod keystone;
 pub mod rosetta;
 pub mod sentinel;
-pub mod stratosphere;
 mod spend_store;
+pub mod stratosphere;
 pub mod throttle;
 
 /// Kernel version string, reported by the iPhone bridge and the harness.
