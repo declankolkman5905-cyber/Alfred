@@ -174,8 +174,8 @@ enum ToolAuthorization {
         let actionBeforeName = #"\b(run|execute|launch|start|use)\b.{0,40}"# + named
         let actionAfterName = named + #".{0,40}\b(run|execute|launch|start|use)\b"#
         // Normalize line breaks because String's regex comparison options have no dot-all flag.
-        let normalizedRequest = request.replacingOccurrences(of: "\\r", with: " ")
-            .replacingOccurrences(of: "\\n", with: " ")
+        let normalizedRequest = request.replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
         let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
         let requested = normalizedRequest.range(of: actionBeforeName, options: options) != nil ||
                         normalizedRequest.range(of: actionAfterName, options: options) != nil
