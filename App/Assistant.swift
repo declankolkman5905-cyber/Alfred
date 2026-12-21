@@ -123,6 +123,7 @@ final class Assistant: ObservableObject {
     private func resumeListeningIfNeeded() {
         guard !pilotActive, consentPrompt == nil else { return }
         guard settings.alwaysListen && micReady else {
+            if voice.isRunning { voice.stop() }
             phase = .sleeping
             return
         }
@@ -275,6 +276,8 @@ final class Assistant: ObservableObject {
         turn += 1
         let runTurn = turn
         current?.cancel()
+        resolveConsent(false)
+        discardPendingAction()
         promptedOnce = false
         phase = .thinking
         current = Task { [weak self] in
@@ -290,10 +293,33 @@ final class Assistant: ObservableObject {
         turn += 1
         current?.cancel()
         resolveConsent(false)
-        pendingAction = nil
+        discardPendingAction()
         voice.stopSpeaking()
-        phase = settings.alwaysListen ? .listening : .sleeping
-        voice.resume()
+        resumeListeningIfNeeded()
+    }
+
+    /// Drops a prepared action when its originating turn is replaced or stopped.
+    private func discardPendingAction() {
+        guard let action = pendingAction else { return }
+        pendingAction = nil
+        ActionLogStore.shared.record(tool: action.tool, outcome: .declined, code: "stopped")
+    }
+
+    /// Audio interruptions invalidate the work that was in flight without trying to restart
+    /// the microphone while the system owns the audio session.
+    func audioInterrupted() {
+        guard !pilotActive else { return }
+        turn += 1
+        current?.cancel()
+        resolveConsent(false)
+        discardPendingAction()
+        phase = .sleeping
+    }
+
+    func audioInterruptionEnded() {
+        guard !pilotActive, UIApplication.shared.applicationState == .active,
+              consentPrompt == nil else { return }
+        resumeListeningIfNeeded()
     }
 
     // MARK: the screen pilot
@@ -304,6 +330,7 @@ final class Assistant: ObservableObject {
         turn += 1
         current?.cancel()
         resolveConsent(false)
+        discardPendingAction()
         promptedOnce = false
         voice.beginKeepAlive()
         phase = .sleeping
@@ -427,6 +454,7 @@ final class Assistant: ObservableObject {
             ActionLogStore.shared.record(tool: a.tool, outcome: .waited, code: "needs_approval")
             return
         }
+        let actionTurn = turn
         Task {
             let approved = await requestConsent(
                 title: "Approve this action?",
@@ -434,12 +462,19 @@ final class Assistant: ObservableObject {
                 approveTitle: "Approve & open",
                 phase: .approving
             )
+            guard self.turn == actionTurn else {
+                ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "stopped")
+                return
+            }
             guard approved else {
                 ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "consent_denied")
                 addLog(settings.name, ActionGate.declined)
                 if !pilotActive {
                     phase = .speaking
-                    voice.speak(ActionGate.declined) { self.phase = self.settings.alwaysListen ? .listening : .sleeping; self.voice.resume() }
+                    voice.speak(ActionGate.declined) {
+                        guard self.turn == actionTurn else { return }
+                        self.resumeListeningIfNeeded()
+                    }
                 } else {
                     phase = .sleeping
                 }
@@ -449,17 +484,34 @@ final class Assistant: ObservableObject {
             if ActionGate.needsOwner(a.origin) {
                 phase = .approving
                 let reason = ActionGate.reason(assistant: settings.name, label: a.label)
-                guard await ownerConfirms(reason) else {
+                let confirmed = await ownerConfirms(reason)
+                guard self.turn == actionTurn else {
+                    ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "stopped")
+                    return
+                }
+                guard confirmed else {
                     ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "not_confirmed")
                     addLog(settings.name, ActionGate.declined)
                     if !pilotActive {
                         phase = .speaking
-                        voice.speak(ActionGate.declined) { self.phase = self.settings.alwaysListen ? .listening : .sleeping; self.voice.resume() }
+                        voice.speak(ActionGate.declined) {
+                            guard self.turn == actionTurn else { return }
+                            self.resumeListeningIfNeeded()
+                        }
                     } else {
                         phase = .sleeping
                     }
                     return
                 }
+            }
+
+            guard self.turn == actionTurn else {
+                ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "stopped")
+                return
+            }
+            if UIApplication.shared.applicationState != .active {
+                perform(a) // Re-queue and ask again when Alfred is in front.
+                return
             }
             phase = .executing
             openAndLog(a)
