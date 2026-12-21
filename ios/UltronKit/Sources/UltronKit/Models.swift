@@ -74,13 +74,17 @@ public struct KernelConfiguration: Codable, Sendable {
     public var maxTokenLifetimeSecs: UInt64 = 3_600
     public var builtinFileTools = false
     public var maxReadBytes: UInt64 = 16 << 20
+    /// Absolute path to a durable token-state journal inside a private directory.
+    /// Set this on iPhone to prevent token replay across app launches.
+    public var tokenStatePath: String?
 
     public init(workspaceRoots: [String], trustedOwnerKeys: [String], forbiddenPrefixes: [String] = [],
-                builtinFileTools: Bool = false) {
+                builtinFileTools: Bool = false, tokenStatePath: String? = nil) {
         self.workspaceRoots = workspaceRoots
         self.trustedOwnerKeys = trustedOwnerKeys
         self.forbiddenPrefixes = forbiddenPrefixes
         self.builtinFileTools = builtinFileTools
+        self.tokenStatePath = tokenStatePath
     }
 
     enum CodingKeys: String, CodingKey {
@@ -88,6 +92,7 @@ public struct KernelConfiguration: Codable, Sendable {
         case forbiddenPrefixes = "forbidden_prefixes", allowProcessExecution = "allow_process_execution"
         case pdpTimeoutMs = "pdp_timeout_ms", maxTokenLifetimeSecs = "max_token_lifetime_secs"
         case builtinFileTools = "builtin_file_tools", maxReadBytes = "max_read_bytes"
+        case tokenStatePath = "token_state_path"
     }
 }
 
