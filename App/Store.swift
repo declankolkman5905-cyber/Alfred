@@ -101,8 +101,10 @@ final class Settings: ObservableObject {
     @Published var followUp: Bool { didSet { Self.d.set(followUp, forKey: "followUp") } }
     /// Saying "Alfred" first plays the tea greeting, then the day's agenda.
     @Published var teaGreeting: Bool { didSet { Self.d.set(teaGreeting, forKey: "teaGreeting") } }
-    /// When enabled, saved memories and recent conversation turns are attached to provider requests.
+    /// Whether saved memories and summaries of past chats are sent to the AI. The current conversation always is.
     @Published var shareContextWithAI: Bool { didSet { Self.d.set(shareContextWithAI, forKey: "shareContextWithAI") } }
+    /// "smart": ask only when it matters. "always" (or anything else): ask before every read and action.
+    @Published var approvalMode: String { didSet { Self.d.set(approvalMode, forKey: "approvalMode") } }
     @Published var screenMode: String { didSet { Self.d.set(screenMode, forKey: "screenMode") } }
     @Published var units: String { didSet { Self.d.set(units, forKey: "units") } }
     @Published var homeCity: String { didSet { Self.d.set(homeCity, forKey: "homeCity") } }
@@ -140,7 +142,8 @@ final class Settings: ObservableObject {
         alwaysListen = d.object(forKey: "alwaysListen") as? Bool ?? true
         followUp = d.object(forKey: "followUp") as? Bool ?? true
         teaGreeting = d.object(forKey: "teaGreeting") as? Bool ?? true
-        shareContextWithAI = d.object(forKey: "shareContextWithAI") as? Bool ?? false
+        shareContextWithAI = d.object(forKey: "shareContextWithAI") as? Bool ?? true
+        approvalMode = d.string(forKey: "approvalMode") ?? "smart"
         screenMode = d.string(forKey: "screenMode") ?? "auto"
         units = d.string(forKey: "units") ?? "auto"
         homeCity = d.string(forKey: "homeCity") ?? ""
@@ -253,6 +256,8 @@ final class MemoryStore: ObservableObject {
     @Published var facts: [Fact] = []
     @Published var diary: [Diary] = []
     private(set) var turns: [Turn] = []
+    /// Replies built on outside content, so a follow-up knows. Memory only.
+    var outsideReplies: Set<String> = []
     // File name kept as-is so notes you already saved aren't lost.
     private var notesURL: URL { Files.root.appendingPathComponent("Jarvis Notes.md") }
 
@@ -279,20 +284,18 @@ final class MemoryStore: ObservableObject {
         }
         return result
     }
-    func forget(_ about: String) -> String {
-        let q = about.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return "Say what to forget." }
-        if ["everything", "all", "all memories"].contains(q.lowercased()) { return "For safety, wiping all memory is only done in the Memory tab." }
-        var gone: [String] = []
+    /// The facts a "forget" would delete: what the owner is shown is what goes. Too broad a request matches nothing.
+    func matches(_ about: String) -> [Fact] {
+        let q = about.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard q.count >= 3, !["everything", "all memories"].contains(q) else { return [] }
+        return facts.filter { TextTools.overlap(q, $0.text) >= 0.6 || $0.text.lowercased().contains(q) }
+    }
+    func delete(_ gone: [Fact]) {
+        let ids = Set(gone.map { $0.id })
         onMain {
-            facts.removeAll { f in
-                let hit = TextTools.overlap(q, f.text) >= 0.6 || f.text.lowercased().contains(q.lowercased())
-                if hit { gone.append(f.text) }
-                return hit
-            }
+            facts.removeAll { ids.contains($0.id) }
             save()
         }
-        return gone.isEmpty ? "No matching memory found." : "Forgot: " + gone.joined(separator: "; ")
     }
     func search(_ q: String) -> String {
         var items: [(String, String)] = facts.map { ("memory", $0.text) } + diary.map { ("past chats", $0.text) }
@@ -317,8 +320,15 @@ final class MemoryStore: ObservableObject {
         Files.write("history.json", turns)
     }
     func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {
-        guard let last = turns.last, Date().timeIntervalSince(last.date) < gapMinutes * 60 else { return [] }
-        return Array(turns.suffix(max))
+        // Walk back from now until the first long silence: anything before it is a past conversation.
+        var out: [Turn] = []
+        var next = Date()
+        for t in turns.reversed() {
+            guard out.count < max, next.timeIntervalSince(t.date) < gapMinutes * 60 else { break }
+            out.append(t)
+            next = t.date
+        }
+        return out.reversed()
     }
     func earlierNote() -> String {
         var out: [String] = []
@@ -332,7 +342,8 @@ final class MemoryStore: ObservableObject {
     func compact(summarize: (String) async -> String) async {
         guard turns.count > 40 else { return }
         let old = Array(turns.prefix(25))
-        var sum = await summarize(old.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n"))
+        // With sharing off nothing is sent to the AI; the local topic line below stands in.
+        var sum = Settings.shared.shareContextWithAI ? await summarize(old.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n")) : ""
         if sum.isEmpty { sum = "Topics: " + old.map { String($0.u.prefix(60)) }.joined(separator: " | ") }
         let period = "\(old[0].date.formatted(date: .abbreviated, time: .omitted)) – \(old[old.count - 1].date.formatted(date: .abbreviated, time: .omitted))"
         onMain {

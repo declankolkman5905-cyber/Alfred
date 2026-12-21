@@ -171,12 +171,21 @@ struct SettingsView: View {
                 SpendingSection()
 
                 Section {
-                    Toggle("Include memories and recent chats in AI requests", isOn: $s.shareContextWithAI)
-                        .accessibilityHint("When enabled, Alfred may send saved memories and recent conversation turns to your configured AI provider with each request.")
+                    Picker("Ask before acting", selection: $s.approvalMode) {
+                        Text("Only when it matters").tag("smart")
+                        Text("Every time").tag("always")
+                    }
                 } header: {
                     Text("Privacy & consent")
                 } footer: {
-                    Text("Off by default. When enabled, saved facts and recent conversation turns may be sent to your configured AI provider to personalise replies. Sensitive tool reads, such as the screen, contacts, calendar and clipboard, still require separate approval.")
+                    Text("Only when it matters lets your own everyday requests go straight through, and still asks about anything risky or prompted by something Alfred read.")
+                }
+
+                Section {
+                    Toggle("Share saved memories and past chats with the AI", isOn: $s.shareContextWithAI)
+                        .accessibilityHint("When enabled, Alfred may send saved memories and summaries of past conversations to your configured AI provider.")
+                } footer: {
+                    Text("On by default. When off, saved memories and past conversations are never sent to your AI provider; the conversation you are having now still is, so follow-up questions work.")
                 }
 
                 Section {
