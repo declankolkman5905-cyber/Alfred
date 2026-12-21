@@ -416,7 +416,8 @@ enum Tools {
                 "Run this custom agent?",
                 details,
                 approve: "Run agent",
-                action: "run custom agent \(definition.name)"
+                action: "run custom agent \(definition.name)",
+                consumeBudget: false
             ) else {
                 return consentDenied(env, "ran that agent")
             }
@@ -715,8 +716,17 @@ enum CustomAgents {
 
     /// Local custom-agent instructions are tainted context. Child actions require their own
     /// native approval and device-owner authentication in addition to the run approval.
+    private static let phoneActionTools: Set<String> = [
+        "send_message", "send_email", "call", "open_app", "open_url", "directions",
+        "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot"
+    ]
+
     static func run(_ def: Def, task: String, env: ToolEnv) async -> String {
-        let allowed = (def.tools ?? Set(Tools.specs.map { $0.name })).subtracting(["run_agent"])
+        // Child agent tools cannot queue actions because the caller cannot approve a child-owned queue.
+        // Direct writes still work, but consume the one shared request action budget and need consent.
+        let allowed = (def.tools ?? Set(Tools.specs.map { $0.name }))
+            .subtracting(["run_agent"])
+            .subtracting(phoneActionTools)
         do {
             let out = try await Agent.run(
                 task,
@@ -725,7 +735,8 @@ enum CustomAgents {
                 maxSteps: def.maxSteps,
                 useHistory: false,
                 photoInView: env.photoInView,
-                untrustedSystemContext: true
+                untrustedSystemContext: true,
+                session: env.session
             )
             if out.sawOutsideContent { env.sawOutsideContent = true }
             return "Agent \(def.name) finished: \(out.text)"
