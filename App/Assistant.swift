@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import Speech
 import AVFoundation
+import LocalAuthentication
 
 struct LogLine: Identifiable, Hashable {
     let id = UUID()
@@ -31,15 +32,30 @@ final class Assistant: ObservableObject {
     @Published var jobs: [BackgroundJob] = []
     @Published var pendingAction: PendingAction?
     @Published var micReady = false
+    /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
+    @Published var pilotRequest: String?
+    /// Whether the pilot sheet is open (the HUD keeps it current).
+    var pilotOpen = false
+    /// True while a pilot run owns the shared voice: wake words and spoken turns wait until it ends.
+    private(set) var pilotActive = false
 
     let voice = VoiceEngine()
     let settings = Settings.shared
     private var current: Task<Void, Never>?
     private var booted = false
     private var promptedOnce = false
+    /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
+    private var greetNext = false
+    /// Bumped whenever a turn is cancelled or replaced, so a finished greeting doesn't resume a stale one.
+    private var turn = 0
 
     init() {
-        voice.onWake = { [weak self] in self?.phase = .heard }
+        voice.onWake = { [weak self] in
+            guard let self = self else { return }
+            // Never greet over speech (phase is still .speaking then) or during a pilot run.
+            self.greetNext = self.settings.teaGreeting && !self.pilotActive && self.phase != .speaking && self.voice.wakeWord == "alfred"
+            self.phase = .heard
+        }
         voice.onCommand = { [weak self] text in self?.heardCommand(text) }
         voice.onSilence = { [weak self] in self?.heardNothing() }
     }
@@ -58,7 +74,7 @@ final class Assistant: ObservableObject {
             guard let self = self else { return }
             self.micReady = ok
             if !ok {
-                self.addLog("system", "Microphone or speech recognition is off. Turn them on in Settings › Apps › Jarvis.")
+                self.addLog("system", "Microphone or speech recognition is off. Turn them on in Settings › Apps › Alfred.")
             } else if self.settings.alwaysListen {
                 self.voice.start()
                 self.phase = .listening
@@ -67,7 +83,8 @@ final class Assistant: ObservableObject {
     }
 
     func appBecameActive() {
-        if let a = pendingAction { pendingAction = nil; UIApplication.shared.open(a.url) }
+        guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
+        if let a = pendingAction { pendingAction = nil; open(a) }
         if settings.alwaysListen && micReady && !voice.isRunning { voice.start(); phase = .listening }
         briefingIfDue()
     }
@@ -75,6 +92,8 @@ final class Assistant: ObservableObject {
     // MARK: input
     /// Called by "Talk to Jarvis" (Siri, Action button, Vocal Shortcuts) and the talk button.
     func listenNow(greet: Bool = true) {
+        guard !pilotActive else { return }
+        turn += 1
         voice.stopSpeaking()
         current?.cancel()
         promptedOnce = true
@@ -96,13 +115,61 @@ final class Assistant: ObservableObject {
     }
 
     private func heardCommand(_ text: String) {
+        guard !pilotActive else { return }
         promptedOnce = false
         addLog("you", text)
-        run(text, speak: true)
+        if takeGreeting() {
+            // The command comes right after the tea line; the agenda is skipped.
+            speakTea { [weak self] in self?.run(text, speak: true) }
+        } else {
+            run(text, speak: true)
+        }
+    }
+
+    /// True once per "Alfred" wake, when the greeting is still allowed.
+    private func takeGreeting() -> Bool {
+        let g = greetNext
+        greetNext = false
+        return g && settings.teaGreeting && !pilotActive
+    }
+
+    /// Says the tea line at once (cloud voices play it from the cache), then runs `next` unless the turn was replaced.
+    private func speakTea(then next: @escaping () -> Void) {
+        turn += 1
+        let t = turn
+        addLog(settings.name, AgendaBrief.teaGreeting)
+        phase = .speaking
+        voice.speak(AgendaBrief.teaGreeting, cached: true) { [weak self] in
+            guard let self = self, self.turn == t else { return }
+            next()
+        }
+    }
+
+    /// Reads today's agenda from the phone, then listens for a command as after any wake.
+    private func giveAgenda() {
+        let t = turn
+        phase = .thinking
+        Task { [weak self] in
+            let text = await CalendarService.agenda()
+            guard let self = self, self.turn == t else { return }
+            self.addLog(self.settings.name, text)
+            self.phase = .speaking
+            self.voice.speak(text) { [weak self] in
+                guard let self = self, self.turn == t else { return }
+                self.phase = .listening
+                self.voice.listenForCommand(timeout: 6)
+            }
+        }
     }
 
     /// Wake word with nothing after it: answer once, then go back to standing by.
     private func heardNothing() {
+        guard !pilotActive else { return }
+        if takeGreeting() {
+            promptedOnce = true  // a second silence ends the turn instead of asking again
+            speakTea { [weak self] in self?.giveAgenda() }
+            return
+        }
         if promptedOnce {
             promptedOnce = false
             phase = settings.alwaysListen ? .listening : .sleeping
@@ -127,6 +194,7 @@ final class Assistant: ObservableObject {
     }
 
     func run(_ text: String, speak: Bool, image: ImageInput? = nil) {
+        turn += 1
         current?.cancel()
         promptedOnce = false
         phase = .thinking
@@ -140,10 +208,32 @@ final class Assistant: ObservableObject {
     }
 
     func cancelCurrent() {
+        turn += 1
         current?.cancel()
         voice.stopSpeaking()
         phase = settings.alwaysListen ? .listening : .sleeping
         voice.resume()
+    }
+
+    // MARK: the screen pilot
+    /// A pilot run starts: end any turn and keep the app alive in the background with silent audio. A wake-word
+    /// microphone already running stays on; the pilotActive guards ignore it, so neither side's speech replaces the other's.
+    func pilotBegan() {
+        pilotActive = true
+        current?.cancel()
+        promptedOnce = false
+        voice.beginKeepAlive()
+        phase = .sleeping
+    }
+
+    /// The run ended: listen again the way the app does on returning to the foreground.
+    func pilotEnded() {
+        guard pilotActive else { return }
+        pilotActive = false
+        voice.endKeepAlive()
+        phase = .sleeping
+        // From the background iOS may ignore UIApplication.open, so keep any pending action for the next return to the app.
+        if UIApplication.shared.applicationState == .active { appBecameActive() }
     }
 
     /// Answers without opening the app (used by the "Ask Jarvis" shortcut action).
@@ -153,7 +243,7 @@ final class Assistant: ObservableObject {
         addLog(settings.name, out.text)
         if let a = out.actions.first { perform(a) }
         let spoken = Agent.speakable(out.text)
-        if speak { voice.speak(spoken) }
+        if speak && !pilotActive { voice.speak(spoken) }
         return spoken
     }
 
@@ -186,13 +276,14 @@ final class Assistant: ObservableObject {
         } catch is CancellationError {
             return AgentOutcome(text: "", actions: [])
         } catch {
-            return AgentOutcome(text: (error as? JarvisError)?.message ?? "Something went wrong: \(error.localizedDescription)", actions: [])
+            return AgentOutcome(text: (error as? JarvisError)?.message ?? "My apologies, master; something went wrong: \(error.localizedDescription)", actions: [])
         }
     }
 
     // MARK: output
     private func respond(_ out: AgentOutcome) {
         let spoken = Agent.speakable(out.text)
+        guard !pilotActive else { finish(out, spoken: false); return }
         guard !spoken.isEmpty else { finish(out, spoken: true); return }
         phase = .speaking
         voice.speak(String(spoken.prefix(1500))) { [weak self] in self?.finish(out, spoken: true) }
@@ -200,6 +291,7 @@ final class Assistant: ObservableObject {
 
     private func finish(_ out: AgentOutcome, spoken: Bool) {
         if let a = out.actions.first { perform(a) }
+        guard !pilotActive else { return }
         let asked = out.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
         if spoken && settings.followUp && asked && out.actions.isEmpty {
             promptedOnce = true
@@ -214,20 +306,47 @@ final class Assistant: ObservableObject {
     /// Opens a link/app now if Jarvis is on screen; otherwise sends a tap-to-continue notification.
     func perform(_ a: PendingAction) {
         if UIApplication.shared.applicationState == .active {
-            UIApplication.shared.open(a.url)
+            open(a)
         } else {
             pendingAction = a
             let name = settings.name
             Task {
-                await Notify.schedule(title: "\(name): tap to continue", body: a.label, at: Date().addingTimeInterval(1), info: ["url": a.url.absoluteString])
+                await Notify.schedule(title: "\(name): tap to continue", body: a.label, at: Date().addingTimeInterval(1),
+                                      info: ["url": a.url.absoluteString, "label": a.label])
             }
         }
     }
 
+    /// Opens a queued action while Alfred is on screen. One that follows outside content (or is unmarked)
+    /// waits for the owner: Face ID or passcode. If they decline, or can't authenticate, nothing opens.
+    private func open(_ a: PendingAction) {
+        guard ActionGate.needsOwner(a.origin) else { UIApplication.shared.open(a.url); return }
+        // Never authenticate from the background: keep it for appBecameActive.
+        guard UIApplication.shared.applicationState == .active else { pendingAction = a; return }
+        let reason = ActionGate.reason(assistant: settings.name, label: a.label)
+        Task {
+            if await ownerConfirms(reason) {
+                await UIApplication.shared.open(a.url)
+            } else {
+                addLog(settings.name, ActionGate.declined)
+                if !pilotActive { voice.speak(ActionGate.declined) { self.voice.resume() } }
+            }
+        }
+    }
+
+    /// The device owner authenticates (Face ID, passcode fallback). False if unavailable, declined or failed.
+    private func ownerConfirms(_ reason: String) async -> Bool {
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+    }
+
     func handleNotification(_ info: [String: String]) {
         if let u = info["url"], let url = URL(string: u) {
+            // Only the action still waiting here keeps its mark; one rebuilt from the notification is unmarked and asks.
+            let a = pendingAction.flatMap { $0.url == url ? $0 : nil } ?? PendingAction(url: url, label: info["label"] ?? "")
             pendingAction = nil
-            UIApplication.shared.open(url)
+            open(a)
         }
         if info["briefing"] != nil { runBriefing() }
         if let job = info["job"] { addLog("system", job) }
@@ -241,7 +360,7 @@ final class Assistant: ObservableObject {
     // MARK: routines
     func scheduleBriefing() async {
         if settings.briefingOn {
-            await Notify.daily(hour: settings.briefingHour, id: "briefing", title: "Good morning",
+            await Notify.daily(hour: settings.briefingHour, id: "briefing", title: "Good morning, master",
                                body: "Tap for your \(settings.name) briefing.", info: ["briefing": "1"])
         } else {
             Notify.cancel("briefing")

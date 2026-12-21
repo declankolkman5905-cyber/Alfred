@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = NotificationHandler.shared
         UIDevice.current.isBatteryMonitoringEnabled = true
         Assistant.shared.boot()
+        UltronHost.shared.start()
         return true
     }
 }
@@ -85,5 +86,11 @@ struct JarvisShortcuts: AppShortcutsProvider {
                     phrases: ["Ask \(.applicationName)"],
                     shortTitle: "Ask Alfred",
                     systemImageName: "text.bubble")
+        AppShortcut(intent: FindCheckmateIntent(),
+                    phrases: ["Find checkmate with \(.applicationName)",
+                              "Find mate with \(.applicationName)",
+                              "Solve this chess position with \(.applicationName)"],
+                    shortTitle: "Find Checkmate",
+                    systemImageName: "checkerboard.rectangle")
     }
 }

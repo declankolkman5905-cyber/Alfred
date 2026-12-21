@@ -55,7 +55,7 @@ enum ContactsService {
     static func find(_ name: String) async -> String {
         let store = CNContactStore()
         let granted = (try? await store.requestAccess(for: .contacts)) ?? false
-        guard granted else { return "I can't access Contacts. Allow it in Settings › Apps › Jarvis." }
+        guard granted else { return "I can't access Contacts. Allow it in Settings › Apps › Alfred." }
         let q = name.lowercased().trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return "Need a name." }
         let keys = [CNContactGivenNameKey, CNContactMiddleNameKey, CNContactFamilyNameKey, CNContactNicknameKey,
@@ -85,7 +85,7 @@ enum CalendarService {
     static let store = EKEventStore()
     static func remindersOK() async -> Bool { (try? await store.requestFullAccessToReminders()) ?? false }
     static func eventsOK() async -> Bool { (try? await store.requestFullAccessToEvents()) ?? false }
-    static let noAccess = "I can't access that. Allow it in Settings › Apps › Jarvis."
+    static let noAccess = "I can't access that. Allow it in Settings › Apps › Alfred."
 
     static func addReminder(title: String, due: Date?, hasTime: Bool, notes: String?) async -> String {
         guard await remindersOK() else { return noAccess }
@@ -115,6 +115,40 @@ enum CalendarService {
             let due = r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
             return "- \(r.title ?? "Untitled")" + (due.map { " (due \($0.formatted(date: .abbreviated, time: .shortened)))" } ?? "")
         }.joined(separator: "\n")
+    }
+
+    /// Whether this kind of data may be read. Asks only the first time: after "Don't Allow" it stays no.
+    private static func canRead(_ type: EKEntityType) async -> Bool {
+        switch EKEventStore.authorizationStatus(for: type) {
+        case .fullAccess: return true
+        case .notDetermined: return type == .event ? await eventsOK() : await remindersOK()
+        default: return false
+        }
+    }
+
+    /// The spoken agenda: events in the next 24 hours and reminders due by tonight, read on the phone only.
+    static func agenda(now: Date = Date()) async -> String {
+        let cal = Calendar.current
+        let eventsAllowed = await canRead(.event)
+        let remindersAllowed = await canRead(.reminder)
+        guard eventsAllowed || remindersAllowed else { return AgendaBrief.noAccess }
+        var events: [AgendaEvent] = []
+        if eventsAllowed {
+            let pred = store.predicateForEvents(withStart: now, end: now.addingTimeInterval(24 * 3600), calendars: nil)
+            events = store.events(matching: pred).map { AgendaEvent(title: $0.title ?? "", start: $0.startDate, isAllDay: $0.isAllDay) }
+        }
+        var reminders: [AgendaReminder] = []
+        if remindersAllowed {
+            let endOfToday = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now
+            let pred = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: endOfToday, calendars: nil)
+            let items: [EKReminder] = await withCheckedContinuation { cont in
+                store.fetchReminders(matching: pred) { cont.resume(returning: $0 ?? []) }
+            }
+            reminders = items.map { r in
+                AgendaReminder(title: r.title ?? "", due: r.dueDateComponents.flatMap { cal.date(from: $0) })
+            }
+        }
+        return AgendaBrief.compose(events: events, reminders: reminders, now: now, calendar: cal)
     }
 
     static func addEvent(title: String, start: Date, end: Date?, location: String?, notes: String?, allDay: Bool) async -> String {
@@ -176,7 +210,7 @@ enum Notify {
     static func cancel(_ id: String) { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
 }
 
-// MARK: Screen: live frames from the "Jarvis Screen" broadcast, or your latest screenshot
+// MARK: Screen: live frames from the "Alfred Screen" broadcast, or your latest screenshot
 enum SharedScreen {
     static let baseGroup = "group.com.myjarvis.app"
 
@@ -287,10 +321,10 @@ enum Telemetry {
     }
     static func summary() -> String {
         let b = batteryPercent()
-        return "Battery \(b < 0 ? "unknown" : "\(b)%")\(charging() ? " (charging)" : ""), thermal \(thermal()), network \(NetMonitor.shared.status), free storage \(String(format: "%.1f", freeStorageGB())) GB, Jarvis memory use \(Int(memoryMB())) MB, iOS \(UIDevice.current.systemVersion)."
+        return "Battery \(b < 0 ? "unknown" : "\(b)%")\(charging() ? " (charging)" : ""), thermal \(thermal()), network \(NetMonitor.shared.status), free storage \(String(format: "%.1f", freeStorageGB())) GB, Alfred memory use \(Int(memoryMB())) MB, iOS \(UIDevice.current.systemVersion)."
     }
     static func setBrightness(_ v: Double) -> String {
-        guard UIApplication.shared.applicationState == .active else { return "I can only change brightness while Jarvis is open on screen." }
+        guard UIApplication.shared.applicationState == .active else { return "I can only change brightness while Alfred is open on screen." }
         UIScreen.main.brightness = CGFloat(min(max(v, 0), 1))
         return "Brightness set to \(Int(min(max(v, 0), 1) * 100))%."
     }

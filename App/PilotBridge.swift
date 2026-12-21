@@ -1,0 +1,416 @@
+import Foundation
+import ImageIO
+import UIKit
+import UltronKit
+import UserNotifications
+
+/// Connects UltronKit's PilotRun to the iPhone: the shared screen, the model, the owner's
+/// confirmation, speech and links. The decisions (parsing, risk, step cap) live in PilotRun.
+@MainActor
+final class PilotController: ObservableObject {
+    /// A high-risk step waiting for the owner's Allow or Stop.
+    struct Confirmation: Identifiable {
+        let id = UUID()
+        /// What Jarvis will do, in words: the spoken instruction, or the link or Shortcut name.
+        let summary: String
+        /// Every reason the step is high risk (PilotRule.explanation).
+        let reasons: [String]
+    }
+
+    @Published private(set) var entries: [PilotLogEntry] = []
+    /// The latest instruction Jarvis spoke. The only model text shown.
+    @Published private(set) var spoken: String?
+    @Published private(set) var running = false
+    @Published private(set) var outcome: String?
+    @Published var confirmation: Confirmation?
+
+    /// How long Jarvis waits for the owner to come back before treating the step as declined.
+    static let awayLimit: TimeInterval = 120
+
+    /// The open confirmation: answered exactly once, by Allow, Stop, a dismissed sheet or the deadline.
+    private struct PendingConfirmation {
+        let id: UUID
+        /// Unanswered by then, the step is declined, whether Jarvis is in front or not.
+        let deadline: Date
+        let continuation: CheckedContinuation<Bool, Never>
+        var notified = false
+    }
+
+    private let stopFlag = PilotFlags()
+    private var task: Task<Void, Never>?
+    private var pending: PendingConfirmation?
+    private var confirmWatch: Task<Void, Never>?
+    /// The wait for the pilot's current line; only the matching token's callback can end it.
+    private var speechWait: (token: Int, continuation: CheckedContinuation<Void, Never>)?
+    private var speechToken = 0
+    /// A sentence from the app (LLM or UltronHost) explaining the last failure. Never model text.
+    private var problem: String?
+    private var ownerAway = false
+    private var unanswered = false
+
+    // MARK: run and stop
+
+    func start(goal: String) {
+        let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !running, !goal.isEmpty, SharedScreen.isLive else { return }
+        stopFlag.reset()
+        entries = []
+        spoken = nil
+        outcome = nil
+        problem = nil
+        ownerAway = false
+        unanswered = false
+        running = true
+        // The pilot and the Assistant share one VoiceEngine: the Assistant stands aside until the run ends.
+        Assistant.shared.pilotBegan()
+        let run = PilotRun(goal: goal, dependencies: dependencies())
+        task = Task { [weak self] in
+            let result = await run.run()
+            Assistant.shared.pilotEnded()
+            self?.finish(result)
+        }
+    }
+
+    /// The emergency stop: sets the flag, cancels the run and answers any open question with no.
+    func stop() {
+        guard running else { return }
+        stopFlag.stop()
+        task?.cancel()
+        resolveConfirmation(nil, allowed: false)
+        Assistant.shared.voice.stopSpeaking()
+        endSpeech(nil)
+    }
+
+    func allow(_ id: UUID) { resolveConfirmation(id, allowed: true) }
+
+    private func finish(_ result: PilotOutcome) {
+        running = false
+        task = nil
+        confirmation = nil
+        Self.clearNotification(Self.notificationID)
+        Self.clearNotification(Self.confirmNotificationID)
+        outcome = Self.describe(result, stopped: stopFlag.isStopped, ownerAway: ownerAway,
+                                unanswered: unanswered, problem: problem)
+    }
+
+    static func describe(_ result: PilotOutcome, stopped: Bool, ownerAway: Bool, unanswered: Bool = false,
+                         problem: String?) -> String {
+        if stopped { return "Stopped. Nothing more will happen." }
+        if unanswered, case .declined = result { return "You didn't answer within 2 minutes, so the pilot stopped." }
+        switch result {
+        case .done: return "Done."
+        case .stepCap: return "Stopped after \(PilotRun.stepLimit) steps without finishing."
+        case .stopped: return "Stopped. Nothing more will happen."
+        case let .refused(reason):
+            return reason.hasSuffix(".") ? reason : "Alfred stopped because \(reason)."
+        case .declined:
+            return ownerAway ? "You weren't back in Alfred within 2 minutes, so the pilot stopped."
+                             : "You declined a step, so the pilot stopped."
+        case let .failed(reason):
+            if ownerAway { return "You weren't back in Alfred within 2 minutes, so the pilot stopped." }
+            return problem ?? "The pilot stopped: \(reason)."
+        }
+    }
+
+    // MARK: the adapters
+
+    private func dependencies() -> PilotDependencies {
+        let flags = stopFlag
+        return PilotDependencies(
+            frame: { try Self.readFrame() },
+            decide: { [weak self] goal, frame, history in
+                do {
+                    let reply = try await LLM.ask(Self.prompt(goal: goal, history: history),
+                                                  image: ImageInput(mime: "image/jpeg", base64: frame.jpeg.base64EncodedString()),
+                                                  system: PilotPrompt.system(width: frame.width, height: frame.height))
+                    await self?.setProblem(nil)
+                    return reply
+                } catch {
+                    if let message = (error as? JarvisError)?.message { await self?.setProblem(message) }
+                    throw error
+                }
+            },
+            confirm: { [weak self] step, reasons in
+                guard let self, !flags.isStopped else { return false }
+                let allowed = await self.askOwner(step: step, reasons: reasons)
+                if allowed { flags.setConfirmed(step.action) }
+                return allowed
+            },
+            perform: { [weak self] action in
+                guard let self else { throw CancellationError() }
+                // True only for the high-risk step the owner just allowed.
+                let confirmed = flags.takeConfirmed(action)
+                switch action {
+                case .point, .say:
+                    if let text = action.spokenText { await self.speak(text) }
+                case .openURL, .runShortcut:
+                    var target: URL?
+                    if case let .openURL(url) = action { target = url }
+                    if case let .runShortcut(name) = action { target = URL(string: Tools.shortcutLink(name, "")) }
+                    guard let url = target else { throw JarvisError(message: "That step couldn't be turned into a link.") }
+                    // iOS opens links and shows Face ID only while Jarvis is in front.
+                    guard await self.waitForOwner() else { throw CancellationError() }
+                    let scheme = url.scheme?.lowercased() ?? ""
+                    if confirmed, scheme == "https" || scheme == "shortcuts" {
+                        let reason = scheme == "https" ? "Allow Alfred to open a link" : "Allow Alfred to run a Shortcut"
+                        do {
+                            try await Self.openWithApprovalUnlessStopped(url, reason: reason, flags: flags)
+                        } catch {
+                            if let message = (error as? JarvisError)?.message { await self.setProblem(message) }
+                            throw error
+                        }
+                    } else {
+                        // Contact links (mailto, tel, sms, facetime) open a composer or iOS's own call prompt.
+                        let opened = try await Self.openUnlessStopped(url, flags: flags)
+                        guard opened else {
+                            await self.setProblem("iOS couldn't open that link.")
+                            throw JarvisError(message: "iOS couldn't open that link.")
+                        }
+                    }
+                case .wait, .done:
+                    return
+                }
+            },
+            isStopped: { flags.isStopped },
+            log: { [weak self] entry in
+                PilotLog.append(entry)
+                Task { @MainActor in self?.record(entry) }
+            })
+    }
+
+    /// Opens `url` unless Stop was pressed. The stop check and the open run on the main actor with no
+    /// suspension point between them, so a Stop handled first always wins. Returns whether iOS opened it.
+    @MainActor
+    private static func openUnlessStopped(_ url: URL, flags: PilotFlags) async throws -> Bool {
+        guard !flags.isStopped, !Task.isCancelled else { throw CancellationError() }
+        return await withCheckedContinuation { continuation in
+            UIApplication.shared.open(url, options: [:]) { continuation.resume(returning: $0) }
+        }
+    }
+
+    /// The Face ID open through UltronHost, entered only if Stop wasn't pressed: the check runs on the
+    /// main actor right before the call.
+    @MainActor
+    private static func openWithApprovalUnlessStopped(_ url: URL, reason: String, flags: PilotFlags) async throws {
+        guard !flags.isStopped, !Task.isCancelled else { throw CancellationError() }
+        // isCancelled is read by UltronHost after Face ID, off the main actor: a Stop pressed while Face ID
+        // was up still wins.
+        try await UltronHost.shared.openWithOwnerApproval(url, reason: reason,
+                                                          isCancelled: { flags.isStopped || Task.isCancelled })
+    }
+
+    private func setProblem(_ message: String?) { problem = message }
+
+    private func record(_ entry: PilotLogEntry) {
+        entries.append(entry)
+        entries.sort { $0.step < $1.step }
+    }
+
+    /// The goal plus a compact JSON history of earlier steps.
+    nonisolated static func prompt(goal: String, history: [PilotHistoryEntry]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let json = (try? encoder.encode(history)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        return "Goal: \(goal)\nEarlier steps (JSON): \(json)"
+    }
+
+    /// The latest shared-screen frame: its bytes, pixel size and modification time.
+    nonisolated static func readFrame() throws -> PilotFrame {
+        guard let dir = SharedScreen.container else { throw JarvisError(message: "Screen sharing isn't set up.") }
+        let url = dir.appendingPathComponent("screen.jpg")
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard let capturedAt = attributes[.modificationDate] as? Date else {
+            throw JarvisError(message: "Screen sharing is off.")
+        }
+        let jpeg = try Data(contentsOf: url)
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+            throw JarvisError(message: "The shared screen couldn't be read.")
+        }
+        return PilotFrame(jpeg: jpeg, width: width, height: height, capturedAt: capturedAt)
+    }
+
+    // MARK: the owner
+
+    private static let notificationID = "pilot-continue"
+    private static let confirmNotificationID = "pilot-confirm"
+
+    /// Removes a notification whether it is still scheduled or already on the Lock Screen.
+    private static func clearNotification(_ id: String) {
+        Notify.cancel(id)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+    }
+
+    /// Waits until Jarvis is in front, after a "tap to continue" notification when it isn't.
+    /// Returns false on stop, or when the owner hasn't come back within two minutes.
+    private func waitForOwner() async -> Bool {
+        if UIApplication.shared.applicationState == .active { return !stopFlag.isStopped }
+        await Notify.schedule(title: "\(Settings.shared.name): tap to continue",
+                              body: "The screen pilot needs you in Alfred.",
+                              at: Date().addingTimeInterval(1), id: Self.notificationID)
+        let deadline = Date().addingTimeInterval(Self.awayLimit)
+        while UIApplication.shared.applicationState != .active {
+            if stopFlag.isStopped || Task.isCancelled { return false }
+            if Date() >= deadline { ownerAway = true; return false }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        Self.clearNotification(Self.notificationID)
+        return !stopFlag.isStopped
+    }
+
+    private func askOwner(step: PilotStep, reasons: [String]) async -> Bool {
+        guard await waitForOwner() else { return false }
+        let summary: String
+        switch step.action {
+        case let .openURL(url): summary = "Open \(url.absoluteString.prefix(200))"
+        case let .runShortcut(name): summary = "Run the Shortcut “\(name)”"
+        default: summary = step.action.spokenText ?? step.action.name
+        }
+        guard !stopFlag.isStopped else { return false }
+        let request = Confirmation(summary: summary, reasons: reasons)
+        return await withCheckedContinuation { continuation in
+            pending = PendingConfirmation(id: request.id, deadline: Date().addingTimeInterval(Self.awayLimit),
+                                          continuation: continuation)
+            confirmation = request
+            confirmWatch = Task { [weak self] in
+                while self?.watchConfirmation(request.id) == true {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
+            }
+        }
+    }
+
+    /// One look at the open confirmation `id`: declines it once its time is up, and the first time Jarvis
+    /// is in the background, posts one notification. Returns whether to keep watching.
+    private func watchConfirmation(_ id: UUID) -> Bool {
+        guard let open = pending, open.id == id else { return false }
+        if Date() >= open.deadline {
+            resolveConfirmation(id, allowed: false)
+            return false
+        }
+        if !open.notified, UIApplication.shared.applicationState == .background {
+            pending?.notified = true
+            let title = "\(Settings.shared.name) is waiting for your OK"
+            Task { [weak self] in
+                await Notify.schedule(title: title,
+                                      body: "Open Alfred to allow or stop the pilot's next step. It's declined after 2 minutes.",
+                                      at: Date().addingTimeInterval(1), id: Self.confirmNotificationID)
+                // Answered while the notification was being scheduled: take it back.
+                if self?.pending?.id != id { Self.clearNotification(Self.confirmNotificationID) }
+            }
+        }
+        return true
+    }
+
+    /// Answers the open confirmation exactly once. With an id, only that confirmation is answered, so a
+    /// late dismissal of an earlier sheet can't decline the next one; nil answers whichever is open (Stop).
+    /// A dismissed sheet, or an Allow after the deadline, counts as no.
+    func resolveConfirmation(_ id: UUID?, allowed: Bool) {
+        guard let open = pending, id == nil || id == open.id else { return }
+        pending = nil
+        confirmWatch?.cancel()
+        confirmWatch = nil
+        if confirmation?.id == open.id { confirmation = nil }
+        Self.clearNotification(Self.confirmNotificationID)
+        let inTime = Date() < open.deadline
+        if !inTime { unanswered = true }
+        open.continuation.resume(returning: allowed && inTime && !stopFlag.isStopped)
+    }
+
+    /// Speaks with Jarvis's voice and waits until it finishes (at most 30 seconds, or until Stop).
+    /// The Assistant stands aside during a run, so nothing else replaces this line's completion.
+    private func speak(_ text: String) async {
+        guard !stopFlag.isStopped else { return }
+        let voice = Assistant.shared.voice
+        // A line still playing past the 30-second cap: stop it and let its cancel callback land first,
+        // since VoiceEngine would hand that callback to the next line's completion.
+        if voice.mode == .speaking {
+            voice.stopSpeaking()
+            var waited = 0
+            while voice.mode == .speaking && waited < 20 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                waited += 1
+            }
+        }
+        guard !stopFlag.isStopped else { return }
+        spoken = text
+        speechToken += 1
+        let token = speechToken
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            speechWait = (token, continuation)
+            // No voice.resume() here: the Assistant restores listening when the run ends.
+            voice.speak(text) { [weak self] in
+                Task { @MainActor in self?.endSpeech(token) }
+            }
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                self?.endSpeech(token)
+            }
+        }
+    }
+
+    /// Ends the wait for line `token`; a callback from an earlier line does nothing. nil ends any wait (Stop).
+    private func endSpeech(_ token: Int?) {
+        guard let wait = speechWait, token == nil || token == wait.token else { return }
+        speechWait = nil
+        wait.continuation.resume()
+    }
+}
+
+/// The emergency stop and the owner's last Allow, readable from any thread.
+final class PilotFlags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private var confirmed: PilotAction?
+
+    var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    func stop() { lock.lock(); stopped = true; confirmed = nil; lock.unlock() }
+    func reset() { lock.lock(); stopped = false; confirmed = nil; lock.unlock() }
+    func setConfirmed(_ action: PilotAction) { lock.lock(); confirmed = action; lock.unlock() }
+
+    /// Whether `action` is the one the owner allowed; clears the allowance either way.
+    func takeConfirmed(_ action: PilotAction) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let match = confirmed == action
+        confirmed = nil
+        return match
+    }
+}
+
+/// The redacted run log: one PilotLogEntry per line, lengths and numbers only.
+enum PilotLog {
+    private static let queue = DispatchQueue(label: "jarvis.pilot-log")
+    /// The log rotates before it would pass this size, keeping one previous file (pilot-log.1.jsonl).
+    static let maxBytes = 1_048_576
+
+    static func append(_ entry: PilotLogEntry) {
+        guard var line = try? JSONEncoder().encode(entry) else { return }
+        line.append(0x0A)
+        queue.async {
+            let fm = FileManager.default
+            guard let dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+            let file = dir.appendingPathComponent("pilot-log.jsonl")
+            let previous = dir.appendingPathComponent("pilot-log.1.jsonl")
+            // Modes are set on every append, not only on create, so a loosened mode doesn't stay loose.
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            let size = ((try? fm.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0
+            if size > 0 && size + line.count > maxBytes {
+                try? fm.removeItem(at: previous)
+                try? fm.moveItem(at: file, to: previous)
+            }
+            if !fm.fileExists(atPath: file.path) {
+                fm.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            for url in [file, previous] where fm.fileExists(atPath: url.path) {
+                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+            guard let handle = try? FileHandle(forWritingTo: file) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        }
+    }
+}

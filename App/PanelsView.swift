@@ -46,7 +46,7 @@ struct MemoryView: View {
                     Button("Clear conversation history") { mem.clearHistory() }
                     Button("Erase all memories", role: .destructive) { confirmClear = true }
                 } footer: {
-                    Text("Memory, notes, reports and agents are plain files in the Files app › On My iPhone › Jarvis.")
+                    Text("Your memories, notes and reports stay privately on this iPhone.")
                 }
             }
             .navigationTitle("Memory")
@@ -84,7 +84,7 @@ struct ReportsView: View {
                 } header: {
                     Text("Custom agents")
                 } footer: {
-                    Text("Add your own: create a .md file in Files › On My iPhone › Jarvis › Agents with name, tools and max_steps at the top. Then say “Ask the Researcher agent to…”.")
+                    Text("Add your own: create a .md file in Files › On My iPhone › Alfred › Agents with name, tools and max_steps at the top. Then say “Ask the Researcher agent to…”.")
                 }
             }
             .navigationTitle("Reports & Agents")
@@ -158,25 +158,8 @@ struct SettingsView: View {
                     Text(keyNote.isEmpty ? s.provider.keyHelp : keyNote)
                 }
 
-                Section("Voice") {
-                    Toggle("Always listen for wake words", isOn: $s.alwaysListen)
-                        .onChange(of: s.alwaysListen) { _, on in
-                            if on { Assistant.shared.voice.start() } else { Assistant.shared.voice.stop() }
-                        }
-                    Toggle("Keep listening after questions", isOn: $s.followUp)
-                    Picker("Voice", selection: $s.voiceID) {
-                        Text("Automatic (British English)").tag("")
-                        ForEach(VoiceEngine.voices, id: \.identifier) { v in
-                            Text("\(v.name) · \(v.language)\(v.quality == .premium ? " · premium" : v.quality == .enhanced ? " · enhanced" : "")").tag(v.identifier)
-                        }
-                    }
-                    HStack {
-                        Text("Speed")
-                        Slider(value: $s.speechRate, in: 0.35...0.65)
-                    }
-                    TextField("Speech language (e.g. en-US)", text: $s.language).textInputAutocapitalization(.never)
-                    Button("Preview voice") { Assistant.shared.voice.speak("Good evening. All systems are online, and I'm at your service.") }
-                }
+                VoiceSettingsSection()
+                SpendingSection()
 
                 Section {
                     Picker("Looking at the screen", selection: $s.screenMode) {
@@ -187,7 +170,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Screen")
                 } footer: {
-                    Text("For live screen vision, tap Screen on the main tab and choose Jarvis Screen. Without it, Jarvis uses your latest screenshot.")
+                    Text("For live screen vision, tap Screen on the main tab and choose Alfred Screen. Without it, Alfred uses your latest screenshot.")
                 }
 
                 Section("Routines & places") {
@@ -227,7 +210,9 @@ struct SettingsView: View {
                 }
 
                 Section("Diagnostics") {
+                    NavigationLink("Owner key") { OwnerKeyView() }
                     Button("Grant all permissions") { grantAll() }
+                        .accessibilityHint("Lets Alfred use your calendar, reminders, photos, contacts, location and notifications")
                     Button(testing ? "Testing…" : "Run self-test") {
                         testing = true
                         Task {

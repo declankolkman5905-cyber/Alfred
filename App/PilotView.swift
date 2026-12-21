@@ -1,0 +1,212 @@
+import SwiftUI
+import UltronKit
+
+/// The screen pilot: Jarvis watches the shared screen and guides the owner one step at a time.
+struct PilotView: View {
+    @StateObject private var pilot = PilotController()
+    /// A goal to prefill, such as one from the start_pilot tool.
+    var initialGoal = ""
+    @State private var goal = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                // Re-checks screen sharing every second.
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    content(live: SharedScreen.isLive)
+                }
+            }
+            // Pinned below the content, so no amount of text or Dynamic Type can push it off screen.
+            .safeAreaInset(edge: .bottom) {
+                if pilot.running { stopButton }
+            }
+            .navigationTitle("Pilot")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { pilot.stop(); dismiss() }
+                }
+            }
+        }
+        .tint(Theme.accent)
+        .interactiveDismissDisabled(pilot.running)
+        .sheet(item: $pilot.confirmation) { request in
+            PilotConfirmView(request: request, allow: { pilot.allow(request.id) }, stop: { pilot.stop() })
+                .interactiveDismissDisabled()
+                // A sheet that goes away unanswered declines its own request only, never a newer one.
+                .onDisappear { pilot.resolveConfirmation(request.id, allowed: false) }
+        }
+        .onAppear { if goal.isEmpty { goal = initialGoal } }
+        // Leaving the pilot stops it: the confirmation sheet lives here.
+        .onDisappear { pilot.stop() }
+    }
+
+    private func content(live: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !live && !pilot.running { sharingHelp }
+
+            HStack {
+                TextField("What should Alfred help you do?", text: $goal, axis: .vertical)
+                    .lineLimit(1...3)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(pilot.running)
+                Button("Start") { pilot.start(goal: goal) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(pilot.running || !live || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let spoken = pilot.spoken {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("JARVIS SAID").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.mutedText)
+                    // Short lines show in full; a long one scrolls in a capped box.
+                    ViewThatFits(in: .vertical) {
+                        spokenText(spoken)
+                        ScrollView { spokenText(spoken) }
+                    }
+                    .frame(maxHeight: 120)
+                }
+            }
+
+            stepList
+
+            if let outcome = pilot.outcome {
+                Text(outcome).font(.headline).foregroundStyle(Theme.highlight)
+            }
+        }
+        .padding()
+        .foregroundStyle(Theme.text)
+    }
+
+    private func spokenText(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(Theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var stopButton: some View {
+        Button(role: .destructive) { pilot.stop() } label: {
+            Label("STOP", systemImage: "stop.fill")
+                .font(.title.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity, minHeight: 64)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(.red)
+        .accessibilityLabel("Emergency stop")
+        .accessibilityHint("Stops the pilot at once. Nothing more will happen.")
+        .padding([.horizontal, .bottom])
+        .padding(.top, 8)
+        .background(Theme.background)
+    }
+
+    private var sharingHelp: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Screen sharing is off", systemImage: "rectangle.on.rectangle.slash")
+                .font(.headline).foregroundStyle(Theme.warning)
+            Text("The pilot needs to see your screen. Open Control Center, long-press Screen Recording, choose “Alfred Screen”, then tap Start Broadcast. Or tap the button below.")
+                .font(.callout)
+            BroadcastButton().frame(width: 44, height: 44)
+                .accessibilityLabel("Start screen sharing")
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.warning.opacity(0.5)))
+    }
+
+    private var stepList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(pilot.entries, id: \.step) { entry in
+                    HStack(spacing: 10) {
+                        Text("\(entry.step)").font(.system(.callout, design: .monospaced)).frame(width: 24, alignment: .trailing)
+                        Text(Self.actionName(entry.action)).font(.callout)
+                        Spacer()
+                        Text(entry.risk?.rawValue ?? "–").font(.caption).foregroundStyle(Self.riskColor(entry.risk))
+                        Text(entry.decision.rawValue).font(.caption).foregroundStyle(Theme.mutedText)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: .infinity)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.3)))
+    }
+
+    private static func actionName(_ name: String?) -> String {
+        switch name {
+        case "point": return "Point"
+        case "open_url": return "Open link"
+        case "run_shortcut": return "Run Shortcut"
+        case "say": return "Say"
+        case "wait": return "Wait"
+        case "done": return "Done"
+        case let other?: return other
+        case nil: return "–"
+        }
+    }
+
+    private static func riskColor(_ risk: PilotRisk?) -> Color {
+        switch risk {
+        case .low: return Theme.mint
+        case .medium: return Theme.buttercream
+        case .high, nil: return Theme.warning
+        }
+    }
+}
+
+/// Asks the owner to allow one high-risk step.
+struct PilotConfirmView: View {
+    let request: PilotController.Confirmation
+    let allow: () -> Void
+    let stop: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            // The request scrolls; Allow and Stop stay pinned below it at any text size.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label("Allow this step?", systemImage: "exclamationmark.shield")
+                        .font(.title2.bold()).foregroundStyle(Theme.warning)
+                    Text(request.summary).font(.body).foregroundStyle(Theme.text)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Alfred is asking because:").font(.subheadline).foregroundStyle(Theme.mutedText)
+                        ForEach(request.reasons, id: \.self) { reason in
+                            Label(reason, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Theme.text)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            .safeAreaInset(edge: .bottom) { buttons }
+        }
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 10) {
+            Button { allow() } label: {
+                Text("Allow").font(.headline).lineLimit(1).minimumScaleFactor(0.5)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityLabel("Allow this step")
+            Button(role: .destructive) { stop() } label: {
+                Label("Stop", systemImage: "stop.fill").font(.headline).lineLimit(1).minimumScaleFactor(0.5)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .accessibilityLabel("Stop the pilot")
+        }
+        .padding([.horizontal, .bottom])
+        .padding(.top, 8)
+        .background(Theme.background)
+    }
+}

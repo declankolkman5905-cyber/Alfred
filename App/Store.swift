@@ -64,8 +64,18 @@ final class Settings: ObservableObject {
     @Published var personality: String { didSet { Self.d.set(personality, forKey: "personality") } }
     @Published var voiceID: String { didSet { Self.d.set(voiceID, forKey: "voiceID") } }
     @Published var speechRate: Double { didSet { Self.d.set(speechRate, forKey: "speechRate") } }
+    /// "system", "personal", or a CloudProvider raw value (openai, gemini, elevenlabs, bland).
+    @Published var voiceEngine: String { didSet { Self.d.set(voiceEngine, forKey: "voiceEngine") } }
+    @Published var showNoveltyVoices: Bool { didSet { Self.d.set(showNoveltyVoices, forKey: "showNoveltyVoices") } }
+    @Published var personalVoiceID: String { didSet { Self.d.set(personalVoiceID, forKey: "personalVoiceID") } }
+    @Published var openAIVoice: String { didSet { Self.d.set(openAIVoice, forKey: "openAIVoice") } }
+    @Published var geminiVoice: String { didSet { Self.d.set(geminiVoice, forKey: "geminiVoice") } }
+    @Published var elevenLabsVoice: String { didSet { Self.d.set(elevenLabsVoice, forKey: "elevenLabsVoice") } }
+    @Published var blandVoice: String { didSet { Self.d.set(blandVoice, forKey: "blandVoice") } }
     @Published var alwaysListen: Bool { didSet { Self.d.set(alwaysListen, forKey: "alwaysListen") } }
     @Published var followUp: Bool { didSet { Self.d.set(followUp, forKey: "followUp") } }
+    /// Saying "Alfred" first plays the tea greeting, then the day's agenda.
+    @Published var teaGreeting: Bool { didSet { Self.d.set(teaGreeting, forKey: "teaGreeting") } }
     @Published var screenMode: String { didSet { Self.d.set(screenMode, forKey: "screenMode") } }
     @Published var units: String { didSet { Self.d.set(units, forKey: "units") } }
     @Published var homeCity: String { didSet { Self.d.set(homeCity, forKey: "homeCity") } }
@@ -83,11 +93,19 @@ final class Settings: ObservableObject {
         providerRaw = d.string(forKey: "provider") ?? "gemini"
         model = d.string(forKey: "model") ?? ""
         baseURL = d.string(forKey: "baseURL") ?? ""
-        personality = d.string(forKey: "personality") ?? "Calm, quick-witted and quietly confident, with dry British humour and impeccable manners. Helpful first, witty second. Never sycophantic."
+        personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."
         voiceID = d.string(forKey: "voiceID") ?? ""
         speechRate = d.object(forKey: "speechRate") as? Double ?? 0.52
+        voiceEngine = d.string(forKey: "voiceEngine") ?? "system"
+        showNoveltyVoices = d.object(forKey: "showNoveltyVoices") as? Bool ?? false
+        personalVoiceID = d.string(forKey: "personalVoiceID") ?? ""
+        openAIVoice = d.string(forKey: "openAIVoice") ?? CloudProvider.openai.defaultVoice
+        geminiVoice = d.string(forKey: "geminiVoice") ?? CloudProvider.gemini.defaultVoice
+        elevenLabsVoice = d.string(forKey: "elevenLabsVoice") ?? ""
+        blandVoice = d.string(forKey: "blandVoice") ?? CloudProvider.bland.defaultVoice
         alwaysListen = d.object(forKey: "alwaysListen") as? Bool ?? true
         followUp = d.object(forKey: "followUp") as? Bool ?? true
+        teaGreeting = d.object(forKey: "teaGreeting") as? Bool ?? true
         screenMode = d.string(forKey: "screenMode") ?? "auto"
         units = d.string(forKey: "units") ?? "auto"
         homeCity = d.string(forKey: "homeCity") ?? ""
@@ -108,6 +126,15 @@ final class Settings: ObservableObject {
         return l.isEmpty ? [""] : l
     }
     var apiKey: String { Keychain.get("key." + providerRaw) }
+    /// The chosen voice for a cloud engine ("" = that engine's default).
+    func cloudVoice(_ p: CloudProvider) -> String {
+        switch p {
+        case .openai: return openAIVoice
+        case .gemini: return geminiVoice
+        case .elevenlabs: return elevenLabsVoice
+        case .bland: return blandVoice
+        }
+    }
 }
 
 /// The internal label stays "jarvis" on purpose so keys you already saved keep working.
@@ -120,7 +147,15 @@ enum Keychain {
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return "" }
         return String(data: data, encoding: .utf8) ?? ""
     }
+    /// Whether a secret is saved, without ever reading it: the query asks for no data.
+    static func has(_ account: String) -> Bool {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
+                                kSecAttrAccount as String: account, kSecMatchLimit as String: kSecMatchLimitOne]
+        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    }
+    static let changed = Notification.Name("jarvis.keychain.changed")
     static func set(_ account: String, _ value: String) {
+        defer { NotificationCenter.default.post(name: changed, object: nil) }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
                                    kSecAttrAccount as String: account]
         SecItemDelete(base as CFDictionary)

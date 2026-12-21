@@ -39,6 +39,12 @@ enum Net {
         }
     }
 
+    /// Sends a prepared request and returns the status and raw bytes (cloud voice audio).
+    static func send(_ req: URLRequest) async throws -> (Int, Data) {
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+
     static func json(_ s: String) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any]
     }

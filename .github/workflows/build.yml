@@ -14,6 +14,24 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          # A private ULTRON repository needs a fine-grained token with read access (Contents: read) to BOTH
+          # this repository and ULTRON, saved as the Actions secret ULTRON_TOKEN. Without it the built-in token is used.
+          token: ${{ secrets.ULTRON_TOKEN || github.token }}
+
+      - name: Check the ULTRON package is present
+        run: |
+          if [ ! -f ULTRON/ios/UltronKit/Package.swift ]; then
+            echo "::error::Add the jarvis-ultron repository at ULTRON/ (git submodule add <its URL> ULTRON) before building."
+            exit 1
+          fi
+
+      - name: Build UltronFFI.xcframework
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+          cd ULTRON
+          sh scripts/build_xcframework.sh
 
       - name: Install build tools
         run: brew install xcodegen ldid

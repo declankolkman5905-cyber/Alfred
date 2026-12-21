@@ -2,9 +2,11 @@ import Foundation
 import AVFoundation
 import Speech
 import Combine
+import SwiftUI
+import CryptoKit
 
 /// Always-on listening for your assistant's names, command capture, and speech output.
-final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     enum Mode { case off, wake, command, speaking, busy }
 
     @Published var level: Float = 0
@@ -12,12 +14,16 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     @Published var isRunning = false
     @Published var problem = ""
     private(set) var mode: Mode = .off
+    /// The wake word (as listed in Settings) that started the current turn; nil for push-to-talk and follow-ups.
+    private(set) var wakeWord: String?
 
     var onWake: (() -> Void)?
     var onCommand: ((String) -> Void)?
     var onSilence: (() -> Void)?
 
     private var engine = AVAudioEngine()
+    private var keepAliveEngine: AVAudioEngine?
+    private var keepAliveObserver: NSObjectProtocol?
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -31,7 +37,18 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     private var silenceTimer: Timer?
     private var recycleTimer: Timer?
     private var speakDone: (() -> Void)?
+    /// The iPhone-voice utterance being spoken now; callbacks about any other one are stale.
+    private var current: AVSpeechUtterance?
+    /// The automatic (butler) voice's id, looked up once and again when installed voices change.
+    private var butlerID: String??
     private var levelTick = 0
+    private var player: AVAudioPlayer?
+    private var cloudTask: Task<Void, Never>?
+    private var cloudToken = 0
+    /// The reply the cloud player is speaking, so a decode error can repeat it with the iPhone voice.
+    private var cloudReply: (text: String, provider: CloudProvider)?
+    /// Overall limit for fetching cloud audio. URLRequest's timeout only limits idle time.
+    private static let cloudDeadline: Double = 10
 
     override init() {
         super.init()
@@ -39,6 +56,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(mediaReset(_:)), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        nc.addObserver(self, selector: #selector(voicesChanged), name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
     }
 
     static func requestPermissions(_ done: @escaping (Bool) -> Void) {
@@ -84,10 +102,76 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     func stop() {
         stopTask()
         synth.stopSpeaking(at: .immediate)
+        stopCloud()
         engine.stop()
         isRunning = false
         mode = .off
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // A pilot run's keep-alive engine still needs the session active.
+        if keepAliveEngine == nil {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    // MARK: keep-alive (screen pilot)
+    /// Keeps the app running in the background (UIBackgroundModes audio) without the microphone, by playing silence.
+    func beginKeepAlive() {
+        if keepAliveEngine != nil { return }
+        do {
+            try configureSession()
+        } catch {
+            problem = "Audio session error: \(error.localizedDescription)"
+            return
+        }
+        let kaEngine = AVAudioEngine()
+        let sourceNode = AVAudioSourceNode { _, _, _, audioBufferList -> OSStatus in
+            let count = Int(audioBufferList.pointee.mNumberBuffers)
+            withUnsafeMutablePointer(to: &audioBufferList.pointee.mBuffers) { first in
+                // mBuffers is a C flexible array: `count` AudioBuffers start at its address.
+                for i in 0..<count {
+                    let buffer = UnsafeMutableRawPointer(first).assumingMemoryBound(to: AudioBuffer.self)[i]
+                    if let mData = buffer.mData { memset(mData, 0, Int(buffer.mDataByteSize)) }
+                }
+            }
+            return noErr
+        }
+        kaEngine.attach(sourceNode)
+        kaEngine.connect(sourceNode, to: kaEngine.mainMixerNode, format: kaEngine.mainMixerNode.outputFormat(forBus: 0))
+        kaEngine.prepare()
+        do {
+            try kaEngine.start()
+        } catch {
+            problem = "Keep-alive error: \(error.localizedDescription)"
+            return
+        }
+        keepAliveEngine = kaEngine
+        keepAliveObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
+            guard let self,
+                  let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw),
+                  type == .ended,
+                  self.keepAliveEngine != nil else { return }
+            do {
+                try self.configureSession()
+                self.keepAliveEngine?.stop()
+                self.keepAliveEngine?.prepare()
+                try self.keepAliveEngine?.start()
+            } catch {
+                self.problem = "Keep-alive restart error: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func endKeepAlive() {
+        guard let kaEngine = keepAliveEngine else { return }
+        if let observer = keepAliveObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        kaEngine.stop()
+        keepAliveEngine = nil
+        keepAliveObserver = nil
+        if !isRunning {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     /// Goes back to waiting for a wake word (or stops the mic if always-listen is off).
@@ -106,7 +190,9 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     func listenForCommand(timeout: TimeInterval = 7) {
         guard start() else { return }
         synth.stopSpeaking(at: .immediate)
+        stopCloud()
         mode = .command
+        wakeWord = nil
         wakeOffset = 0
         commandText = ""
         heard = ""
@@ -182,10 +268,11 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             heard = text
             switch mode {
             case .wake:
-                if let end = wakeMatchEnd(text) {
-                    wakeOffset = end
+                if let m = wakeMatch(text) {
+                    wakeOffset = m.end
+                    wakeWord = m.word
                     mode = .command
-                    commandText = after(text, end)
+                    commandText = after(text, m.end)
                     onWake?()
                     armSilence(commandText.isEmpty ? 2.5 : 1.4)
                 } else if text.count > 220 {
@@ -213,29 +300,33 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         return tail.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
     }
 
-    private func variants() -> [String] {
-        var out: [String] = []
-        let aliases: [String: [String]] = ["jarvis": ["jervis", "jarvas", "jarves"], "ultron": ["altron", "ultran", "ultra on", "all tron"]]
-        for w in Settings.shared.wakeList + [Settings.shared.name.lowercased()] {
-            out.append(w)
-            out += aliases[w] ?? []
+    /// Every spoken form we accept, mapped to the wake word it stands for.
+    private func variants() -> [String: String] {
+        let aliases: [String: [String]] = ["alfred": ["alfredo", "elfred", "alfrid"], "jarvis": ["jervis", "jarvas", "jarves"],
+                                           "ultron": ["altron", "ultran", "ultra on", "all tron"]]
+        var out: [String: String] = [:]
+        for w in Settings.shared.wakeList + [Settings.shared.name.lowercased()] where !w.isEmpty {
+            out[w] = w
+            for a in aliases[w] ?? [] { out[a] = w }
         }
-        return Array(Set(out)).filter { !$0.isEmpty }
+        return out
     }
 
-    /// Where the last spoken wake word ends (UTF-16 offset), if any.
-    private func wakeMatchEnd(_ text: String) -> Int? {
+    /// Where the last spoken wake word ends (UTF-16 offset) and which wake word it was, if any.
+    private func wakeMatch(_ text: String) -> (end: Int, word: String)? {
         let lower = text.lowercased()
         let ns = lower as NSString
-        var best: Int?
-        for w in variants() {
-            guard let re = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: w) + "\\b"),
+        var best: (end: Int, word: String)?
+        for (spoken, word) in variants().sorted(by: { $0.key < $1.key }) {
+            guard let re = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: spoken) + "\\b"),
                   let m = re.matches(in: lower, range: NSRange(location: 0, length: ns.length)).last else { continue }
             let end = m.range.location + m.range.length
-            if best == nil || end > best! { best = end }
+            if best == nil || end > best!.end { best = (end, word) }
         }
         return best
     }
+
+    private func wakeMatchEnd(_ text: String) -> Int? { wakeMatch(text)?.end }
 
     private func armSilence(_ t: TimeInterval) {
         silenceTimer?.invalidate()
@@ -251,30 +342,176 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     // MARK: audio out
-    func speak(_ text: String, then done: (() -> Void)? = nil) {
+    /// `cached` is for a fixed line said often (the tea greeting): a cloud voice's audio is kept in the
+    /// Caches folder per (engine, voice, text), so after the first time it starts with no network trip.
+    func speak(_ text: String, cached: Bool = false, then done: (() -> Void)? = nil) {
         stopTask()
         if !isRunning { try? configureSession() }
+        stopCloud()
         mode = .speaking
         speakDone = done
+        if let p = CloudProvider(rawValue: Settings.shared.voiceEngine) {
+            let file = cached ? Self.cacheFile(p, voice: Settings.shared.cloudVoice(p), text: text) : nil
+            if let file, let audio = try? Data(contentsOf: file), !audio.isEmpty, (try? AVAudioPlayer(data: audio)) != nil {
+                playCloud(audio, cloudToken, text, p)
+            } else {
+                if let file { try? FileManager.default.removeItem(at: file) }  // empty or unplayable leftovers
+                speakCloud(text, p, saveTo: file)
+            }
+        } else {
+            speakSystem(text)
+        }
+    }
+
+    private func speakSystem(_ text: String) {
         let u = AVSpeechUtterance(string: text)
         let s = Settings.shared
-        if !s.voiceID.isEmpty, let v = AVSpeechSynthesisVoice(identifier: s.voiceID) {
+        if s.voiceEngine == "personal", !s.personalVoiceID.isEmpty, let v = AVSpeechSynthesisVoice(identifier: s.personalVoiceID) {
+            u.voice = v
+        } else if !s.voiceID.isEmpty, let v = AVSpeechSynthesisVoice(identifier: s.voiceID) {
             u.voice = v
         } else {
-            u.voice = AVSpeechSynthesisVoice(language: s.language.hasPrefix("en") ? "en-GB" : s.language)
+            u.voice = automaticVoice(language: s.language)
         }
         u.rate = Float(s.speechRate)
         u.pitchMultiplier = 0.95
+        current = u
         synth.speak(u)
     }
 
-    func stopSpeaking() { synth.stopSpeaking(at: .immediate) }
+    /// No voice picked: for English the best British male voice installed, else the en-GB voice of today.
+    private func automaticVoice(language: String) -> AVSpeechSynthesisVoice? {
+        guard language.hasPrefix("en") else { return AVSpeechSynthesisVoice(language: language) }
+        if butlerID == nil { butlerID = .some(VoiceCatalog.britishButler(Self.installedVoices)?.id) }
+        if let id = butlerID ?? nil, let v = AVSpeechSynthesisVoice(identifier: id) { return v }
+        return AVSpeechSynthesisVoice(language: "en-GB")
+    }
+
+    /// Where the audio of a fixed line is kept: one file per (engine, voice, text).
+    private static func cacheFile(_ p: CloudProvider, voice: String, text: String) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let v = voice.isEmpty ? p.defaultVoice : voice
+        let key = SHA256.hash(data: Data("\(p.rawValue)|\(v)|\(text)".utf8)).map { String(format: "%02x", $0) }.joined()
+        return caches.appendingPathComponent("lines", isDirectory: true).appendingPathComponent(key + ".audio")
+    }
+
+    @objc private func voicesChanged() {
+        DispatchQueue.main.async { self.butlerID = nil }
+    }
+
+    /// Fetches the reply's audio from the chosen company, then plays it. Any failure
+    /// speaks the same reply with the iPhone voice and adds one line to the log.
+    private func speakCloud(_ text: String, _ p: CloudProvider, saveTo file: URL? = nil) {
+        cloudToken += 1
+        let token = cloudToken
+        let key = Keychain.get(p.keyAccount)
+        let voice = Settings.shared.cloudVoice(p)
+        cloudTask = Task { [weak self] in
+            do {
+                // Past the deadline the request is cancelled and DeadlineExceeded lands below as .timeout.
+                let audio = try await withDeadline(seconds: VoiceEngine.cloudDeadline) {
+                    try await CloudVoice.synthesize(p, text: text, voice: voice, key: key, send: Net.send)
+                }
+                if let file {
+                    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? audio.write(to: file, options: .atomic)
+                }
+                DispatchQueue.main.async { self?.playCloud(audio, token, text, p) }
+            } catch is CancellationError {
+                return
+            } catch {
+                let e: CloudVoiceError
+                if error is DeadlineExceeded {
+                    e = .timeout
+                } else {
+                    e = error as? CloudVoiceError ?? .network
+                }
+                DispatchQueue.main.async { self?.cloudFailed(e, token, text, p) }
+            }
+        }
+    }
+
+    private func playCloud(_ audio: Data, _ token: Int, _ text: String, _ p: CloudProvider) {
+        guard token == cloudToken, mode == .speaking else { return }
+        cloudTask = nil
+        do {
+            let pl = try AVAudioPlayer(data: audio)
+            pl.delegate = self
+            pl.enableRate = true
+            pl.rate = Float(min(2, max(0.5, Settings.shared.speechRate / 0.52)))
+            player = pl
+            cloudReply = (text, p)
+            if !pl.play() { throw CloudVoiceError.badAudio }
+        } catch {
+            player = nil
+            cloudReply = nil
+            cloudFailed(.badAudio, token, text, p)
+        }
+    }
+
+    private func cloudFailed(_ e: CloudVoiceError, _ token: Int, _ text: String, _ p: CloudProvider) {
+        guard token == cloudToken, mode == .speaking else { return }
+        cloudTask = nil
+        let line = "\(p.label) voice unavailable (\(e.logDetail)); used the iPhone voice."
+        Task { @MainActor in Assistant.shared.addLog("system", line) }
+        speakSystem(text)
+    }
+
+    /// Stops cloud audio, or a cloud request still on its way. Returns true if there was one.
+    @discardableResult
+    private func stopCloud() -> Bool {
+        let active = cloudTask != nil || player != nil
+        cloudToken += 1
+        cloudTask?.cancel()
+        cloudTask = nil
+        player?.stop()
+        player = nil
+        cloudReply = nil
+        return active
+    }
+
+    func stopSpeaking() {
+        synth.stopSpeaking(at: .immediate)
+        // A stopped AVAudioPlayer sends no delegate call; finish the turn the way a cancelled utterance does.
+        // The token keeps a late call from ending a newer utterance started in the meantime.
+        guard stopCloud() else { return }
+        let token = cloudToken
+        DispatchQueue.main.async { [weak self] in
+            guard let self, token == self.cloudToken else { return }
+            self.afterSpeech()
+        }
+    }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.afterSpeech() }
+        DispatchQueue.main.async { self.utteranceEnded(utterance) }
     }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.afterSpeech() }
+        DispatchQueue.main.async { self.utteranceEnded(utterance) }
+    }
+    /// Only the utterance being spoken now may end the turn; a late callback from an earlier one is ignored.
+    private func utteranceEnded(_ u: AVSpeechUtterance) {
+        guard u === current else { return }
+        current = nil
+        afterSpeech()
+    }
+    func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully flag: Bool) {
+        DispatchQueue.main.async {
+            guard p === self.player else { return }
+            self.player = nil
+            self.cloudReply = nil
+            self.afterSpeech()
+        }
+    }
+    /// Audio that fails mid-playback: say the reply with the iPhone voice and log it, as cloudFailed does.
+    func audioPlayerDecodeErrorDidOccur(_ p: AVAudioPlayer, error: Error?) {
+        DispatchQueue.main.async {
+            guard p === self.player else { return }
+            p.stop()
+            self.player = nil
+            guard let reply = self.cloudReply else { self.afterSpeech(); return }
+            self.cloudReply = nil
+            self.cloudFailed(.badAudio, self.cloudToken, reply.text, reply.provider)
+        }
     }
     private func afterSpeech() {
         guard mode == .speaking else { return }
@@ -284,10 +521,40 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         if let d = done { d() } else { resume() }
     }
 
-    static var voices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix(String(Settings.shared.language.prefix(2))) }
-            .sorted { ($0.quality.rawValue, $0.name) > ($1.quality.rawValue, $1.name) }
+    /// Speech was cut off by the system (call, Siri, media reset) and no end callback will come:
+    /// drop the pending completion, and put the assistant back where it stands after a finished reply.
+    private func abandonSpeech() {
+        guard mode == .speaking else { return }
+        synth.stopSpeaking(at: .immediate)
+        current = nil
+        speakDone = nil
+        mode = .busy
+        let conversation = Settings.shared.alwaysListen && isRunning
+        MainActor.assumeIsolated { Assistant.shared.phase = conversation ? .listening : .sleeping }
+    }
+
+    // MARK: voice lists
+    private static func info(_ v: AVSpeechSynthesisVoice) -> VoiceInfo {
+        let q: VoiceInfo.Quality = v.quality == .premium ? .premium : v.quality == .enhanced ? .enhanced : .standard
+        let g: VoiceInfo.Gender = v.gender == .male ? .male : v.gender == .female ? .female : .unspecified
+        return VoiceInfo(id: v.identifier, name: v.name, language: v.language, quality: q,
+                         isNovelty: v.voiceTraits.contains(.isNoveltyVoice), isPersonal: v.voiceTraits.contains(.isPersonalVoice), gender: g)
+    }
+
+    /// Every installed iPhone voice, Personal Voices included (listed only once allowed).
+    /// Slow: call it from onAppear, never from a view body.
+    static var installedVoices: [VoiceInfo] {
+        AVSpeechSynthesisVoice.speechVoices().map(info)
+    }
+
+    static var personalVoiceStatus: AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus {
+        AVSpeechSynthesizer.personalVoiceAuthorizationStatus
+    }
+
+    static func requestPersonalVoice(_ done: @escaping (AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus) -> Void) {
+        AVSpeechSynthesizer.requestPersonalVoiceAuthorization { status in
+            DispatchQueue.main.async { done(status) }
+        }
     }
 
     // MARK: interruptions (calls, Siri, other apps)
@@ -297,6 +564,8 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         DispatchQueue.main.async {
             if type == .began {
                 self.stopTask()
+                self.stopCloud()
+                self.abandonSpeech()
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.restartEngine() }
             }
@@ -304,6 +573,8 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
     @objc private func mediaReset(_ n: Notification) {
         DispatchQueue.main.async {
+            self.stopCloud()
+            self.abandonSpeech()
             self.engine = AVAudioEngine()
             self.tapInstalled = false
             self.restartEngine()
@@ -316,5 +587,241 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         isRunning = false
         mode = .off
         if wasOn { start() }
+    }
+}
+
+/// The Voice section of Settings: engine, voice, speed, language and keys for cloud voices.
+struct VoiceSettingsSection: View {
+    @ObservedObject private var s = Settings.shared
+    @AppStorage("showAllVoiceLanguages") private var allLanguages = false
+    @State private var keyDraft = ""
+    @State private var note = ""
+    @State private var elevenVoices: [CloudVoiceOption] = []
+    @State private var loading = false
+    @State private var confirmRemoveKey = false
+    // Filled in onAppear and on changes, never in body: reading voices and the Keychain is slow.
+    @State private var installed: [VoiceInfo] = []
+    @State private var sections: [VoiceSection] = []
+    @State private var personalList: [VoiceInfo] = []
+    @State private var personalStatus: AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus = .notDetermined
+    @State private var savedKeys: Set<CloudProvider> = []
+
+    private var cloud: CloudProvider? { CloudProvider(rawValue: s.voiceEngine) }
+
+    var body: some View {
+        Section {
+            Toggle("Always listen for wake words", isOn: $s.alwaysListen)
+                .onChange(of: s.alwaysListen) { _, on in
+                    if on { Assistant.shared.voice.start() } else { Assistant.shared.voice.stop() }
+                }
+            Toggle("Keep listening after questions", isOn: $s.followUp)
+            Toggle("Tea greeting when I say Alfred", isOn: $s.teaGreeting)
+            Picker("Voice engine", selection: $s.voiceEngine) {
+                Text("iPhone voice").tag("system")
+                Text("Personal Voice").tag("personal")
+                ForEach(CloudProvider.allCases) { p in Text(p.label).tag(p.rawValue) }
+            }
+            .onChange(of: s.voiceEngine) { _, _ in keyDraft = ""; note = "" }
+            if s.voiceEngine == "personal" {
+                personalRows
+            } else if let p = cloud {
+                cloudRows(p)
+            } else {
+                systemRows
+            }
+            HStack {
+                Text("Speed")
+                Slider(value: $s.speechRate, in: 0.35...0.65)
+            }
+            TextField("Speech language (e.g. en-US)", text: $s.language).textInputAutocapitalization(.never)
+            Button("Preview voice") { Assistant.shared.voice.speak("Good evening. All systems are online, and I'm at your service.") }
+        } header: {
+            Text("Voice")
+        } footer: {
+            Text(footer)
+        }
+    }
+
+    // MARK: iPhone voices
+    @ViewBuilder private var systemRows: some View {
+        Picker("Voice", selection: $s.voiceID) {
+            Text("Automatic (British butler)").tag("")
+            if let v = selectionOutsideList {
+                Text("\(v.name) · \(dialectName(v.language))").tag(v.id)
+            }
+            ForEach(sections) { sec in
+                switch sec.kind {
+                case .quality(let q):
+                    Section(q.title) {
+                        ForEach(sec.voices) { v in Text("\(v.name) · \(dialectName(v.language))").tag(v.id) }
+                    }
+                case .language(let code):
+                    Section(languageName(code)) {
+                        ForEach(sec.voices) { v in
+                            Text(v.quality.label.isEmpty ? v.name : "\(v.name) · \(v.quality.label)").tag(v.id)
+                        }
+                    }
+                }
+            }
+        }
+        .pickerStyle(.navigationLink)
+        .onAppear(perform: reloadVoices)
+        .onChange(of: s.language) { _, _ in regroupVoices() }
+        .onChange(of: allLanguages) { _, _ in regroupVoices() }
+        .onChange(of: s.showNoveltyVoices) { _, _ in regroupVoices() }
+        Toggle("Show voices in all languages", isOn: $allLanguages)
+        Toggle("Show novelty voices", isOn: $s.showNoveltyVoices)
+        if s.voiceID.isEmpty, s.language.hasPrefix("en"), let b = VoiceCatalog.britishButler(installed) {
+            Text("Automatic uses \(b.name) · \(dialectName(b.language))").font(.footnote).foregroundStyle(.secondary)
+            if b.quality == .standard {
+                Text("For a richer butler voice, download an English (UK) male voice: search Settings for Voices.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The chosen voice when the list doesn't show it (another language), so the picker still names it.
+    private var selectionOutsideList: VoiceInfo? {
+        guard !s.voiceID.isEmpty, !sections.contains(where: { $0.voices.contains { $0.id == s.voiceID } }) else { return nil }
+        return installed.first { $0.id == s.voiceID && !$0.isPersonal }
+    }
+
+    private func reloadVoices() {
+        installed = VoiceEngine.installedVoices
+        personalList = VoiceCatalog.personal(installed)
+        personalStatus = VoiceEngine.personalVoiceStatus
+        regroupVoices()
+    }
+
+    private func regroupVoices() {
+        sections = VoiceCatalog.sections(installed, appLanguage: s.language, showNovelty: s.showNoveltyVoices, allLanguages: allLanguages)
+    }
+
+    // MARK: Personal Voice
+    @ViewBuilder private var personalRows: some View {
+        Group {
+            switch personalStatus {
+            case .notDetermined:
+                Button("Allow Alfred to use my Personal Voice") {
+                    VoiceEngine.requestPersonalVoice { status in
+                        reloadVoices()
+                        personalStatus = status
+                        note = status == .authorized && personalList.isEmpty
+                            ? "No Personal Voice yet. Make one in Settings › Accessibility › Personal Voice." : ""
+                    }
+                }
+            case .authorized:
+                Picker("Personal Voice", selection: $s.personalVoiceID) {
+                    Text("None (use the iPhone voice)").tag("")
+                    ForEach(personalList) { v in Text(v.name).tag(v.id) }
+                }
+            case .denied:
+                Text("Not allowed. You can change this in Settings › Accessibility › Personal Voice.")
+            case .unsupported:
+                Text("This iPhone doesn't support Personal Voice.")
+            default:
+                EmptyView()
+            }
+        }
+        .onAppear(perform: reloadVoices)
+    }
+
+    // MARK: cloud voices
+    @ViewBuilder private func cloudRows(_ p: CloudProvider) -> some View {
+        if p.hasOwnKey {
+            SecureField(savedKeys.contains(p) ? "Key saved. Paste to replace" : "Paste \(p.label) API key", text: $keyDraft)
+                .onAppear(perform: reloadKeys)
+            Button("Save key") {
+                Keychain.set(p.keyAccount, keyDraft)
+                keyDraft = ""
+                reloadKeys()
+                note = savedKeys.contains(p) ? "Key saved." : "Couldn't save the key."
+            }
+            .disabled(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if savedKeys.contains(p) {
+                Button("Remove key", role: .destructive) { confirmRemoveKey = true }
+                    .confirmationDialog("Remove the \(p.label) key from this iPhone?", isPresented: $confirmRemoveKey, titleVisibility: .visible) {
+                        Button("Remove key", role: .destructive) {
+                            Keychain.set(p.keyAccount, "")
+                            reloadKeys()
+                            note = savedKeys.contains(p) ? "Couldn't remove the key." : "Key removed."
+                        }
+                    }
+            }
+        }
+        if p == .elevenlabs {
+            Button(loading ? "Loading voices…" : "Load my ElevenLabs voices") { loadElevenLabsVoices() }
+                .disabled(loading)
+            Picker("Voice", selection: $s.elevenLabsVoice) {
+                Text("Choose a voice").tag("")
+                if !s.elevenLabsVoice.isEmpty && !elevenVoices.contains(where: { $0.id == s.elevenLabsVoice }) {
+                    Text(s.elevenLabsVoice).tag(s.elevenLabsVoice)
+                }
+                ForEach(elevenVoices) { v in Text(v.name).tag(v.id) }
+            }
+            TextField("Or paste a voice ID", text: $s.elevenLabsVoice)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        } else {
+            Picker("Voice", selection: voiceBinding(p)) {
+                ForEach(p.voices) { v in Text(v.name).tag(v.id) }
+            }
+        }
+    }
+
+    private func voiceBinding(_ p: CloudProvider) -> Binding<String> {
+        Binding(get: { s.cloudVoice(p).isEmpty ? p.defaultVoice : s.cloudVoice(p) },
+                set: { v in
+                    switch p {
+                    case .openai: s.openAIVoice = v
+                    case .gemini: s.geminiVoice = v
+                    case .elevenlabs: s.elevenLabsVoice = v
+                    case .bland: s.blandVoice = v
+                    }
+                })
+    }
+
+    private func reloadKeys() {
+        savedKeys = Set(CloudProvider.allCases.filter { $0.hasOwnKey && !Keychain.get($0.keyAccount).isEmpty })
+    }
+
+    private func loadElevenLabsVoices() {
+        loading = true
+        Task { @MainActor in
+            do {
+                elevenVoices = try await CloudVoice.elevenLabsAllVoices(key: Keychain.get(CloudProvider.elevenlabs.keyAccount), send: Net.send)
+                note = elevenVoices.isEmpty ? "No voices in this ElevenLabs account." : "\(elevenVoices.count) voices loaded."
+            } catch {
+                note = "Couldn't load voices (\((error as? CloudVoiceError)?.logDetail ?? "network error"))."
+            }
+            loading = false
+        }
+    }
+
+    private func languageName(_ code: String) -> String {
+        "\(dialectName(code)) (\(code))"
+    }
+
+    /// "en-GB" → "English (United Kingdom)".
+    private func dialectName(_ code: String) -> String {
+        Locale.current.localizedString(forIdentifier: code) ?? code
+    }
+
+    private var footer: String {
+        var lines: [String] = []
+        if !note.isEmpty { lines.append(note) }
+        if let p = cloud {
+            lines.append("\(p.label) voices send Alfred's replies to \(p.label) and cost money on your \(p.label) account. \(p.keyHelp) If it fails, Alfred uses the iPhone voice.")
+            if p == .openai {
+                lines.append("OpenAI is retiring these speech voices on 6 January 2027; after that Alfred uses the iPhone voice.")
+            } else if p == .elevenlabs {
+                lines.append("ElevenLabs' default voices expire on 31 December 2026; choose a voice from your own ElevenLabs library.")
+            }
+        } else if s.voiceEngine == "personal" {
+            lines.append("Your Personal Voice stays on this iPhone.")
+        } else {
+            lines.append("More natural voices: Settings › Accessibility › Spoken Content › Voices. Download an Enhanced or Premium voice, then pick it here.")
+        }
+        lines.append("Cloud voices (OpenAI, Gemini, ElevenLabs, Bland AI) send Alfred's replies to that company and cost money. The iPhone voice is free and stays on the phone.")
+        return lines.joined(separator: "\n\n")
     }
 }
