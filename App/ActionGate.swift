@@ -61,6 +61,6 @@ enum ActionGate {
         let capital = named.prefix(1).uppercased() + named.dropFirst()
         let short = capital.count > labelLimit ? String(capital.prefix(labelLimit - 1)) + "…" : capital
         let end = short.hasSuffix(".") || short.hasSuffix("…") ? "" : "."
-        return "\(assistant) read outside content first. Confirm: \(short)\(end)"
+        return "\(assistant) used saved or external context. Confirm: \(short)\(end)"
     }
 }
