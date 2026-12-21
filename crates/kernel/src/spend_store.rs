@@ -90,9 +90,14 @@ impl SpendStore {
             _lock: lock,
         };
 
+        let journal_existed = match std::fs::symlink_metadata(&store.path) {
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error),
+        };
         let mut snapshot = {
             let mut file = store.open_file()?;
-            store.read_snapshot(&mut file)?
+            store.read_snapshot(&mut file, journal_existed)?
         };
         let recovery_time = snapshot.high_water_secs.max(wall_now);
 
@@ -161,12 +166,16 @@ impl SpendStore {
         Ok(file)
     }
 
-    fn read_snapshot(&self, file: &mut File) -> std::io::Result<SpendSnapshot> {
+    fn read_snapshot(&self, file: &mut File, journal_existed: bool) -> std::io::Result<SpendSnapshot> {
         file.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         if bytes.is_empty() {
-            return Ok(SpendSnapshot::default());
+            return if journal_existed {
+                Err(data_error("existing spend journal is empty"))
+            } else {
+                Ok(SpendSnapshot::default())
+            };
         }
         if bytes.len() < 45 || &bytes[..16] != MAGIC {
             return Err(data_error("invalid spend state header"));
@@ -406,6 +415,19 @@ mod tests {
         assert_eq!(state.events.iter().map(|(_, amount)| *amount).sum::<u64>(), 700_000);
         assert!(state.events.iter().all(|(timestamp, _)| *timestamp == 10_000));
         drop(reopened);
+    }
+
+    #[test]
+    fn an_existing_empty_journal_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_path(&dir);
+        std::fs::write(&path, []).unwrap();
+        std::fs::set_permissions(
+            &path,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
+        assert!(SpendStore::open(&path, 10_000, 1_000_000).is_err());
     }
 
     #[test]
