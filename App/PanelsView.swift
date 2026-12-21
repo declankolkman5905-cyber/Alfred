@@ -194,6 +194,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Morning briefing", isOn: $s.briefingOn)
                         .accessibilityLabel("Morning briefing")
+                        .accessibilityHint("When enabled, Alfred may read Calendar events and Reminders on this iPhone to prepare the scheduled briefing.")
                         .onChange(of: s.briefingOn) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
                     HStack {
                         Text("Briefing time")
@@ -234,7 +235,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Routines & places")
                 } footer: {
-                    Text(arrival.status.isEmpty ? "The arrival brief is off until you switch it on. Your home point stays on this iPhone." : arrival.status)
+                    Text(arrival.status.isEmpty ? "The arrival brief is off until you switch it on. Your home point stays on this iPhone. When you ask for the brief, Alfred requests approval before reading Calendar and Reminders; the agenda is composed locally." : arrival.status)
                 }
 
                 Section {
