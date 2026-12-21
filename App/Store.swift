@@ -101,6 +101,8 @@ final class Settings: ObservableObject {
     @Published var followUp: Bool { didSet { Self.d.set(followUp, forKey: "followUp") } }
     /// Saying "Alfred" first plays the tea greeting, then the day's agenda.
     @Published var teaGreeting: Bool { didSet { Self.d.set(teaGreeting, forKey: "teaGreeting") } }
+    /// When enabled, saved memories and recent conversation turns are attached to provider requests.
+    @Published var shareContextWithAI: Bool { didSet { Self.d.set(shareContextWithAI, forKey: "shareContextWithAI") } }
     @Published var screenMode: String { didSet { Self.d.set(screenMode, forKey: "screenMode") } }
     @Published var units: String { didSet { Self.d.set(units, forKey: "units") } }
     @Published var homeCity: String { didSet { Self.d.set(homeCity, forKey: "homeCity") } }
@@ -138,6 +140,7 @@ final class Settings: ObservableObject {
         alwaysListen = d.object(forKey: "alwaysListen") as? Bool ?? true
         followUp = d.object(forKey: "followUp") as? Bool ?? true
         teaGreeting = d.object(forKey: "teaGreeting") as? Bool ?? true
+        shareContextWithAI = d.object(forKey: "shareContextWithAI") as? Bool ?? false
         screenMode = d.string(forKey: "screenMode") ?? "auto"
         units = d.string(forKey: "units") ?? "auto"
         homeCity = d.string(forKey: "homeCity") ?? ""
