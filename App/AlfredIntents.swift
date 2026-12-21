@@ -2,8 +2,8 @@ import AppIntents
 
 // MARK: - "Find Checkmate" for Siri, Shortcuts and the Action button
 
-/// Runs without opening the app: the screen comes from the broadcast's App Group
-/// frame (or the latest screenshot), so nothing here needs the foreground or UI state.
+/// Opens Alfred so the owner can approve screen sharing before any frame is captured
+/// or sent to the configured AI provider. Declined or unavailable UI fails closed.
 struct FindCheckmateIntent: AppIntent {
     static var title: LocalizedStringResource = "Find Checkmate"
     static var description = IntentDescription("Reads the chess board on your screen and looks for a forced mate.")
