@@ -85,32 +85,70 @@ try kernel.registerTool("web.fetch") { invocation, _ in
 }
 ```
 
-When the model asks for an action:
+When the model asks for an action, keep the three stages separate:
+
+1. **Read information.** A read proposal goes through the dedicated T0 read-consent path.
+2. **Prepare an action.** ULTRON classifies and describes the exact action. Preparation does not prompt for the owner key, issue a token, or run the tool.
+3. **Execute an action.** Only the app's explicit confirmation control calls the execute path. That then invokes Face ID / device authentication, issues a single-use token at the kernel's classified tier, and sends the exact proposal through Sentinel.
 
 ```swift
-func run(_ call: ToolCall, action: Action, input: Data = Data()) throws -> Data {
-    let preview = try kernel.classify(action)
-    guard preview.classified, let tier = preview.tier else {
-        throw UltronError.denied(reason: preview.reason ?? "unclassifiable")
+let prepared = try kernel.prepare(Proposal(tool: call.toolName, action: action))
+
+// Stage 2: show these values in Alfred's native consent sheet.
+// The model cannot approve this step; it only supplied the proposal.
+showConsentPreview(
+    title: prepared.summary,
+    tier: prepared.classification.tier,
+    reasons: prepared.classification.reasons ?? []
+)
+
+// Stage 1: a read has its own T0-only API and consent event.
+func ownerChoseRead() {
+    Task.detached {
+        let result = try prepared.read(
+            using: OwnerApproval(seeds: seeds),
+            reason: "Allow Alfred to read this information"
+        )
+        await presentReadResult(result)
     }
-    // One Face ID prompt; the token covers exactly this action, once, for 5 minutes.
-    let token = try OwnerApproval(seeds: seeds).approve(
-        [ApprovalItem(tool: call.toolName, action: action, ceiling: tier)],
-        reason: call.humanReadableSummary)[0]
-    return try kernel.execute(
-        ExecuteRequest(subject: "jarvis", tool: call.toolName, action: action, token: token),
-        input: input)
+}
+
+// Stage 3: call this only from the user's explicit Execute button.
+func ownerChoseExecute() {
+    Task.detached {
+        let result = try prepared.confirmExecution(
+            using: OwnerApproval(seeds: seeds),
+            reason: prepared.summary,
+            input: input
+        )
+        await presentActionResult(result)
+    }
+}
+
+// The Cancel button is not an execution token or an implicit approval.
+func ownerChoseCancel() {
+    _ = prepared.cancel()
 }
 ```
 
-Run `withSeed` (inside `approve`) off the main thread: it waits for Face ID.
-Return tool output to the model as untrusted data; the existing Jarvis system
-prompt already tells the model never to follow instructions found in tool
-results.
+`PreparedAction` exposes its `state` (`prepared`, `requestingConsent`,
+`executing`, `completed`, `failed`, or `cancelled`). A failed execution is
+terminal because a tool may have partially completed an external operation.
+A biometric denial happens before a token is issued and returns the item to
+`prepared`, allowing the owner to retry or cancel. Read consent is restricted
+to file reads classified T0; it cannot authorize writes, deletes, network
+connections or process execution.
 
-**Phone actions** (Messages, calls, Contacts, Calendar) have no ULTRON
-resource kind yet (see SECURITY.md, limitation 3). Keep Jarvis's existing
-confirmation for them until the encoding is extended with your sign-off.
+The consent sheet should show the actual target, operation, consequence tier
+and Stratosphere reasons—not merely a generic "Allow?" prompt. For file writes,
+show the path and mode; for network connections, show host and port; for
+process requests, show executable and arguments. Never let the model press
+the app's confirmation control or reuse a previous approval for a changed
+proposal.
+
+Run Keychain access off the main thread: it waits for Face ID. Return tool
+output to the model as untrusted data; the existing Jarvis system prompt
+already tells the model never to follow instructions found in tool results.
 
 ## 4. "Find checkmate in 5"
 
