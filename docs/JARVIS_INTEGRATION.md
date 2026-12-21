@@ -185,3 +185,289 @@ ULTRON supplies the substance; the voice is Jarvis's. Good fits:
 * Read `MateResult.spoken` as-is; it is short and exact.
 * On a denial, say the reason plainly ("That approval has already been used;
   I need a fresh one.") using the codes in the README's troubleshooting table.
+
+---
+
+# Part 2: How the Jarvis iPhone app uses UltronKit
+
+The Jarvis iPhone app shows up on the phone as "Alfred". This part describes
+what UltronKit offers and how the app is built around it. It describes
+behaviour only; no app code is copied here. Nothing in this part has been
+tested on an iPhone: it comes from reading the source and from the package's
+own unit tests. Claims that the code does not back up are marked
+`[unverified]`.
+
+## 8. Screen frames
+
+Alfred sees other apps through a ReplayKit broadcast, not through the camera or
+screenshots.
+
+* The "Alfred Screen" broadcast extension writes the newest frame to the App
+  Group `group.com.myjarvis.app`, in a file called `screen.jpg`.
+* It writes at most one frame per second, as a JPEG scaled so its longest side
+  is at most 1280 pixels.
+* The app treats a frame older than 6 seconds as "sharing has stopped". The
+  pilot does the same (section 9).
+* On a static screen the extension re-writes the last frame once a second, so
+  a quiet screen does not look like a stopped broadcast. `[unverified]` The
+  extension code writes only when ReplayKit hands it a new video sample, and it
+  has no timer; whether ReplayKit keeps delivering samples on a still screen
+  has not been checked on a device.
+* `ScreenFrames` (UltronKit) knows the App Group and builds the file path. It
+  has no default for the file name: pass `screen.jpg` as
+  `latestFrameRelativePath`. Reading the frame through the kernel is a
+  `files.read` inside the App Group, which still needs a token.
+
+## 9. The screen pilot
+
+`Pilot.swift` is the iPhone port of the Freefall screen agent. On iOS no app
+can tap, type or scroll inside another app, so the pilot guides and opens: it
+looks at the shared screen, decides one step at a time, and either points the
+owner at something to tap, speaks, opens a link, runs a Shortcut, waits or
+finishes.
+
+### Public types
+
+| Type | What it is |
+|---|---|
+| `PilotFrame` | One frame: JPEG bytes, pixel width and height, capture time. The bytes are never logged. |
+| `PilotRisk` | `low`, `medium`, `high`, ordered. |
+| `PilotRule` | A reason a step counts as high risk, with a short `explanation` for the prompt. |
+| `PilotAction` | A validated action: `point`, `openURL`, `runShortcut`, `say`, `wait`, `done`. |
+| `PilotStep` | A valid reply: thought, action, text, declared risk, effective risk, matched rules. |
+| `PilotRefusal` | Why a reply was refused. A fixed phrase; it never quotes the reply. |
+| `PilotReply` | The strict parser: `parse(_:width:height:)`. |
+| `PilotRules`, `PilotPrompt` | The local text rules, and the system prompt for a screen size. |
+| `PilotLogEntry`, `PilotHistoryEntry`, `PilotDecision` | The redacted log and the history sent back to the model. |
+| `PilotDependencies`, `PilotRun`, `PilotOutcome` | The injected outside world, one guided run, and how it ended. |
+
+### The reply
+
+The model must answer with exactly one JSON object with exactly these keys:
+`thought`, `action`, `x`, `y`, `text`, `risk_level`. One optional code fence is
+tolerated. A repeated key, a missing or extra key, or a reply over 16 KB is
+refused.
+
+Allowed actions:
+
+| Action | `x`, `y` | `text` |
+|---|---|---|
+| `point` | integers inside the frame | what to tap, 1 to 200 characters. Jarvis says it with a region such as "near the top right". |
+| `open_url` | null | the link. Schemes: `https`, `mailto`, `tel`, `sms`, `facetime`, `facetime-audio`. An `https` link needs a host. |
+| `run_shortcut` | null | the Shortcut name, 1 to 100 characters |
+| `say` | null | what to say, 1 to 500 characters |
+| `wait` | null | up to 500 characters; pauses 2 seconds |
+| `done` | null | a short summary, up to 500 characters |
+
+### Refused actions
+
+`click`, `double_click`, `type`, `hotkey` and `scroll` are Freefall actions.
+They are refused with "iOS lets no app tap or type into another app", because
+iOS offers no way for one app to act inside another. The log records the action
+name so the owner can see what the model tried.
+
+### The text rules
+
+Every text field is checked before anything else runs:
+
+* More than 2000 characters, control characters, and invisible or direction-
+  changing characters (zero-width spaces, direction overrides, private-use
+  characters) are refused.
+* Text that involves a card number, a one-time or verification code, a CAPTCHA,
+  or entering a password or passcode is refused, and the owner is told to do
+  that step themselves.
+* Text about paying or buying, deleting or resetting, or signing out, the Apple
+  Account or a bank raises the step to high risk.
+
+### Risk only goes up
+
+The effective risk is never lower than what the model declared. A risk level
+that is not `low`, `medium` or `high` counts as high. Local rules can only add
+reasons: the model said high, a Shortcut, a contact link (`mailto`, `tel`,
+`sms`, `facetime`, `facetime-audio`), or the payment, delete or account words
+above. An `https` link follows the model's risk unless its text matches a word
+rule. The code marks that choice as an owner decision still pending.
+
+### Confirm, stop, step cap and frame age
+
+* **Confirm.** A high-risk step is shown to the owner with the reasons, through
+  the injected `confirm` closure. No answer, or no UI, counts as a decline.
+  `wait` and `done` are never confirmed because they do nothing.
+* **Stop.** The run checks the stop flag before and after the model call, before
+  and after confirming, and before carrying out the step. A stop pressed while
+  the model was deciding wins, even over `done`.
+* **Step cap.** At most 20 steps (`PilotRun.stepLimit`). A smaller `maxSteps`
+  is allowed; a larger one is clamped to 20. The run then ends with `stepCap`.
+* **Frame age.** A run needs a fresh frame before each step; a frame older than
+  6 seconds, empty, or dated more than 2 seconds in the future stops the run
+  with "screen sharing stopped". `[unverified]` The code checks the frame again
+  just before `perform`, so the screen cannot move on while the owner
+  confirms. `Pilot.swift` is being revised, so this second check may change.
+
+A failed model call is retried once after one second.
+
+### The log entry
+
+`PilotLogEntry` is one line per step: step number, action name, risk, `x` and
+`y` for `point`, the length of the text, the decision (`acted`, `refused`,
+`declined`, `stopped`, `failed`), a fixed reason phrase and the names of the
+matched rules. It never holds the image, the text, the thought, or any key. The
+app appends these to `pilot-log.jsonl` in its Application Support folder
+(owner-only file mode).
+
+### What the app adds
+
+The app side is a controller that wires the run to the phone: it reads
+`screen.jpg` and takes its modification time as the capture time, asks the
+vision model, shows an Allow sheet for high-risk steps, speaks `point` and `say`
+text, and shows a big Stop button. Opening a link or running a Shortcut needs
+Alfred in front, because iOS opens links and shows Face ID only then. If Alfred
+is in the background, the app posts a "tap to continue" notification and waits
+up to 2 minutes; after that the step counts as declined. Of the model's text,
+only the spoken instruction is shown.
+
+## 10. The model spend meter
+
+`ModelMeter` puts a hard cap on cloud model calls (and voice calls). It is built
+on `UltronThrottle` and keeps a ledger on disk, so a restart does not forget
+what was spent.
+
+### The price table
+
+`PriceTable` maps a model id to input and output prices, in micro-dollars per
+million tokens, as the owner typed them from the provider's pricing page.
+There are no default prices. A model the owner has not priced cannot be called:
+`begin` throws `noPrice`. Zero is allowed when entered (local models). A price
+above $1,000 per million tokens is refused as a typo, and so is a model id
+outside 1 to 200 characters.
+
+`MeterSettings` holds the cap, the window (at least 60 seconds), concurrent
+calls (1 to 8), and the per-call input and output token limits.
+
+### begin, finish, abandon
+
+1. `begin(model:inputTokens:maxOutputTokens:)` reserves the worst case: every
+   input and output token at the owner's price, rounded up. It returns a
+   `MeterTicket`.
+2. `finish(_:usage:)` charges what the call used, after a reply or after a
+   failure once the request was sent. With no usage (the provider reported
+   none, or the call failed) the worst case is charged. It returns true if the
+   circuit breaker is now open. A ticket works once, on the meter that issued
+   it.
+3. `abandon(_:)` releases a call that never left the device, without charging.
+
+An overspend opens a circuit breaker. While it is open, every call is refused
+until the owner resets it.
+
+### TokenUsage per provider
+
+| Provider | Input | Output |
+|---|---|---|
+| OpenAI-compatible | `prompt_tokens` | `completion_tokens` |
+| Gemini | `promptTokenCount`, which already includes cached tokens, plus `toolUsePromptTokenCount` | `candidatesTokenCount` plus `thoughtsTokenCount` |
+| Anthropic | `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens` | `output_tokens`, which already includes thinking |
+
+A missing or null optional count is 0. A count that is not a whole non-negative
+number, or a missing required count, gives `nil`, and the call is then charged
+at the worst case. Cache tokens are charged at the plain input price, which is
+slightly wrong (reads cost less, writes more); the app sends no cache control,
+so those counts are normally 0.
+
+### The ledger
+
+The ledger is a JSON Lines file with one `{"t", "kind", "micros", "model"}`
+object per line. It holds no prompts, replies or keys. Kinds are `spend` and
+`reset`. It is created owner-only, each line is synced as it is written, and
+entries are never deleted. At launch the meter adds up the spend after the last
+reset marker that is still inside the window. If that reaches the cap, calls
+are refused until the owner resets. A call that is killed between `begin` and
+`finish` is never written down.
+
+### Reset and recovery, with owner approval
+
+* `resetCircuit(owner:reason:)` asks for Face ID, closes the breaker, writes a
+  reset marker, and starts a new spending period.
+* `recoverDamagedLedger(at:owner:reason:)` is for a ledger the meter refuses to
+  open. After Face ID it renames the file to `<name>.damaged-<unix seconds>`
+  (kept, never deleted), starts a fresh ledger with one reset marker, and
+  returns the kept file's URL. If the owner check fails, nothing changes.
+
+### Errors (`MeterError`)
+
+`noPrice`, `inputTooLarge`, `outputTooLarge`, `circuitOpen`,
+`refused(reason:)` (the throttle said no, for example `spend_exhausted`),
+`overflow`, `unknownTicket`, `invalidSettings`, `invalidPrice`,
+`corruptLedger(line:)`, `ledger`, and `ledgerUnwritable`. The last means a
+finished call's spend line could not be written: the call is still charged, and
+`begin` refuses new calls until the line is written.
+
+## 11. Chess: "find checkmate"
+
+`ChessVision` has two parts.
+
+* `ChessVision.fenPrompt` is the text sent to a vision model with the
+  screenshot. It asks for one line of FEN, to assume the side at the bottom
+  moves if it is not shown, and for `UNREADABLE` if the board is not clear.
+* `ChessVision.solve(modelReply:maxMoves:nodeBudget:)` takes the first line of
+  the reply and runs the forced-mate search. `UNREADABLE` or an empty line
+  throws "the board could not be read". The app limits `maxMoves` to 1 to 6.
+
+`MateResult` fields:
+
+| Field | Meaning |
+|---|---|
+| `outcome` | `mate`, `no_mate`, `already_checkmate`, `stalemate`, or an undecided result when the budget ran out |
+| `method` | how a mate was found; anything other than `full_width` means a shorter quiet mate was not ruled out |
+| `lineUci`, `lineSan` | the winning line in UCI and in standard notation |
+| `notes` | things the solver changed or could not know |
+| `fen` | the position as the solver used it |
+| `spoken` | one sentence to say aloud |
+
+A screenshot cannot show castling or en passant rights. The solver drops any
+right that is impossible for the position and reports that in `notes`. A right
+that is possible but wrong cannot be caught, so the app always adds that the
+answer is proven for the position as read, and can be wrong if those rights
+differ. The search is exact for the position it is given; the weak point is the
+vision model's reading of the board.
+
+## 12. Owner approval in the app
+
+* The owner key is an Ed25519 seed in the Keychain: this device only, not
+  synced or backed up, readable only after Face ID (or the passcode fallback).
+  The app creates it on first launch and keeps only the public key beside it,
+  which is not secret, so the kernel starts without a Face ID prompt.
+* Each action gets its own single-use token, approved with Face ID. A token
+  covers exactly one action. The kernel allows up to 300 seconds; the app mints
+  tokens for 120 seconds, to leave room for a passcode fallback.
+* The kernel is built with process execution off and no built-in file tools.
+* An `https` link maps onto the NETWORK resource (host and port; port 443 when
+  none is given). The app registers one tool that opens the link only if it
+  matches the approved host and port, and reports whether iOS opened it.
+* Other schemes (a Shortcuts link, `mailto`, `tel` and so on) cannot be approved
+  through the kernel. `[unverified, under review]` The process resource names
+  an absolute executable path, and the kernel refuses process execution on
+  iPhone, so a Shortcut has no honest mapping today. The app opens contact
+  links directly and relies on the pilot's confirmation for them.
+* In the pilot, only a high-risk `https` or Shortcut step the owner has just
+  allowed goes through Face ID. Approval needs Alfred in front.
+
+## 13. Freefall parity
+
+| Freefall (Mac) | iPhone |
+|---|---|
+| screenshot (ImageGrab) | ReplayKit broadcast frames (`screen.jpg`) |
+| click(x, y) | a spoken "point" instruction |
+| type | not possible; never types passwords, cards or codes |
+| hotkey, scroll | not possible on iOS (a spoken instruction instead) |
+| (new) | `open_url`, `run_shortcut` |
+| risk gating and confirmations | the text rules, the Allow sheet, and Face ID for high-risk opens |
+| emergency stop hotkey | the big Stop button (iOS has no global hotkeys) |
+| step cap | 20 |
+| spend meter, price table, `--reset-spend` | `ModelMeter`, the Spending settings, and "reset spend" plus Face ID |
+| redacted log | `pilot-log.jsonl`, lengths only |
+| CAPTCHAs | refused |
+| HiDPI scaling | not applicable |
+| global hotkeys | Siri, Shortcuts and the Action button `[unverified]` |
+
+The Spending settings and the "reset spend" phrase are not in the app files read
+for this guide, so that row follows the plan, not the code. `[unverified]`
