@@ -504,8 +504,13 @@ final class Assistant: ObservableObject {
     /// Opens the action and logs how it ended: one line per queued action.
     private func openAndLog(_ a: PendingAction) {
         let tool = a.tool
+        // These destinations open a composer, call confirmation, search results, or a route;
+        // Alfred has not sent the message, completed the call, started playback, or begun navigation.
+        let leavesFinalStepToOwner = ["send_message", "send_email", "call", "directions", "play_music"].contains(tool)
         UIApplication.shared.open(a.url, options: [:]) { [weak self] ok in
-            ActionLogStore.shared.record(tool: tool, outcome: ok ? .done : .failed, code: ok ? "ok" : "open_failed")
+            let outcome: ActionOutcome = !ok ? .failed : (leavesFinalStepToOwner ? .opened : .done)
+            let code = !ok ? "open_failed" : (leavesFinalStepToOwner ? "opened_for_review" : "ok")
+            ActionLogStore.shared.record(tool: tool, outcome: outcome, code: code)
             Task { @MainActor in
                 guard let self else { return }
                 self.phase = self.settings.alwaysListen && self.voice.isRunning ? .listening : .sleeping
