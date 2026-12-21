@@ -37,12 +37,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use rustix::fs::{flock, FlockOperation};
+use std::collections::HashMap;
 use std::fmt;
-use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -110,6 +111,8 @@ pub enum TokenError {
     Revoked,
     /// The token was already used.
     AlreadyUsed,
+    /// Durable replay state could not be read or committed; authorization fails closed.
+    StateUnavailable,
 }
 
 impl TokenError {
@@ -133,6 +136,7 @@ impl TokenError {
             TokenError::ClockUnavailable => "clock_unavailable",
             TokenError::Revoked => "token_revoked",
             TokenError::AlreadyUsed => "token_already_used",
+            TokenError::StateUnavailable => "token_state_unavailable",
         }
     }
 }
@@ -162,6 +166,8 @@ pub enum KeystoneError {
     UnknownKey,
     /// The token request is invalid.
     Token(TokenError),
+    /// Durable token state could not be opened or validated.
+    StateStore(std::io::Error),
 }
 
 impl fmt::Display for KeystoneError {
@@ -178,6 +184,7 @@ impl fmt::Display for KeystoneError {
             KeystoneError::InvalidPublicKey => f.write_str("public key is invalid or weak"),
             KeystoneError::UnknownKey => f.write_str("unknown key id"),
             KeystoneError::Token(e) => write!(f, "token error: {e}"),
+            KeystoneError::StateStore(_) => f.write_str("persistent token state is unavailable"),
         }
     }
 }
@@ -681,20 +688,289 @@ impl VerifiedToken {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct TokenState {
     consumed: HashMap<[u8; 16], u64>,
-    revoked: HashSet<[u8; 16]>,
+    revoked: HashMap<[u8; 16], u64>,
     /// Highest wall time seen. Keystone's notion of "now" never moves
     /// backwards, so a clock regression cannot revive an expired token
     /// whose replay record was pruned.
     high_water: u64,
 }
 
+
+
+/// Versioned append-only replay journal. It stores token IDs and expiries only,
+/// never owner seeds or bearer tokens. A separate lock file remains stable
+/// while the journal is atomically compacted.
+#[derive(Clone, Debug)]
+struct TokenStateJournal {
+    path: PathBuf,
+    lock_path: PathBuf,
+}
+
+const TOKEN_STATE_MAGIC: &[u8; 16] = b"ULTRON-KS-STATE1";
+const TOKEN_STATE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const TOKEN_STATE_COMPACT_AT: u64 = 1024 * 1024;
+const STATE_HIGH_WATER: u8 = 1;
+const STATE_CONSUMED: u8 = 2;
+const STATE_REVOKED: u8 = 3;
+
+impl TokenStateJournal {
+    fn open(path: &Path) -> std::io::Result<(Self, TokenState)> {
+        if !path.is_absolute() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path must be absolute"));
+        }
+        let parent = path.parent().filter(|p| p.is_dir()).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "token state parent directory must already exist")
+        })?;
+        let name = path.file_name().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path has no filename")
+        })?;
+        let journal = Self {
+            path: path.to_path_buf(),
+            lock_path: parent.join(format!(".{}.lock", name.to_string_lossy())),
+        };
+        let mut state = TokenState::default();
+        journal.transact(&mut state, |_| Ok(())).map_err(|_| {
+            std::io::Error::other("token state journal could not be initialized")
+        })?;
+        Ok((journal, state))
+    }
+
+    fn open_lock(&self) -> std::io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(KEY_FILE_MODE)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(&self.lock_path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.nlink() != 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "token state lock must be a private regular file",
+            ));
+        }
+        flock(&file, FlockOperation::LockExclusive)
+            .map_err(|_| std::io::Error::other("could not lock token state"))?;
+        Ok(file)
+    }
+
+    fn open_state(&self) -> std::io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(KEY_FILE_MODE)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(&self.path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.nlink() != 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "token state must be a private regular file",
+            ));
+        }
+        if meta.len() > TOKEN_STATE_MAX_BYTES {
+            return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, "token state journal exceeds its size limit"));
+        }
+        Ok(file)
+    }
+
+    fn record(kind: u8, data: &[u8]) -> Vec<u8> {
+        let mut record = Vec::with_capacity(1 + data.len() + 4);
+        record.push(kind);
+        record.extend_from_slice(data);
+        let checksum = crc32fast::hash(&record);
+        record.extend_from_slice(&checksum.to_be_bytes());
+        record
+    }
+
+    fn read_state(&self, file: &mut File) -> std::io::Result<TokenState> {
+        file.seek(SeekFrom::Start(0))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        if bytes.is_empty() {
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(TOKEN_STATE_MAGIC)?;
+            file.sync_all()?;
+            return Ok(TokenState::default());
+        }
+        if bytes.len() < TOKEN_STATE_MAGIC.len() || &bytes[..TOKEN_STATE_MAGIC.len()] != TOKEN_STATE_MAGIC {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token state journal header"));
+        }
+
+        let mut state = TokenState::default();
+        let mut offset = TOKEN_STATE_MAGIC.len();
+        while offset < bytes.len() {
+            let kind = bytes[offset];
+            let payload_len = match kind {
+                STATE_HIGH_WATER => 9,
+                STATE_CONSUMED | STATE_REVOKED => 25,
+                _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unknown token state journal record")),
+            };
+            let end = offset.checked_add(payload_len + 4)
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "record length overflow"))?;
+            if end > bytes.len() {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "truncated token state journal record"));
+            }
+            let payload = &bytes[offset..offset + payload_len];
+            let checksum = u32::from_be_bytes(bytes[offset + payload_len..end].try_into()
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid record checksum"))?);
+            if crc32fast::hash(payload) != checksum {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "token state journal checksum mismatch"));
+            }
+
+            match kind {
+                STATE_HIGH_WATER => {
+                    let value = u64::from_be_bytes(payload[1..9].try_into()
+                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid clock record"))?);
+                    state.high_water = state.high_water.max(value);
+                }
+                STATE_CONSUMED | STATE_REVOKED => {
+                    let id: [u8; 16] = payload[1..17].try_into()
+                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token id"))?;
+                    let expiry = u64::from_be_bytes(payload[17..25].try_into()
+                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token expiry"))?);
+                    if kind == STATE_CONSUMED {
+                        state.consumed.insert(id, expiry);
+                    } else {
+                        state.revoked.insert(id, expiry);
+                    }
+                }
+                _ => unreachable!("record kind validated"),
+            }
+            offset = end;
+        }
+
+        state.consumed.retain(|_, expiry| *expiry > state.high_water);
+        state.revoked.retain(|_, expiry| *expiry > state.high_water);
+        Ok(state)
+    }
+
+    fn persist_changes(&self, file: &mut File, before: &TokenState, after: &TokenState) -> std::io::Result<()> {
+        let mut records = Vec::new();
+        if after.high_water > before.high_water {
+            records.push(Self::record(STATE_HIGH_WATER, &after.high_water.to_be_bytes()));
+        }
+        for (id, expiry) in &after.consumed {
+            if before.consumed.get(id) != Some(expiry) {
+                let mut data = Vec::with_capacity(24);
+                data.extend_from_slice(id);
+                data.extend_from_slice(&expiry.to_be_bytes());
+                records.push(Self::record(STATE_CONSUMED, &data));
+            }
+        }
+        for (id, expiry) in &after.revoked {
+            if before.revoked.get(id) != Some(expiry) {
+                let mut data = Vec::with_capacity(24);
+                data.extend_from_slice(id);
+                data.extend_from_slice(&expiry.to_be_bytes());
+                records.push(Self::record(STATE_REVOKED, &data));
+            }
+        }
+        if records.is_empty() {
+            return Ok(());
+        }
+
+        let extra = records.iter().try_fold(0u64, |sum, record| sum.checked_add(record.len() as u64))
+            .ok_or_else(|| std::io::Error::other("token state record size overflow"))?;
+        let current = file.metadata()?.len();
+        if current.saturating_add(extra) > TOKEN_STATE_MAX_BYTES {
+            return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, "token state journal is full"));
+        }
+        file.seek(SeekFrom::End(0))?;
+        for record in records {
+            file.write_all(&record)?;
+        }
+        file.sync_all()?;
+        if file.metadata()?.len() > TOKEN_STATE_COMPACT_AT {
+            self.compact(after)?;
+        }
+        Ok(())
+    }
+
+    fn compact(&self, state: &TokenState) -> std::io::Result<()> {
+        let mut snapshot = TOKEN_STATE_MAGIC.to_vec();
+        if state.high_water > 0 {
+            snapshot.extend_from_slice(&Self::record(STATE_HIGH_WATER, &state.high_water.to_be_bytes()));
+        }
+        for (id, expiry) in &state.consumed {
+            if *expiry > state.high_water {
+                let mut data = Vec::with_capacity(24);
+                data.extend_from_slice(id);
+                data.extend_from_slice(&expiry.to_be_bytes());
+                snapshot.extend_from_slice(&Self::record(STATE_CONSUMED, &data));
+            }
+        }
+        for (id, expiry) in &state.revoked {
+            if *expiry > state.high_water {
+                let mut data = Vec::with_capacity(24);
+                data.extend_from_slice(id);
+                data.extend_from_slice(&expiry.to_be_bytes());
+                snapshot.extend_from_slice(&Self::record(STATE_REVOKED, &data));
+            }
+        }
+        if snapshot.len() as u64 > TOKEN_STATE_MAX_BYTES {
+            return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, "token state snapshot exceeds its size limit"));
+        }
+
+        let mut suffix = [0u8; 8];
+        random_bytes(&mut suffix).map_err(|_| std::io::Error::other("randomness unavailable for token state compaction"))?;
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let temp_path = self.path.with_file_name(format!(".{name}.{}.tmp", crate::hex::encode(&suffix)));
+        let mut temp = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(KEY_FILE_MODE)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(&temp_path)?;
+        if let Err(error) = temp.write_all(&snapshot).and_then(|_| temp.sync_all()) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
+        drop(temp);
+        if let Err(error) = std::fs::rename(&temp_path, &self.path) {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
+        let parent = self.path.parent().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path has no parent")
+        })?;
+        File::open(parent)?.sync_all()?;
+        Ok(())
+    }
+
+    fn transact<R>(
+        &self,
+        memory: &mut TokenState,
+        operation: impl FnOnce(&mut TokenState) -> Result<R, TokenError>,
+    ) -> Result<R, TokenError> {
+        let result = (|| -> std::io::Result<Result<R, TokenError>> {
+            let _lock = self.open_lock()?;
+            let mut file = self.open_state()?;
+            let mut current = self.read_state(&mut file)?;
+            let before = current.clone();
+            let outcome = operation(&mut current);
+            self.persist_changes(&mut file, &before, &current)?;
+            *memory = current;
+            Ok(outcome)
+        })();
+        match result {
+            Ok(outcome) => outcome,
+            Err(_) => Err(TokenError::StateUnavailable),
+        }
+    }
+}
+
+
 /// The capability kernel.
 pub struct Keystone {
     registry: RwLock<KeyRegistry>,
     state: Mutex<TokenState>,
+    state_store: Option<TokenStateJournal>,
     config: KeystoneConfig,
     clock: Arc<dyn WallClock>,
 }
@@ -713,8 +989,39 @@ impl Keystone {
         Self {
             registry: RwLock::new(registry),
             state: Mutex::new(TokenState::default()),
+            state_store: None,
             config,
             clock,
+        }
+    }
+
+    /// Creates Keystone with durable replay and revocation state. The parent
+    /// directory must already exist and be private to the application. Any
+    /// journal corruption or I/O error causes authorization to fail closed.
+    pub fn with_state_file(
+        registry: KeyRegistry,
+        config: KeystoneConfig,
+        clock: Arc<dyn WallClock>,
+        path: &Path,
+    ) -> Result<Self, KeystoneError> {
+        let (store, state) = TokenStateJournal::open(path).map_err(KeystoneError::StateStore)?;
+        Ok(Self {
+            registry: RwLock::new(registry),
+            state: Mutex::new(state),
+            state_store: Some(store),
+            config,
+            clock,
+        })
+    }
+
+    fn with_state<R>(
+        &self,
+        operation: impl FnOnce(&mut TokenState) -> Result<R, TokenError>,
+    ) -> Result<R, TokenError> {
+        let mut state = self.lock_state();
+        match &self.state_store {
+            Some(store) => store.transact(&mut state, operation),
+            None => operation(&mut state),
         }
     }
 
@@ -745,10 +1052,7 @@ impl Keystone {
     /// signature and time window. Does **not** consume it.
     pub fn verify(&self, token_bytes: &[u8]) -> Result<VerifiedToken, TokenError> {
         let token = CapabilityToken::from_bytes(token_bytes)?;
-        let now = {
-            let mut st = self.lock_state();
-            self.now(&mut st)?
-        };
+        let now = self.with_state(|state| self.now(state))?;
         let verifier = {
             let reg = self.registry.read().unwrap_or_else(|e| e.into_inner());
             reg.verifier(&token.claims.key_id, now)?
@@ -780,43 +1084,51 @@ impl Keystone {
     /// under the same lock. Aegis calls this as the final step of a permit,
     /// so consumption and authorization are one atomic decision.
     pub(crate) fn consume(&self, token: &VerifiedToken) -> Result<(), TokenError> {
-        let mut st = self.lock_state();
-        let now = self.now(&mut st)?;
-        let c = &token.claims;
-        if now >= c.expires_at {
-            return Err(TokenError::Expired);
-        }
-        if st.revoked.contains(&c.token_id) {
-            return Err(TokenError::Revoked);
-        }
-        if st.consumed.contains_key(&c.token_id) {
-            return Err(TokenError::AlreadyUsed);
-        }
-        st.consumed.insert(c.token_id, c.expires_at);
-        Ok(())
+        self.with_state(|state| {
+            let now = self.now(state)?;
+            let claims = &token.claims;
+            if now >= claims.expires_at {
+                return Err(TokenError::Expired);
+            }
+            if state.revoked.contains_key(&claims.token_id) {
+                return Err(TokenError::Revoked);
+            }
+            if state.consumed.contains_key(&claims.token_id) {
+                return Err(TokenError::AlreadyUsed);
+            }
+            state.consumed.insert(claims.token_id, claims.expires_at);
+            Ok(())
+        })
     }
 
-    /// Revokes a token id. Takes effect for every later authorization.
-    pub fn revoke_token(&self, token_id: [u8; 16]) {
-        self.lock_state().revoked.insert(token_id);
+    /// Revokes a token id until its expiry; durable state is committed before
+    /// success is returned to the caller.
+    pub fn revoke_token(&self, token_id: [u8; 16], expires_at: u64) -> Result<(), TokenError> {
+        self.with_state(|state| {
+            let now = self.now(state)?;
+            if expires_at > now {
+                state.revoked.insert(token_id, expires_at);
+            }
+            Ok(())
+        })
     }
 
-    /// True if the token id was revoked.
+    /// True if the token id is revoked. An unavailable store is not reported
+    /// as authoritative state; authorization itself fails closed on I/O error.
     pub fn is_revoked(&self, token_id: &[u8; 16]) -> bool {
-        self.lock_state().revoked.contains(token_id)
+        self.with_state(|state| Ok(state.revoked.contains_key(token_id))).unwrap_or(false)
     }
 
-    /// Drops replay records for tokens that have expired. Safe because
-    /// Keystone's clock never moves backwards (see `high_water`), so an
-    /// expired token can never verify again. Returns the number removed.
+    /// Drops replay and revocation records after expiry. A persisted high-water
+    /// clock prevents a wall-clock rollback from reviving old capabilities.
     pub fn prune_expired(&self) -> usize {
-        let mut st = self.lock_state();
-        let Ok(now) = self.now(&mut st) else {
-            return 0;
-        };
-        let before = st.consumed.len();
-        st.consumed.retain(|_, exp| *exp > now);
-        before - st.consumed.len()
+        self.with_state(|state| {
+            let now = self.now(state)?;
+            let before = state.consumed.len() + state.revoked.len();
+            state.consumed.retain(|_, expiry| *expiry > now);
+            state.revoked.retain(|_, expiry| *expiry > now);
+            Ok(before - state.consumed.len() - state.revoked.len())
+        }).unwrap_or(0)
     }
 }
 
