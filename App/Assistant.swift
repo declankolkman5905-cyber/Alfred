@@ -194,7 +194,8 @@ final class Assistant: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         addLog("you", t)
-        let img = image?.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) } ?? takePendingPhoto()
+        let pending = takePendingPhoto()   // a picked photo goes with this question or is dropped, never with a later one
+        let img = image?.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) } ?? pending
         run(t, speak: speak, image: img)
     }
 
@@ -374,7 +375,7 @@ final class Assistant: ObservableObject {
             pendingAction = nil
             open(a)
         }
-        if info["briefing"] != nil || info["brief"] == "morning" { runBriefing() }
+        if info["briefing"] != nil || info["brief"] == "morning", UserDefaults.standard.string(forKey: "lastBriefing") != todayKey { runBriefing() }
         if info["action"] == "arrival_brief", !pilotActive { giveAgenda() }
         if let job = info["job"] { addLog("system", job) }
     }
@@ -398,9 +399,10 @@ final class Assistant: ObservableObject {
     private var todayKey: String { Date().formatted(.iso8601.year().month().day()) }
 
     private func briefingIfDue() {
+        let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        let minutes = (now.hour ?? 0) * 60 + (now.minute ?? 0)
         guard settings.briefingOn, UserDefaults.standard.string(forKey: "lastBriefing") != todayKey,
-              Calendar.current.component(.hour, from: Date()) >= settings.briefingHour,
-              Calendar.current.component(.hour, from: Date()) < 12 else { return }
+              minutes >= settings.briefingHour * 60 + settings.briefingMinute, minutes < 12 * 60 else { return }
         runBriefing()
     }
 

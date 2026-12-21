@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 enum ButlerReminders {
     static let signingNotificationID = "resign"
@@ -49,6 +50,8 @@ enum ButlerReminders {
             )
         } else {
             let warnedTimestamp = UserDefaults.standard.double(forKey: warnedDateKey)
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            guard status == .authorized || status == .provisional else { return }   // keep the warning until it can be shown
             if warnedTimestamp != expirationDate.timeIntervalSince1970 {
                 UserDefaults.standard.set(expirationDate.timeIntervalSince1970, forKey: warnedDateKey)
                 await Notify.schedule(

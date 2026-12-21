@@ -148,7 +148,7 @@ final class Settings: ObservableObject {
         hasHomeLocation = d.object(forKey: "hasHomeLocation") as? Bool ?? false
         homeLat = d.object(forKey: "homeLat") as? Double ?? 0
         homeLon = d.object(forKey: "homeLon") as? Double ?? 0
-        briefingMinute = d.object(forKey: "briefingMinute") as? Int ?? 30
+        briefingMinute = d.object(forKey: "briefingMinute") as? Int ?? (d.object(forKey: "briefingHour") == nil ? 30 : 0)   // keep a time already chosen
         language = d.string(forKey: "language") ?? "en-US"
         if let data = d.data(forKey: "helpers"), let h = try? JSONDecoder().decode([Helper].self, from: data) { helpers = h } else { helpers = [] }
     }

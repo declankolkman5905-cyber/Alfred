@@ -37,7 +37,8 @@ final class ArrivalBriefManager: ObservableObject {
     private let settings = Settings.shared
     private var monitor: CLMonitor?
     private var loop: Task<Void, Never>?
-    private var lastState: CLMonitor.Event.State = .unknown
+    private var wasInside: Bool?   // nil until the first event after arming; that event only sets the baseline
+    private static let insideKey = "jarvis.arrival.inside"   // in or out of the home circle, kept across launches; no coordinates
     private var graceUntil = Date.distantPast
     private var wantsOn = false      // the owner tapped on and we are waiting for "Always"
 
@@ -126,7 +127,9 @@ final class ArrivalBriefManager: ObservableObject {
     private func arm(userInitiated: Bool) {
         guard canMonitor else { return }
         if userInitiated { graceUntil = Date().addingTimeInterval(30) }   // being home when switched on is not an arrival
-        lastState = .unknown
+        // Arming from the toggle or a new home starts fresh; at launch, remember whether he was home before.
+        wasInside = userInitiated ? nil : UserDefaults.standard.object(forKey: Self.insideKey) as? Bool
+        if userInitiated { UserDefaults.standard.removeObject(forKey: Self.insideKey) }
         let center = CLLocationCoordinate2D(latitude: settings.homeLat, longitude: settings.homeLon)
         let previous = loop
         loop = Task { [weak self] in
@@ -144,9 +147,17 @@ final class ArrivalBriefManager: ObservableObject {
                 for try await event in await m.events {
                     if Task.isCancelled { return }
                     guard event.identifier == Self.monitorId else { continue }
-                    let was = self.lastState
-                    self.lastState = event.state
-                    if case .satisfied = event.state, !self.isSatisfied(was), Date() >= self.graceUntil {
+                    let inside: Bool
+                    switch event.state {
+                    case .satisfied: inside = true
+                    case .unsatisfied: inside = false
+                    default: continue
+                    }
+                    let was = self.wasInside
+                    self.wasInside = inside
+                    UserDefaults.standard.set(inside, forKey: Self.insideKey)
+                    // An arrival is a move from outside to inside; an unknown start (first launch, new home) is not.
+                    if inside, was == false, Date() >= self.graceUntil {
                         await self.handleArrival()
                     }
                 }
@@ -154,11 +165,6 @@ final class ArrivalBriefManager: ObservableObject {
                 // Monitoring ended. Nothing is logged: this path sits next to location.
             }
         }
-    }
-
-    private func isSatisfied(_ s: CLMonitor.Event.State) -> Bool {
-        if case .satisfied = s { return true }
-        return false
     }
 
     private func disarm() {

@@ -186,6 +186,9 @@ enum Tools {
         }
         // Memory and notes change only on the owner's own words: never after web, screen or other outside content.
         if ["remember", "forget", "save_note"].contains(name) && (env.sawOutsideContent || env.hasImage) {
+            if env.hasImage && settings.screenMode == "always" {
+                return "Not done: I don't change memory or notes while I'm looking at your screen, master. Set Looking at the screen to When you mention it in Settings, then ask me again."
+            }
             return "Not done: I won't change memory or notes in a turn that read outside content. Ask me again in your own words."
         }
         if name == "remember", let why = memoryRefusal(s(a, "fact")) { return why }

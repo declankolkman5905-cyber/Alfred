@@ -190,7 +190,7 @@ struct SettingsView: View {
                         Text("Briefing time")
                         Spacer()
                         Picker("Hour", selection: $s.briefingHour) {
-                            ForEach(0..<24, id: \.self) { h in
+                            ForEach(4..<12, id: \.self) { h in
                                 Text(String(format: "%02d", h)).tag(h)
                             }
                         }
