@@ -10,10 +10,18 @@ struct ToolSpec {
 struct PendingAction {
     let url: URL
     let label: String
-    /// Set when the turn ends; nil (unmarked) makes ActionGate ask the owner.
+    /// A transient preview shown to the owner; never persisted in the action log.
+    var preview: String? = nil
+    /// Set when the turn ends; nil (unmarked) requires the stronger owner check.
     var origin: ActionOrigin? = nil
-    /// The tool that queued it; its final outcome goes in the action log when it opens or is declined.
+    /// The tool that queued it; its outcome is logged when it opens or is declined.
     var tool = "open_url"
+
+    var approvalMessage: String {
+        let details = preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let previewText = details.isEmpty ? "" : "\n\nPreview:\n\(details)"
+        return "\(label)\(previewText)\n\nNothing has been sent or run yet. Alfred will open the destination only after you approve. For messages and email, you must still press Send in that app."
+    }
 }
 
 final class ToolEnv {
@@ -113,12 +121,13 @@ enum Tools {
         if let v = a[k] as? String { return Double(v) }
         return nil
     }
-    static func queue(_ env: ToolEnv, _ link: String, _ label: String) -> String {
+    static func queue(_ env: ToolEnv, _ link: String, _ label: String, preview: String? = nil) -> String {
         guard let url = URL(string: link) else { return env.fail("bad_input", "Couldn't build that link.") }
         if !env.actions.isEmpty { return env.fail("one_action_only", "Not done: only one phone action can happen per request and one is already queued. Offer to do this next.") }
-        env.actions.append(PendingAction(url: url, label: label))
-        return "Queued: \(label). It happens right after you finish speaking, so describe it as about to happen."
+        env.actions.append(PendingAction(url: url, label: label, preview: preview))
+        return "Prepared, not executed: \\(label). Nothing has opened, been sent, or run. Please review Alfred's approval prompt."
     }
+
     static func shortcutLink(_ name: String, _ input: String) -> String {
         "shortcuts://run-shortcut?name=\(urlEncode(name))" + (input.isEmpty ? "" : "&input=text&text=\(urlEncode(input))")
     }
@@ -148,8 +157,10 @@ enum Tools {
     /// A queued phone action is logged later, where it opens or is declined (Assistant.open), so
     /// each one gets a single line with its real outcome.
     private static let loggedTools: Set<String> = [
+        "remember", "forget", "save_note", "read_clipboard", "copy_to_clipboard",
         "send_message", "send_email", "call", "open_app", "open_url", "directions", "play_music",
-        "run_shortcut", "set_timer", "set_alarm", "start_pilot", "create_reminder", "create_event"
+        "run_shortcut", "set_timer", "set_alarm", "start_pilot", "create_reminder", "create_event",
+        "flashlight", "set_brightness"
     ]
 
     static func run(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
@@ -169,6 +180,15 @@ enum Tools {
     /// The calendar and reminder helpers say what went wrong in a sentence; these are theirs.
     private static func isServiceFailure(_ r: String) -> Bool {
         r == CalendarService.noAccess || r.hasPrefix("Couldn't")
+    }
+
+    /// A native prompt is the authorization boundary for sensitive reads and direct writes.
+    private static func askOwner(_ title: String, _ message: String, approve: String = "Allow") async -> Bool {
+        await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve)
+    }
+
+    private static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
+        env.fail("consent_denied", "I haven't \\(action), master. You didn't approve it.")
     }
 
     private static func dispatch(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
