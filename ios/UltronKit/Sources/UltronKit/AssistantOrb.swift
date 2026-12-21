@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Live state shown by Alfred's voice interface.
 /// The orb is intentionally abstract: it has no microphone glyph or text.
-public enum AssistantOrbState: Sendable {
+public enum AssistantOrbState: Sendable, Equatable {
     case idle
     case listening
     case thinking
@@ -161,7 +161,9 @@ public struct AssistantOrb: View {
         .accessibilityLabel(accessibilityText)
         .onAppear {
             guard !reduceMotion else { return }
-            pulsing = true
+            withAnimation(.easeInOut(duration: pulseDuration).repeatForever(autoreverses: true)) {
+                pulsing = true
+            }
         }
         .onChange(of: state) { _, _ in
             guard !reduceMotion else { return }
@@ -182,15 +184,3 @@ public struct AssistantOrb: View {
     }
 }
 
-private extension AssistantOrbState {
-    static func == (lhs: AssistantOrbState, rhs: AssistantOrbState) -> Bool {
-        switch (lhs, rhs) {
-        case (.idle, .idle), (.listening, .listening), (.thinking, .thinking), (.speaking, .speaking):
-            return true
-        default:
-            return false
-        }
-    }
-}
-
-extension AssistantOrbState: Equatable {}
