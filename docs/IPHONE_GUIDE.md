@@ -59,11 +59,12 @@ Use this if Jarvis already builds on GitHub for you.
 5. Open the **Actions** tab on GitHub and wait for **Build Alfred** to finish.
    It first builds `UltronFFI.xcframework` with Rust, then builds the app and
    packages `Jarvis.ipa`. This can take up to 45 minutes.
-6. Download `Jarvis.ipa` from the release called **Alfred (latest build)**.
-7. Install the IPA the same way you installed Jarvis before.
+6. Download `Jarvis.ipa` from the release tagged `latest` (titled **Alfred (latest build)**).
+7. Install the IPA with iloader.
 
 If the workflow stops with "Add the jarvis-ultron repository at ULTRON/", step 3
-did not work. Check that the `ULTRON` folder holds `ios/UltronKit/Package.swift`.
+did not work. Check that the `ULTRON` folder holds `ios/UltronKit/Package.swift`. For a private ULTRON
+repository and other problems, see [GITHUB_TRANSFER.md](GITHUB_TRANSFER.md).
 
 ### Route B: your Mac
 

@@ -114,8 +114,9 @@ features to it. The app is shown on the phone as **Alfred**.
 3. Push. The GitHub workflow builds `UltronFFI.xcframework` with Rust, then
    builds the IPA.
 
-Details, settings and troubleshooting are in
-[docs/IPHONE_GUIDE.md](docs/IPHONE_GUIDE.md). The code-level wiring is in
+Step-by-step GitHub instructions, including a private ULTRON repository, are
+in [docs/GITHUB_TRANSFER.md](docs/GITHUB_TRANSFER.md). Details, settings and
+troubleshooting are in [docs/IPHONE_GUIDE.md](docs/IPHONE_GUIDE.md). The code-level wiring is in
 [docs/JARVIS_INTEGRATION.md](docs/JARVIS_INTEGRATION.md).
 
 ### Status
