@@ -108,6 +108,7 @@ final class Assistant: ObservableObject {
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
         if let action = pendingAction {
             pendingAction = nil
+            phase = .preparing
             open(action)
             // Do not restart listening or begin a briefing while the action awaits approval.
         } else {
@@ -192,6 +193,7 @@ final class Assistant: ObservableObject {
             guard self.turn == t else { return }
             guard allowed else {
                 ActionLogStore.shared.record(tool: "list_events", outcome: .declined, code: "consent_denied")
+                ActionLogStore.shared.record(tool: "list_reminders", outcome: .declined, code: "consent_denied")
                 self.addLog(self.settings.name, "Of course, master. I'll leave your diary private for now.")
                 self.phase = .speaking
                 self.voice.speak("Of course, master. I'll leave your diary private for now.") { [weak self] in
@@ -206,6 +208,7 @@ final class Assistant: ObservableObject {
             guard self.turn == t else { return }
             let unavailable = text == AgendaBrief.noAccess
             ActionLogStore.shared.record(tool: "list_events", outcome: unavailable ? .failed : .done, code: unavailable ? "no_access" : "ok")
+            ActionLogStore.shared.record(tool: "list_reminders", outcome: unavailable ? .failed : .done, code: unavailable ? "no_access" : "ok")
             self.addLog(self.settings.name, text)
             self.phase = .speaking
             self.voice.speak(text) { [weak self] in
@@ -382,6 +385,7 @@ final class Assistant: ObservableObject {
             open(a)
         } else {
             pendingAction = a
+            phase = .preparing
             let name = settings.name
             Task {
                 // Never put recipients, message bodies, call details, or destinations in notification payloads.
