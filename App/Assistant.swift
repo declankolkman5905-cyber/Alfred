@@ -20,7 +20,7 @@ struct BackgroundJob: Identifiable {
 
 /// The native approval prompt currently awaiting the owner's response.
 struct ConsentPrompt: Identifiable {
-    let id = UUID()
+    let id: UUID
     let title: String
     let message: String
     let approveTitle: String
@@ -62,6 +62,7 @@ final class Assistant: ObservableObject {
     let settings = Settings.shared
     private var current: Task<Void, Never>?
     private var consentContinuation: CheckedContinuation<Bool, Never>?
+    private var consentRequestID: UUID?
     private var booted = false
     private var promptedOnce = false
     /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
@@ -409,37 +410,57 @@ final class Assistant: ObservableObject {
     }
 
     /// Shows an approval dialog and suspends the tool until the owner makes a choice.
-    /// A missing UI, a backgrounded app, or a second simultaneous request fails closed.
+    /// A missing UI, a backgrounded app, a second request, or cancellation fails closed.
     func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading) async -> Bool {
         guard UIApplication.shared.applicationState == .active,
               !pilotActive, !pilotOpen,
               consentContinuation == nil,
               consentPrompt == nil else { return false }
+
+        let requestID = UUID()
         let previousPhase = phase
         phase = promptPhase
-        consentPrompt = ConsentPrompt(title: title, message: message, approveTitle: approveTitle)
+        consentPrompt = ConsentPrompt(id: requestID, title: title, message: message, approveTitle: approveTitle)
+
         let approved = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                if Task.isCancelled {
+                guard !Task.isCancelled else {
+                    consentPrompt = nil
                     continuation.resume(returning: false)
-                } else {
-                    consentContinuation = continuation
+                    return
                 }
+                consentRequestID = requestID
+                consentContinuation = continuation
             }
         } onCancel: {
             Task { @MainActor [weak self] in
-                self?.resolveConsent(false)
+                self?.resolveConsent(false, requestID: requestID)
             }
+        }
+
+        if consentRequestID == requestID {
+            consentRequestID = nil
+            consentContinuation = nil
         }
         if phase == promptPhase { phase = previousPhase }
         return approved
     }
 
-    /// Resolves the current native prompt. Repeated dismiss/press callbacks are harmless.
-    func resolveConsent(_ approved: Bool) {
-        let continuation = consentContinuation
-        consentContinuation = nil
-        consentPrompt = nil
+    /// Resolves only the prompt identified by its request ID; stale UI/cancellation callbacks
+    /// cannot dismiss a newer approval request. A nil ID is reserved for app-background fail-closed.
+    func resolveConsent(_ approved: Bool, requestID: UUID? = nil) {
+        if let requestID,
+           consentRequestID != requestID,
+           consentPrompt?.id != requestID { return }
+
+        let continuation = (requestID == nil || consentRequestID == requestID) ? consentContinuation : nil
+        if requestID == nil || consentRequestID == requestID {
+            consentContinuation = nil
+            consentRequestID = nil
+        }
+        if requestID == nil || consentPrompt?.id == requestID {
+            consentPrompt = nil
+        }
         continuation?.resume(returning: approved)
     }
 
