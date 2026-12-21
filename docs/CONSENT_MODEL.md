@@ -24,11 +24,11 @@ The app's OS-level permissions (Contacts, Calendar, Reminders, Location, Photos,
 
 A phone action is only prepared when Alfred creates a `PendingAction`. Preparing an action must not open an app, send a message, start a call, run a shortcut, or change device state.
 
-Only one queued phone action is allowed per assistant request. The approval preview should show the destination and meaningful parameters such as recipient, subject, message body, shortcut name/input, or destination. When an action is resumed from a local notification after an app restart, Alfred reconstructs a preview from the queued URL when possible.
+Only one side effect or queued phone action is allowed per assistant request. The approval preview should show the destination and meaningful parameters such as recipient, subject, message body, shortcut name/input, or destination. When an action is resumed from a local notification after an app restart, Alfred reconstructs a preview from the queued URL when possible.
 
 ### 3. Execute
 
-Every queued phone action is held until the owner explicitly approves it in Alfred. If the action followed untrusted outside content (web pages, screen text, clipboard, calendar/contacts results, memories, agent output, or images), or its origin is unknown after a restart, Alfred additionally asks for Face ID or the device passcode.
+Every queued phone action is held until the owner explicitly approves it in Alfred. If the action followed untrusted outside content (web pages, screen text, clipboard, calendar/contacts results, memories, agent output, or images), or its origin is unknown after a restart, Alfred additionally asks for Face ID or the device passcode. Direct changes (memory, notes, calendar, reminders, timers, alarms, clipboard writes, device controls, deep research and custom agents) apply the same stronger check when untrusted context influenced them.
 
 For SMS, WhatsApp, and email, Alfred opens a prefilled composer. The owner must still press the final Send button inside that app. Approval in Alfred is not approval to send.
 
