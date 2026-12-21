@@ -616,7 +616,7 @@ enum Tools {
                               preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones the user named out loud.")
         case "copy_to_clipboard":
             let t = s(a, "text")
-            guard await askAction(env, "Copy this to the clipboard?", String(t.prefix(1000)), approve: "Copy text", action: "copy text to clipboard") else {
+            guard await askAction(env, "Copy this to the clipboard?", t, approve: "Copy text", action: "copy text to clipboard") else {
                 return consentDenied(env, "copied that text")
             }
             await MainActor.run { UIPasteboard.general.string = t }
