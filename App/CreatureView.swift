@@ -107,13 +107,13 @@ struct CreatureDrawing: View {
                                    center: ButlerCard.head, startRadius: 0, endRadius: w * (0.34 + 0.16 * loud))
                         .blendMode(.screen).opacity(change)
                 }
-                if zoom < 0.97 {
+                if zoom < 0.995 {
                     figure(from: m.from, change: change, w: w, h: h)
                         .scaleEffect(size, anchor: ButlerCard.head)
                         .offset(x: dx * along, y: dy * along)
                 }
                 if faceIn > 0 {
-                    face(loud: loud, w: w, h: h)
+                    face(loud: loud, soft: min(1, (1 - zoom) / 0.08), w: w, h: h)
                         .scaleEffect(size / ButlerCard.closeUp, anchor: ButlerCard.headCloseUp)
                         .offset(x: dx * (along - 1), y: dy * (along - 1))
                         .opacity(faceIn)
@@ -161,12 +161,20 @@ struct CreatureDrawing: View {
     }
 
     /// His face, close up: the mouth opens with the voice, and he blinks between words.
-    private func face(loud: Double, w: CGFloat, h: CGFloat) -> some View {
+    /// `soft` fades the lower edge of the picture into his body while the view moves.
+    private func face(loud: Double, soft: Double, w: CGFloat, h: CGFloat) -> some View {
         let fw = w * 1.04, fh = fw / ButlerCard.faceRatio
         let t = still ? 0 : time
         let blinking = !still && t.truncatingRemainder(dividingBy: 4.3) < 0.15
         let mouth = loud < 0.08 ? (blinking ? "blink" : "talk-closed") : loud < 0.3 ? "talk-small" : loud < 0.6 ? "talk-medium" : "talk-wide"
-        return ButlerArt.image(mouth).resizable()
+        return Group {
+            if soft > 0 {
+                ButlerArt.image(mouth).resizable()
+                    .mask(LinearGradient(colors: [.black, .black.opacity(1 - soft)], startPoint: UnitPoint(x: 0.5, y: 0.68), endPoint: UnitPoint(x: 0.5, y: 0.96)))
+            } else {
+                ButlerArt.image(mouth).resizable()
+            }
+        }
             .frame(width: fw, height: fh)
             .rotationEffect(.degrees(0.9 * sin(t * 2.1)), anchor: .bottom)
             .position(x: w * 0.5, y: h * 0.09 + fh * 0.5 + (still ? 0 : h * 0.008 * CGFloat(sin(t * 3.1))))
