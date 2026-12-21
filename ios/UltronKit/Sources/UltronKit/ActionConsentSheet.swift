@@ -78,8 +78,8 @@ public struct ActionConsentSheet: View {
                         .foregroundStyle(preparedAction.classification.classified ? .cyan : .orange)
                 }
                 if let reasons = preparedAction.classification.reasons, !reasons.isEmpty {
-                    ForEach(Array(reasons.enumerated()), id: \.offset) { _, reason in
-                        Label(reason.replacingOccurrences(of: "_", with: " "),
+                    ForEach(Array(reasons.enumerated()), id: \.offset) { entry in
+                        Label(entry.element.replacingOccurrences(of: "_", with: " "),
                               systemImage: "info.circle")
                             .font(.subheadline)
                             .foregroundStyle(.white.opacity(0.75))
