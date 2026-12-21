@@ -89,27 +89,21 @@ The checkout step in `build.yml` is:
 - uses: actions/checkout@v4
   with:
     submodules: recursive
+    token: ${{ secrets.ULTRON_TOKEN || github.token }}
 ```
 
-It fetches submodules but has no token. GitHub's built-in token can only read
-the Jarvis repository, so a **private** ULTRON submodule fails to download. Do
-one of these:
+It uses the `ULTRON_TOKEN` secret when that secret exists, and GitHub's
+built-in token otherwise. The built-in token can only read the Jarvis
+repository, so a **private** ULTRON submodule needs the secret. Do one of these:
 
-* **Easiest:** make the ULTRON repository public. No workflow change.
+* **Easiest:** make the ULTRON repository public. Nothing else to do.
 * **Keep it private:**
-  1. On GitHub, create a fine-grained personal access token. Limit it to the
-     ULTRON repository only, with **Contents: Read-only**.
+  1. On GitHub, create a fine-grained personal access token. Give it access to
+     **both** the Jarvis repository and the ULTRON repository, with
+     **Contents: Read-only**. The checkout step uses this one token for both.
   2. In the Jarvis repository, open **Settings > Secrets and variables >
      Actions** and add a secret named `ULTRON_TOKEN` with that token.
-  3. In `build.yml`, add one line to the checkout step:
-
-     ```yaml
-     - uses: actions/checkout@v4
-       with:
-         submodules: recursive
-         token: ${{ secrets.ULTRON_TOKEN }}
-     ```
-  4. Make sure `.gitmodules` uses the `https://` address, not `git@github.com:`.
+  3. Make sure `.gitmodules` uses the `https://` address, not `git@github.com:`.
 
 ## 4. First launch on the iPhone
 
