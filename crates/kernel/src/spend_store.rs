@@ -29,7 +29,9 @@ impl LocalPathLock {
             .lock()
             .map_err(|_| other("local spend-state lock poisoned"))?;
         if !paths.insert(path.clone()) {
-            return Err(permission("spend state already has a live instance in this process"));
+            return Err(permission(
+                "spend state already has a live instance in this process",
+            ));
         }
         Ok(Self(path))
     }
@@ -79,13 +81,17 @@ pub(crate) struct SpendStore {
 
 impl SpendStore {
     /// Opens a private spend journal and performs conservative crash recovery.
-    pub(crate) fn open(path: &Path, wall_now: u64, max_spend_micros: u64)
-        -> std::io::Result<(Self, SpendSnapshot)>
-    {
+    pub(crate) fn open(
+        path: &Path,
+        wall_now: u64,
+        max_spend_micros: u64,
+    ) -> std::io::Result<(Self, SpendSnapshot)> {
         if !path.is_absolute() {
             return Err(invalid("spend state path must be absolute"));
         }
-        let parent = path.parent().ok_or_else(|| invalid("spend state path has no parent"))?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| invalid("spend state path has no parent"))?;
         let parent_meta = std::fs::symlink_metadata(parent)?;
         if !parent_meta.is_dir()
             || parent_meta.file_type().is_symlink()
@@ -96,10 +102,14 @@ impl SpendStore {
             ));
         }
         if std::fs::canonicalize(parent)? != parent {
-            return Err(invalid("spend state directory must be canonical and symlink-free"));
+            return Err(invalid(
+                "spend state directory must be canonical and symlink-free",
+            ));
         }
 
-        let name = path.file_name().ok_or_else(|| invalid("spend state path has no filename"))?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| invalid("spend state path has no filename"))?;
         let canonical_path = parent.join(name);
         let local_path_lock = LocalPathLock::acquire(canonical_path.clone())?;
         let lock_path = parent.join(format!(".{}.lock", name.to_string_lossy()));
@@ -153,8 +163,8 @@ impl SpendStore {
         }
         snapshot.pending.clear();
         snapshot.high_water_secs = recovery_time;
-        snapshot.circuit_open |= had_pending_spend
-            || window_spend(&snapshot.events) > u128::from(max_spend_micros);
+        snapshot.circuit_open |=
+            had_pending_spend || window_spend(&snapshot.events) > u128::from(max_spend_micros);
         if snapshot.next_reservation_id == 0 {
             return Err(data_error("invalid next reservation identifier"));
         }
@@ -163,7 +173,10 @@ impl SpendStore {
         }
 
         store.write_snapshot(&snapshot)?;
-        *store.state.lock().map_err(|_| other("spend state lock poisoned"))? = snapshot.clone();
+        *store
+            .state
+            .lock()
+            .map_err(|_| other("spend state lock poisoned"))? = snapshot.clone();
         Ok((store, snapshot))
     }
 
@@ -204,7 +217,11 @@ impl SpendStore {
         Ok(file)
     }
 
-    fn read_snapshot(&self, file: &mut File, journal_existed: bool) -> std::io::Result<SpendSnapshot> {
+    fn read_snapshot(
+        &self,
+        file: &mut File,
+        journal_existed: bool,
+    ) -> std::io::Result<SpendSnapshot> {
         file.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
@@ -263,7 +280,10 @@ impl SpendStore {
             if timestamp > high_water_secs || amount == 0 {
                 return Err(data_error("invalid spend event"));
             }
-            if events.back().is_some_and(|(previous, _)| *previous > timestamp) {
+            if events
+                .back()
+                .is_some_and(|(previous, _)| *previous > timestamp)
+            {
                 return Err(data_error("spend events are not ordered"));
             }
             events.push_back((timestamp, amount));
@@ -299,7 +319,11 @@ impl SpendStore {
             ));
         }
         let capacity = 45usize.saturating_add(
-            snapshot.events.len().saturating_add(snapshot.pending.len()).saturating_mul(16),
+            snapshot
+                .events
+                .len()
+                .saturating_add(snapshot.pending.len())
+                .saturating_mul(16),
         );
         let mut bytes = Vec::with_capacity(capacity);
         bytes.extend_from_slice(MAGIC);
@@ -328,8 +352,12 @@ impl SpendStore {
         }
 
         let mut suffix = [0u8; 8];
-        getrandom::fill(&mut suffix).map_err(|_| other("randomness unavailable for spend state"))?;
-        let name = self.path.file_name().ok_or_else(|| invalid("spend state path has no filename"))?;
+        getrandom::fill(&mut suffix)
+            .map_err(|_| other("randomness unavailable for spend state"))?;
+        let name = self
+            .path
+            .file_name()
+            .ok_or_else(|| invalid("spend state path has no filename"))?;
         let temp_path = self.path.with_file_name(format!(
             ".{}.{}.{}.tmp",
             name.to_string_lossy(),
@@ -352,7 +380,10 @@ impl SpendStore {
             let _ = std::fs::remove_file(&temp_path);
             return Err(error);
         }
-        let parent = self.path.parent().ok_or_else(|| invalid("spend state path has no parent"))?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| invalid("spend state path has no parent"))?;
         File::open(parent)?.sync_all()?;
         Ok(())
     }
@@ -450,8 +481,14 @@ mod tests {
         assert_eq!(state.high_water_secs, 10_000);
         assert!(state.pending.is_empty());
         assert!(state.circuit_open);
-        assert_eq!(state.events.iter().map(|(_, amount)| *amount).sum::<u64>(), 700_000);
-        assert!(state.events.iter().all(|(timestamp, _)| *timestamp == 10_000));
+        assert_eq!(
+            state.events.iter().map(|(_, amount)| *amount).sum::<u64>(),
+            700_000
+        );
+        assert!(state
+            .events
+            .iter()
+            .all(|(timestamp, _)| *timestamp == 10_000));
         drop(reopened);
     }
 
@@ -460,11 +497,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = private_path(&dir);
         std::fs::write(&path, []).unwrap();
-        std::fs::set_permissions(
-            &path,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
-        .unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         assert!(SpendStore::open(&path, 10_000, 1_000_000).is_err());
     }
 
@@ -480,7 +514,10 @@ mod tests {
         )
         .unwrap();
         assert!(store.commit(snapshot).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"corrupted by another writer");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"corrupted by another writer"
+        );
     }
 
     #[test]
@@ -503,7 +540,11 @@ mod tests {
 
         let public = tempfile::tempdir().unwrap();
         let public_path = public.path().canonicalize().unwrap().join("state.bin");
-        std::fs::set_permissions(public_path.parent().unwrap(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(
+            public_path.parent().unwrap(),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         assert!(SpendStore::open(&public_path, 10_000, 1_000_000).is_err());
     }
 }
