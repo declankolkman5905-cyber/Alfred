@@ -13,7 +13,26 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active { Assistant.shared.appBecameActive() }
+            if newPhase == .active {
+                Assistant.shared.appBecameActive()
+                Task { await LiveTimer.endExpired() }
+            }
+        }
+        .onOpenURL { url in
+            // The Ask Alfred widget opens alfred://listen. Anything else is ignored.
+            guard url.scheme == "alfred", url.host == "listen",
+                  url.path.isEmpty || url.path == "/", url.query == nil else { return }
+            Assistant.shared.faceTap()
+        }
+    }
+}
+
+extension Assistant {
+    /// What tapping Alfred's face does: stop a busy turn, otherwise listen. The widget URL uses it too.
+    func faceTap() {
+        switch phase {
+        case .thinking, .speaking: cancelCurrent()
+        default: listenNow(greet: false)
         }
     }
 }
@@ -152,12 +171,7 @@ struct HUDView: View {
         showPilot = true
     }
 
-    private func tapCore() {
-        switch a.phase {
-        case .thinking, .speaking: a.cancelCurrent()
-        default: a.listenNow(greet: false)
-        }
-    }
+    private func tapCore() { a.faceTap() }
 
     private var transcript: some View {
         ScrollViewReader { proxy in

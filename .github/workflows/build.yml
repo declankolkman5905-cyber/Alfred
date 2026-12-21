@@ -97,7 +97,7 @@ jobs:
       - name: Package Jarvis.ipa
         run: |
           APP="build/DerivedData/Build/Products/Release-iphoneos/Jarvis.app"
-          for f in "$APP/Jarvis" "$APP/PlugIns/JarvisBroadcast.appex/JarvisBroadcast"; do
+          for f in "$APP/Jarvis" "$APP/PlugIns/JarvisBroadcast.appex/JarvisBroadcast" "$APP/PlugIns/AlfredWidgets.appex/AlfredWidgets"; do
             if [ ! -f "$f" ]; then
               echo "::error::Missing $f. The build made these apps:"
               find build/DerivedData/Build/Products -maxdepth 3 -name '*.app*'
@@ -105,6 +105,7 @@ jobs:
             fi
           done
           ldid -SBroadcast/Broadcast.entitlements "$APP/PlugIns/JarvisBroadcast.appex/JarvisBroadcast"
+          ldid -S "$APP/PlugIns/AlfredWidgets.appex/AlfredWidgets"
           ldid -SApp/Jarvis.entitlements "$APP/Jarvis"
           mkdir -p Payload
           cp -R "$APP" Payload/

@@ -194,8 +194,10 @@ enum Tools {
                 return queue(env, shortcutLink(h.name, String(Int(m.rounded()))), "a \(Int(m.rounded()))-minute Clock timer via \"\(h.name)\"")
             }
             let label = s(a, "label").isEmpty ? "Timer" : s(a, "label")
-            await Notify.schedule(title: "⏱ \(label) done", body: "Your \(Int(m.rounded()))-minute timer finished.", at: Date().addingTimeInterval(m * 60))
-            return "Timer set as a notification for \(Date().addingTimeInterval(m * 60).formatted(date: .omitted, time: .shortened))."
+            let endDate = Date().addingTimeInterval(m * 60)
+            await Notify.schedule(title: "⏱ \(label) done", body: "Your \(Int(m.rounded()))-minute timer finished.", at: endDate)
+            let live = LiveTimer.start(label: label, endDate: endDate)
+            return "Timer set as a notification for \(endDate.formatted(date: .omitted, time: .shortened))" + (live ? ", with a countdown on the Lock Screen." : ".")
         case "set_alarm":
             guard let when = parseWhen(s(a, "time"), future: true), when.0 > Date() else { return "I couldn't read that time, or it's in the past." }
             if let h = settings.helpers.first(where: { $0.name.lowercased().contains("alarm") }) {
