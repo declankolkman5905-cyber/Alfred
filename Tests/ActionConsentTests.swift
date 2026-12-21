@@ -78,7 +78,7 @@ final class ActionConsentTests: XCTestCase {
             label: "open a very long destination \(String(repeating: "x", count: 180))"
         )
 
-        XCTAssertTrue(reason.hasPrefix("Alfred read outside content first. Confirm:"))
+        XCTAssertTrue(reason.hasPrefix("Alfred used saved or external context. Confirm:"))
         XCTAssertLessThanOrEqual(reason.count, 180)
     }
 }
