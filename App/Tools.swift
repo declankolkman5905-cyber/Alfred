@@ -17,6 +17,8 @@ struct PendingAction {
 final class ToolEnv {
     let userText: String
     var hasImage = false
+    /// The owner handed over a photo for this question: text in it is outside content.
+    var photoInView = false
     var actions: [PendingAction] = []
     /// An untrusted tool result reached the model this turn, so its actions wait for the owner.
     var sawOutsideContent = false
@@ -135,6 +137,10 @@ enum Tools {
             if asked.range(of: "\\b(text|message|msg|sms|imessage|whatsapp|email|e-mail|mail|call|phone|ring|facetime|tell|send|reply|respond|know)\\b", options: [.regularExpression, .caseInsensitive]) == nil {
                 return "Not done: the user didn't ask to contact anyone. Only message, email or call people when the user explicitly asks."
             }
+        }
+        // Fail closed: with a photo in view, nothing may be written to memory or sent to a web address.
+        if env.photoInView && ["remember", "save_note", "read_webpage"].contains(name) {
+            return "Not done: a photo is in view, and its contents are untrusted. Ask again without the photo, master."
         }
         switch name {
         case "look_at_screen":

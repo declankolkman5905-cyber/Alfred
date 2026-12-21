@@ -34,6 +34,8 @@ final class Assistant: ObservableObject {
     @Published var micReady = false
     /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
     @Published var pilotRequest: String?
+    /// A photo the owner picked for the next question. Memory only; it is used once, then dropped.
+    @Published var pendingPhoto: UIImage?
     /// Whether the pilot sheet is open (the HUD keeps it current).
     var pilotOpen = false
     /// True while a pilot run owns the shared voice: wake words and spoken turns wait until it ends.
@@ -118,11 +120,12 @@ final class Assistant: ObservableObject {
         guard !pilotActive else { return }
         promptedOnce = false
         addLog("you", text)
+        let photo = takePendingPhoto()
         if takeGreeting() {
             // The command comes right after the tea line; the agenda is skipped.
-            speakTea { [weak self] in self?.run(text, speak: true) }
+            speakTea { [weak self] in self?.run(text, speak: true, image: photo) }
         } else {
-            run(text, speak: true)
+            run(text, speak: true, image: photo)
         }
     }
 
@@ -189,8 +192,15 @@ final class Assistant: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         addLog("you", t)
-        let img = image?.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) }
+        let img = image?.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) } ?? takePendingPhoto()
         run(t, speak: speak, image: img)
+    }
+
+    /// Hands over the picked photo once, through the same downscale as the screen path, and forgets it.
+    private func takePendingPhoto() -> ImageInput? {
+        guard let photo = pendingPhoto else { return nil }
+        pendingPhoto = nil
+        return photo.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) }
     }
 
     func run(_ text: String, speak: Bool, image: ImageInput? = nil) {
