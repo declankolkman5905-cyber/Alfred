@@ -109,7 +109,7 @@ impl SpendStore {
         // A crash may have occurred after the provider accepted a request but
         // before settle() committed its actual cost. Charge the full reservation
         // and require owner review before any new spend is admitted.
-        let had_pending = !snapshot.pending.is_empty();
+        let had_pending_spend = snapshot.pending.values().any(|amount| *amount > 0);
         for amount in snapshot.pending.values().copied() {
             if amount > 0 {
                 snapshot.events.push_back((recovery_time, amount));
@@ -117,7 +117,7 @@ impl SpendStore {
         }
         snapshot.pending.clear();
         snapshot.high_water_secs = recovery_time;
-        snapshot.circuit_open |= had_pending
+        snapshot.circuit_open |= had_pending_spend
             || window_spend(&snapshot.events) > u128::from(max_spend_micros);
         if snapshot.next_reservation_id == 0 {
             return Err(data_error("invalid next reservation identifier"));
