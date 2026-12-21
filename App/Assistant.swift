@@ -349,6 +349,7 @@ final class Assistant: ObservableObject {
             open(a)
         }
         if info["briefing"] != nil { runBriefing() }
+        if info["action"] == "arrival_brief", !pilotActive { giveAgenda() }
         if let job = info["job"] { addLog("system", job) }
     }
 

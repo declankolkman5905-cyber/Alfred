@@ -118,6 +118,7 @@ struct ReportDetail: View {
 
 struct SettingsView: View {
     @ObservedObject private var s = Settings.shared
+    @ObservedObject private var arrival = ArrivalBriefManager.shared
     @State private var keyDraft = ""
     @State private var keyNote = ""
     @State private var helperName = ""
@@ -173,7 +174,7 @@ struct SettingsView: View {
                     Text("For live screen vision, tap Screen on the main tab and choose Alfred Screen. Without it, Alfred uses your latest screenshot.")
                 }
 
-                Section("Routines & places") {
+                Section {
                     Toggle("Morning briefing", isOn: $s.briefingOn)
                         .onChange(of: s.briefingOn) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
                     Stepper("Briefing at \(s.briefingHour):00", value: $s.briefingHour, in: 4...11)
@@ -185,6 +186,16 @@ struct SettingsView: View {
                         Text("Metric").tag("metric")
                         Text("Imperial").tag("imperial")
                     }
+                    Toggle("Arrival brief", isOn: Binding(get: { s.arrivalBriefOn }, set: { arrival.setToggle($0) }))
+                        .accessibilityHint("Alfred welcomes you when you get home and offers your agenda. Needs Always location.")
+                    Button(s.hasHomeLocation ? "Set home again to where I am now" : "Set home to where I am now") {
+                        Task { _ = await arrival.setHomeToCurrentLocation() }
+                    }
+                    .accessibilityLabel("Set home to where I am now")
+                } header: {
+                    Text("Routines & places")
+                } footer: {
+                    Text(arrival.status.isEmpty ? "The arrival brief is off until you switch it on. Your home point stays on this iPhone." : arrival.status)
                 }
 
                 Section {
