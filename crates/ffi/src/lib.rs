@@ -25,6 +25,7 @@ use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -112,6 +113,9 @@ pub struct KernelConfig {
     /// Read limit for `files.read`.
     #[serde(default = "default_max_read")]
     pub max_read_bytes: u64,
+    /// Optional absolute path for durable single-use and revocation state.
+    /// When omitted, replay state remains in memory for compatibility.
+    pub token_state_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -204,14 +208,21 @@ impl UltronKernel {
                 .trust(&key)
                 .map_err(|e| format!("owner key rejected: {e}"))?;
         }
-        let keystone = Arc::new(Keystone::new(
-            registry,
-            KeystoneConfig {
-                max_lifetime_secs: cfg.max_token_lifetime_secs,
-                clock_skew_secs: 0,
-            },
-            Arc::new(SystemClock::new()),
-        ));
+        let keystone_config = KeystoneConfig {
+            max_lifetime_secs: cfg.max_token_lifetime_secs,
+            clock_skew_secs: 0,
+        };
+        let clock = Arc::new(SystemClock::new());
+        let keystone = Arc::new(match cfg.token_state_path.as_deref() {
+            Some(path) => Keystone::with_state_file(
+                registry,
+                keystone_config,
+                clock,
+                Path::new(path),
+            )
+            .map_err(|_| "persistent token state could not be opened or validated".to_string())?,
+            None => Keystone::new(registry, keystone_config, clock),
+        });
         let policy = StratospherePolicy::with_workspace(cfg.workspace_roots.iter().cloned());
         let mandatory = MandatoryPolicy {
             forbidden_prefixes: cfg.forbidden_prefixes.clone(),
@@ -300,8 +311,10 @@ impl UltronKernel {
         };
         match CapabilityToken::from_wire(s) {
             Ok(t) => {
-                self.keystone.revoke_token(t.claims().token_id);
-                ULTRON_OK
+                match self.keystone.revoke_token(t.claims().token_id, t.claims().expires_at) {
+                    Ok(()) => ULTRON_OK,
+                    Err(_) => ULTRON_INTERNAL_ERROR,
+                }
             }
             Err(_) => ULTRON_INVALID_ARGUMENT,
         }
