@@ -278,7 +278,7 @@ struct AgentOutcome {
 
 enum Agent {
     static func run(_ request: String, image forced: ImageInput? = nil, extraSystem: String = "",
-                    allowed: Set<String>? = nil, maxSteps: Int = 8, useHistory: Bool = true) async throws -> AgentOutcome {
+                    allowed: Set<String>? = nil, maxSteps: Int = 8, useHistory: Bool = true, photoInView: Bool = false) async throws -> AgentOutcome {
         let s = Settings.shared
         let started = Date()
         let specs = Tools.specs.filter { allowed == nil || allowed!.contains($0.name) || $0.name == "look_at_screen" }
@@ -288,7 +288,7 @@ enum Agent {
             (image, imageNote) = await ScreenGrab.get()
         }
         let env = ToolEnv(userText: request)
-        env.photoInView = forced != nil
+        env.photoInView = forced != nil || photoInView
         var restarted = false
         var final = ""
 

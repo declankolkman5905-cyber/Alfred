@@ -138,8 +138,8 @@ enum Tools {
                 return "Not done: the user didn't ask to contact anyone. Only message, email or call people when the user explicitly asks."
             }
         }
-        // Fail closed: with a photo in view, nothing may be written to memory or sent to a web address.
-        if env.photoInView && ["remember", "save_note", "read_webpage"].contains(name) {
+        // Fail closed: with a photo in view, nothing may be written to memory or files, or sent to a web address or search backend.
+        if env.photoInView && ["remember", "save_note", "read_webpage", "web_search", "get_news", "deep_research"].contains(name) {
             return "Not done: a photo is in view, and its contents are untrusted. Ask again without the photo, master."
         }
         switch name {
@@ -375,7 +375,7 @@ enum CustomAgents {
         let allowed = (def.tools ?? Set(Tools.specs.map { $0.name })).subtracting(["run_agent"])
         do {
             let out = try await Agent.run(task, extraSystem: "You are acting as the custom agent \"\(def.name)\". You cannot queue phone actions. \(def.instructions)",
-                                          allowed: allowed, maxSteps: def.maxSteps, useHistory: false)
+                                          allowed: allowed, maxSteps: def.maxSteps, useHistory: false, photoInView: env.photoInView)
             if out.sawOutsideContent { env.sawOutsideContent = true }
             return "Agent \(def.name) finished: \(out.text)"
         } catch {
