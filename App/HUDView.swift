@@ -111,6 +111,7 @@ struct HUDView: View {
     @ObservedObject private var voice = Assistant.shared.voice
     @ObservedObject private var settings = Settings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var typed = ""
     @State private var showCamera = false
     @State private var cameraImage: UIImage?
@@ -169,9 +170,24 @@ struct HUDView: View {
             }
         }
         .sheet(isPresented: $showPilot) { PilotView(initialGoal: pilotGoal) }
+        .alert(
+            Text(a.consentPrompt?.title ?? "Approval needed"),
+            isPresented: Binding(
+                get: { a.consentPrompt != nil },
+                set: { showing in if !showing { a.resolveConsent(false) } }
+            )
+        ) {
+            Button(a.consentPrompt?.approveTitle ?? "Allow") { a.resolveConsent(true) }
+            Button("Don't Allow", role: .cancel) { a.resolveConsent(false) }
+        } message: {
+            Text(a.consentPrompt?.message ?? "")
+        }
         .onAppear { openPilotRequest() }
         .onChange(of: a.pilotRequest) { _, _ in openPilotRequest() }
         .onChange(of: showPilot) { _, open in a.pilotOpen = open }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active { a.resolveConsent(false) }
+        }
     }
 
     /// Opens the pilot prefilled with a request from the start_pilot tool.
