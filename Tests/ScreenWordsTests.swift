@@ -28,9 +28,64 @@ final class ScreenWordsTests: XCTestCase {
         }
     }
 
+    func testPlainQuestionsAboutWhatIsInFrontOfTheOwner() {
+        for words in ["read the page", "translate the page", "summarize the page", "summarise the article",
+                      "describe the picture", "what is in the picture", "describe this", "read me this", "read what's here",
+                      "read it", "translate it to English", "tell me what this says", "tell me what this is",
+                      "tell me about this", "explain what this means", "what app is this", "what is this app",
+                      "what do I press here", "what do I tap here", "where do I tap", "should I click this",
+                      "how do I fix this", "is this true", "is this a good deal", "is this a good price",
+                      "should I buy this", "does this look right", "does this look good", "how much is this",
+                      "how much does this cost", "who sent this", "who wrote this", "who posted this",
+                      "what language is this", "what song is this", "what kind of plant is this", "what's this number",
+                      "what's going on here", "what's the answer to this", "what's the answer here",
+                      "which answer is right", "add this up", "fix the grammar in this", "what should I say to this",
+                      "how should I reply", "save this recipe", "add this event to my calendar", "do you see this",
+                      "can you see this", "see this", "what am I seeing", "what do you see", "who's that", "what's wrong with this",
+                      "what does this say about the fee", "what does the error say", "explain the error message",
+                      "explain the chart on this slide"] {
+            XCTAssertTrue(ActionGate.mentionsScreen(words), words)
+        }
+    }
+
+    func testCommandsAndGeneralQuestionsDoNotNeedTheScreen() {
+        for words in ["send this message to Anna: running late", "send this email to Bob saying I'm late", "send that email",
+                      "did that email send", "remind me to pay this bill", "remind me to reply to that email",
+                      "remind me to send that letter", "remind me to post that letter", "add pay that bill to my list",
+                      "take this photo", "translate this sentence into French: where is the station",
+                      "what's on this page of my notes", "check this and that", "which one is bigger, Mars or Venus",
+                      "which one is healthier, butter or margarine", "which one do you prefer", "which one is it",
+                      "which of those should I do first", "who is that actor in Titanic", "who is that guy from Friends",
+                      "who are those people in ABBA", "who is this week's guest on SNL", "who's that singing",
+                      "what is the graph of x squared", "what's the error in my thinking", "explain the button battery warning",
+                      "is this safe to eat raw: eggs", "what does this mean for tomorrow's plan", "explain that",
+                      "what does that mean", "what do you think about that", "who is she", "who is he"] {
+            XCTAssertFalse(ActionGate.mentionsScreen(words), words)
+        }
+    }
+
+    func testDoingSomethingToTheScreenIsNotLookingAtIt() {
+        for words in ["set the screen to 50 percent", "set screen to half", "set my screen to full", "lower the screen",
+                      "lower my screen a bit", "put the screen at full brightness", "make the screen really bright",
+                      "make the screen very dim", "make the screen slightly brighter", "make the screen even brighter",
+                      "make the screen a lot brighter", "make my screen as bright as possible", "the screen is way too bright",
+                      "the screen's too bright", "increase the screen's brightness",
+                      "turn the brightness down on my phone screen", "dim my phone screen", "turn my phone screen down",
+                      "brighten up the screen", "how bright is my screen", "lock my phone screen", "start recording the screen",
+                      "stop recording my screen", "set screen timeout to 5 minutes", "change my lock screen wallpaper",
+                      "add Gmail to my home screen", "put Gmail on my home screen", "open screen mirroring",
+                      "turn on screen rotation", "remind me to clean my screen", "where can I get my screen fixed",
+                      "I cracked my screen, find a repair shop", "call the screen repair shop",
+                      "how much is a new iPhone screen", "what's playing on the big screen tonight"] {
+            XCTAssertFalse(ActionGate.mentionsScreen(words), words)
+            XCTAssertFalse(ActionGate.namesScreen(words), words)
+        }
+    }
+
     func testOnlyNamingTheScreenReachesForAnOlderScreenshot() {
         for words in ["what's on my screen", "look at my screen", "what's in my last screenshot", "read the screen shot",
-                      "what does it say on screen", "what's on my lock screen"] {
+                      "what does it say on screen", "what's on my lock screen", "what's on my phone screen", "what does my screen say",
+                      "can you see my screen", "my screen shows an error, help", "explain this screen"] {
             XCTAssertTrue(ActionGate.namesScreen(words), words)
         }
         for words in ["what is this", "translate this", "read it out", "turn down the screen brightness", "dim the screen",

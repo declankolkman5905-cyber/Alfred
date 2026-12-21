@@ -152,45 +152,74 @@ extension ActionGate {
 
 /// Which words point at what is on the screen, and which tools an agent file allows.
 extension ActionGate {
-    /// Lower case, straight apostrophes, and without talk about the screen itself (brightness, locking).
+    /// Lower case, straight apostrophes, and without the phrases that use "screen" for something else.
     private static func screenWords(_ words: String) -> String {
         var t = words.lowercased().replacingOccurrences(of: "’", with: "'")
-        let device = ["screen[ -]?(?:brightness|time|record(?:ing)?|rotation|lock|saver|protector)",
-                      "brightness (?:of|on|for) (?:my |the |this )?screen",
-                      "(?:dim|brighten|darken|unlock|wake|rotate|record|keep|turn(?: up| down| on| off)?) (?:my |the |this )?screen",
-                      "lock (?:my |the )screen",
-                      "screen (?:(?:is|to|a|bit|little|too|much|less|more) )*(?:bright(?:er)?|dim(?:mer)?|dark(?:er)?|off|awake)",
-                      "take (?:a |another )?screen ?shot"]
-        for p in device { t = t.replacingOccurrences(of: "\\b\(p)\\b", with: " ", options: .regularExpression) }
+        let other = ["screen[ -]?(?:brightness|time(?:out)?|record(?:ing)?|rotation|mirroring|lock|saver|protector|repair|resolution|size)",
+                     "brightness\\b[^.?!]{0,30}?\\bscreen",
+                     "(?:put|add|move|pin)\\b[^.?!]{0,30}?\\bhome screen",
+                     "take (?:a |another )?screen ?shot"]
+        for p in other { t = t.replacingOccurrences(of: "\\b\(p)\\b", with: " ", options: .regularExpression) }
         return t
     }
 
-    /// The screen or a screenshot by name, so an older screenshot may be meant.
+    private static func anyMatch(_ patterns: [String], _ text: String) -> Bool {
+        patterns.contains { text.range(of: "\\b" + $0, options: .regularExpression) != nil }
+    }
+
+    /// The screen or a screenshot by name, so an older screenshot may be meant. The word "screen" counts
+    /// only when something is on it or it is to be looked at, not when the device is to do something with it.
     static func namesScreen(_ words: String) -> Bool {
-        screenWords(words).range(of: "\\b(?:on)?screen(?:[ -]?(?:shot|grab))?s?\\b", options: .regularExpression) != nil
+        let kind = "(?:(?:phone|iphone|lock|home) )?screen\\b"
+        return anyMatch([
+            "screen[ -]?(?:shot|grab)s?\\b",
+            "on[ -]?(?:(?:my|the|this|your) )?\(kind)",
+            "(?:look(?:ing)? at|see|read|check|explain|describe|translate|summari[sz]e|help (?:me )?with|what(?:'s| is| does)) (?:my|the|this|your) \(kind)",
+            "about this \(kind)",
+            "(?:my|the|this) screen (?:says?|shows?|is (?:showing|saying))\\b"
+        ], screenWords(words))
     }
 
     /// Whether the request is about something the owner can see, so the screen goes along.
     static func mentionsScreen(_ words: String) -> Bool {
         if namesScreen(words) { return true }
+        let said = screenWords(words).replacingOccurrences(of: "\\bthis and that\\b", with: " ", options: .regularExpression)
+        // Words that carry their own content after a colon, a reminder to do something later, and a
+        // follow-up to what Alfred just said are not about the screen.
+        let not = [":\\s+\\S", "^(?:(?:alfred|please|can you|could you),? +)*remind me to\\b",
+                   "^(?:explain that|what does that mean|what do you think (?:of|about) that)[?.! ]*$"]
+        if not.contains(where: { said.range(of: $0, options: .regularExpression) != nil }) { return false }
         let it = "(?:this|that|these|those)"
         // A bare "this" must end the thought: "translate this", "read that to me", not "check this Friday".
         let end = "(?= *(?:$|[?.!,]| (?:to|for|into|in|out|aloud|please|saying|with|and)\\b))"
-        let things = "(?:page|article|website|email|message|text|post|tweet|thread|comment|photo|picture|image|video|chart|graph|diagram|button|error|pop-?up|link|form|menu|paragraph|sentence|word|meme|document|letter|receipt|bill|notification|icon|symbol|sign)s?"
-        let patterns = [
-            "\(it) (?:(?:news|web|error|last|whole|long|little|big|red|blue|green) )?\(things)\\b(?! office)",
-            "the (?:chart|graph|diagram|button|error|pop-?up|paragraph|meme)s?\\b",
-            "(?:look at|check|translate|explain|summari[sz]e|read|reply to|respond to|answer|solve|proofread|think (?:of|about)|help me (?:with|understand)) \(it)(?: one)?\(end)",
-            "read it (?:out|aloud|to me)\\b",
+        let stop = "(?= *(?:$|[?.!,]| (?:here|please|in english)\\b))" // nothing more about it follows
+        let things = "(?:page|article|website|email|message|text|post|tweet|thread|comment|photo|picture|image|video|chart|graph|diagram|button|error|pop-?up|link|form|menu|paragraph|sentence|word|meme|document|letter|receipt|bill|notification|icon|symbol|sign|recipe|event|app|number)s?"
+        let seen = "(?:page|article|email|message|photo|picture|image|chart|graph|diagram|button|error(?: message)?|pop-?up|paragraph|meme)s?"
+        let read = "(?:read(?: me)?|translate|summari[sz]e|explain|describe|look at|check)"
+        return anyMatch([
+            "(?:\(read)|reply to|respond to|answer(?: to)?|solve|proofread|save|add|think (?:of|about)|help me (?:with|understand)|what(?:'s| is| does)|is|does|who (?:sent|wrote|posted)) \(it) (?:(?:news|web|error|last|whole|long|little|big|red|blue|green) )?\(things)\\b(?! office| of (?:my|the)\\b)",
+            "\(read) the \(seen)\\b(?=\(end)| (?:on|here|below|above)\\b)", "what does the \(seen) (?:say|mean|do)\\b",
+            "what(?:'s| is) (?:in|on) (?:the|this|that) \(seen)\\b\(stop)",
+            "(?:\(read)|reply to|respond to|say to|answer(?: to)?|solve|proofread|fix|see|about(?= this)|wrong with|where is|who (?:sent|wrote|posted)) \(it)(?: one)?\(end)",
+            "(?:grammar|spelling|typos) (?:in|of|on) this\(stop)", "add (?:this|these) up\\b",
+            "read it(?= *(?:$|[?.!,]| (?:out|aloud|to me|please)\\b))", "translate it (?:in)?to \\w+\(stop)",
+            "read what(?:'s| is) (?:here|written)\\b", "what(?:'s| is) (?:going on|happening|written) here\\b",
             "what(?:'?s| is| are) \(it)(?= *(?:$|[?.!,]| (?:thing|one|about|here|please)\\b))",
-            "what does (?:\(it) (?:say|mean)|it say)\\b",
+            "what \(it) (?:is|says|means)\(stop)",
+            "what does (?:\(it)|it) say\\b", "what does (?:\(it)|it) mean\(stop)",
+            "what (?:app|language|song|number|(?:kind|type|sort) of \\w+) is \(it)\(stop)",
             "is this (?:a |an )?(?:scam|spam|phishing|legit|real|fake|safe)\\b", "is that (?:a )?(?:scam|spam|phishing)\\b",
-            "who(?:'?s| is| are) \(it)\\b", "who(?:'s| is) (?:he|she)[?.!]*$",
-            "which (?:one (?:should|is|do|would|looks)|of (?:these|those))\\b",
-            "what (?:am i|are we) looking at\\b", "what i(?:'m| am) looking at\\b"
-        ]
-        let said = screenWords(words)
-        return patterns.contains { said.range(of: "\\b" + $0, options: .regularExpression) != nil }
+            "is this (?:true|right|correct|a good (?:deal|price))\(stop)", "does (?:this|that) look \\w+\(stop)",
+            "how much (?:is this|does this cost)\(stop)",
+            "should i (?:click|tap|press|open|buy|accept|sign) \(it)\(stop)",
+            "(?:what|where) do i (?:press|tap|click)\(stop)", "how (?:should|do) i (?:reply|respond)\(stop)",
+            "(?:answer|solution) here\(stop)",
+            "who(?:'?s| is| are) \(it)(?: (?:guy|man|woman|person|people))?(?: in (?:this|the) (?:photo|picture|image|video))?\(stop)",
+            "which (?:one should i|of these)\\b(?![^.?!]*\\bor\\b)",
+            "which (?:one|answer|option) (?:is|looks) (?:better|best|cheaper|right|correct)\(stop)",
+            "which one would you (?:pick|choose|get)\(stop)",
+            "what (?:am i|are we) looking at\\b", "what i(?:'m| am) looking at\\b", "what (?:am i seeing|do you see)\(stop)"
+        ], said)
     }
 
     /// The `tools:` entry of an agent file's header. nil (no entry, or "all") is every tool; an entry that

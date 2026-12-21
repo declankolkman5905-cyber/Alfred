@@ -516,7 +516,7 @@ enum Tools {
                 return env.fail("bad_input", "I couldn't find a custom agent called \(name), master.")
             }
 
-            let toolList = definition.tools?.sorted().joined(separator: ", ") ?? "the default available tool set"
+            let toolList = definition.tools.map { $0.isEmpty ? "none" : $0.sorted().joined(separator: ", ") } ?? "the default available tool set"
             let instructionPreview = String(definition.instructions.prefix(1_200))
             let remainder = definition.instructions.count > 1_200 ? "\n[The remaining instructions will also be sent.]" : ""
             let details = "Agent: \(definition.name)\nAllowed tools: \(toolList)\nInstructions:\n\(instructionPreview)\(remainder)\n\nTask:\n\(task)\n\nThe instructions and task will be sent to your configured AI provider. Provider usage may count toward your charges or limits."
