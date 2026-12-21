@@ -164,7 +164,7 @@ private struct ConsentCountingSeeds: SeedProvider {
     ))
     let owner = OwnerApproval(seeds: InMemorySeeds(seed: seed))
 
-    #expect(throws: UltronError.toolFailed("Offline")) {
+    #expect(throws: UltronError.toolFailed("Offline()")) {
         try prepared.confirmExecution(using: owner, reason: "Create this note")
     }
     #expect(prepared.state == .failed)
