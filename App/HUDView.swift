@@ -1,6 +1,7 @@
 import SwiftUI
 import ReplayKit
 import UIKit
+import PhotosUI
 
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -113,6 +114,8 @@ struct HUDView: View {
     @State private var typed = ""
     @State private var showCamera = false
     @State private var cameraImage: UIImage?
+    @State private var showPhotoPicker = false
+    @State private var photoPickerItem: PhotosPickerItem?
     @State private var showPilot = false
     @State private var pilotGoal = ""
 
@@ -155,6 +158,15 @@ struct HUDView: View {
             a.ask(typed.isEmpty ? "What am I looking at? Tell me anything useful about it." : typed, image: img, speak: true)
             typed = ""
             cameraImage = nil
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItem, matching: .images)
+        .onChange(of: photoPickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                let img = await PhotoLoader.load(item)
+                photoPickerItem = nil
+                if let img { a.pendingPhoto = img } else { a.addLog("system", "I could not open that photo, master. Might you try another?") }
+            }
         }
         .sheet(isPresented: $showPilot) { PilotView(initialGoal: pilotGoal) }
         .onAppear { openPilotRequest() }
@@ -217,11 +229,13 @@ struct HUDView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Button { a.listenNow(greet: false) } label: { Label("Talk", systemImage: "mic.fill") }
             Button { a.cancelCurrent() } label: { Label("Stop", systemImage: "stop.fill") }
             Button { showCamera = true } label: { Label("Look", systemImage: "camera.fill") }
                 .accessibilityHint("Takes a photo for Alfred to look at")
+            Button { showPhotoPicker = true } label: { Label("Photo", systemImage: "photo.fill") }
+                .accessibilityHint("Picks a photo from your library to ask about")
             VStack(spacing: 0) {
                 BroadcastButton().frame(width: 44, height: 44)
                     .accessibilityLabel(SharedScreen.isLive ? "Sharing your screen" : "Share your screen")
@@ -236,6 +250,15 @@ struct HUDView: View {
     }
 
     private var inputBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let photo = a.pendingPhoto {
+                PhotoAttachmentChip(image: photo) { a.pendingPhoto = nil }
+            }
+            inputRow
+        }
+    }
+
+    private var inputRow: some View {
         HStack {
             TextField("Type to \(settings.name)…", text: $typed, axis: .vertical)
                 .lineLimit(1...4)
@@ -258,9 +281,12 @@ struct HUDView: View {
     }
 
     private func send() {
-        let t = typed
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A photo with no words still gets a question; the photo stays put if nothing is asked.
+        let prompt = t.isEmpty && a.pendingPhoto != nil ? "What am I looking at? Tell me anything useful about it." : t
+        guard !prompt.isEmpty else { return }
         typed = ""
-        a.ask(t)
+        a.ask(prompt)
     }
 }
 
