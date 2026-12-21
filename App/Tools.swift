@@ -159,9 +159,9 @@ enum Tools {
     /// A queued phone action is logged later, where it opens or is declined (Assistant.open), so
     /// each one gets a single line with its real outcome.
     private static let loggedTools: Set<String> = [
-        "remember", "forget", "search_memory", "save_note", "read_clipboard", "copy_to_clipboard",
+        "look_at_screen", "find_checkmate", "remember", "forget", "search_memory", "save_note", "read_clipboard", "copy_to_clipboard",
         "get_weather", "get_location", "device_status", "find_contact", "list_reminders", "list_events",
-        "deep_research", "run_agent", "send_message", "send_email", "call", "open_app", "open_url",
+        "deep_research", "list_agents", "run_agent", "send_message", "send_email", "call", "open_app", "open_url",
         "directions", "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot",
         "create_reminder", "create_event", "flashlight", "set_brightness"
     ]
