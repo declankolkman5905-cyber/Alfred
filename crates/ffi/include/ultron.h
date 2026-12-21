@@ -109,6 +109,15 @@ int32_t ultron_issue_token(const uint8_t seed[32],
 int32_t ultron_chess_solve(const uint8_t *fen, size_t fen_len, uint8_t max_moves,
                            uint64_t node_budget, uint8_t **out, size_t *out_len);
 
+/* Same search, from a JSON request: {"fen": string (required),
+ * "max_moves": 1..10 (default 5), "node_budget": >= 1 (default 2000000),
+ * "time_limit_ms": 1..120000 (default 20000)}. Unknown fields, wrong types
+ * and out-of-range values return ULTRON_INVALID_ARGUMENT. The search stops
+ * at the time limit and then reports "unknown" with the note "stopped at the
+ * time limit". Result JSON as for ultron_chess_solve, plus time_limit_ms. */
+int32_t ultron_chess_solve_json(const uint8_t *request_json, size_t request_len,
+                                uint8_t **out, size_t *out_len);
+
 /* ---- Throttle: hard limits for model calls ----------------------------
  * State is in memory: the spend window starts empty when the process
  * starts. Limit refusals return ULTRON_LIMIT_EXCEEDED with a code in out

@@ -15,6 +15,7 @@
 
 use crate::board::{Move, Position};
 use std::collections::HashMap;
+use std::time::Instant;
 
 /// Longest mate the solver accepts a request for.
 pub const MAX_MATE_MOVES: u8 = 10;
@@ -88,22 +89,29 @@ struct Entry {
 /// 150 MB at most.
 pub const MAX_TABLE_ENTRIES: usize = 6_000_000;
 
+/// Nodes between wall-clock checks.
+const DEADLINE_CHECK_NODES: u64 = 1024;
+
 struct Search {
     checks_only: bool,
     budget: u64,
     nodes: u64,
     exhausted: bool,
+    deadline: Option<Instant>,
+    timed_out: bool,
     tt: HashMap<u64, Entry>,
     max_entries: usize,
 }
 
 impl Search {
-    fn new(checks_only: bool, budget: u64, max_entries: usize) -> Self {
+    fn new(checks_only: bool, budget: u64, max_entries: usize, deadline: Option<Instant>) -> Self {
         Self {
             checks_only,
             budget,
             nodes: 0,
             exhausted: false,
+            deadline,
+            timed_out: false,
             tt: HashMap::new(),
             max_entries,
         }
@@ -127,6 +135,14 @@ impl Search {
         self.nodes += 1;
         if self.nodes > self.budget {
             self.exhausted = true;
+            return None;
+        }
+        // Wall-clock limit: looked at on the first node and every 1024th.
+        if (self.nodes - 1) % DEADLINE_CHECK_NODES == 0
+            && self.deadline.is_some_and(|d| Instant::now() >= d)
+        {
+            self.exhausted = true;
+            self.timed_out = true;
             return None;
         }
         // Order: checks, then captures by value, then quiet moves.
@@ -250,18 +266,39 @@ fn render(root: &Position, line: &[Move]) -> (Vec<String>, Vec<String>) {
 /// Looks for a forced mate for the side to move in at most `max_moves`
 /// moves, visiting at most about `node_budget` positions per search phase.
 pub fn solve_mate(root: &Position, max_moves: u8, node_budget: u64) -> MateReport {
-    solve(root, max_moves, node_budget, MAX_TABLE_ENTRIES)
+    solve_mate_until(root, max_moves, node_budget, None)
 }
 
-fn solve(root: &Position, max_moves: u8, node_budget: u64, max_entries: usize) -> MateReport {
+/// Like [`solve_mate`], and also stops once `deadline` has passed (checked at
+/// least every 1024 nodes). It then reports what an exhausted node budget
+/// reports, with the note "stopped at the time limit".
+pub fn solve_mate_until(
+    root: &Position,
+    max_moves: u8,
+    node_budget: u64,
+    deadline: Option<Instant>,
+) -> MateReport {
+    solve(root, max_moves, node_budget, MAX_TABLE_ENTRIES, deadline)
+}
+
+fn solve(
+    root: &Position,
+    max_moves: u8,
+    node_budget: u64,
+    max_entries: usize,
+    deadline: Option<Instant>,
+) -> MateReport {
     let max_moves = max_moves.clamp(1, MAX_MATE_MOVES);
-    let report = |outcome, line: &[Move], nodes| {
+    let report = |outcome, line: &[Move], nodes, timed_out: bool| {
         let (line_uci, line_san) = render(root, line);
         let mut notes = Vec::new();
         if matches!(outcome, MateOutcome::Mate { .. })
             && !line_san.last().is_some_and(|m| m.ends_with('#'))
         {
             notes.push("main line truncated: the budget ran out while extracting it; the first move is proven".to_owned());
+        }
+        if timed_out {
+            notes.push("stopped at the time limit".to_owned());
         }
         MateReport {
             outcome,
@@ -277,9 +314,9 @@ fn solve(root: &Position, max_moves: u8, node_budget: u64, max_entries: usize) -
         } else {
             MateOutcome::Stalemate
         };
-        return report(outcome, &[], 0);
+        return report(outcome, &[], 0, false);
     }
-    let mut full = Search::new(false, node_budget, max_entries);
+    let mut full = Search::new(false, node_budget, max_entries, deadline);
     for n in 1..=max_moves {
         if full.mates_in(root, n).is_some() {
             full.budget = full.budget.saturating_add(node_budget);
@@ -289,10 +326,10 @@ fn solve(root: &Position, max_moves: u8, node_budget: u64, max_entries: usize) -
                 method: MateMethod::FullWidth,
                 no_mate_below: n,
             };
-            return report(outcome, &line, full.nodes);
+            return report(outcome, &line, full.nodes, full.timed_out);
         }
         if full.exhausted {
-            let mut forcing = Search::new(true, node_budget, max_entries);
+            let mut forcing = Search::new(true, node_budget, max_entries, deadline);
             for k in n..=max_moves {
                 if forcing.mates_in(root, k).is_some() {
                     forcing.budget = forcing.budget.saturating_add(node_budget);
@@ -302,7 +339,12 @@ fn solve(root: &Position, max_moves: u8, node_budget: u64, max_entries: usize) -
                         method: MateMethod::ForcingChecks,
                         no_mate_below: n,
                     };
-                    return report(outcome, &line, full.nodes + forcing.nodes);
+                    return report(
+                        outcome,
+                        &line,
+                        full.nodes + forcing.nodes,
+                        full.timed_out || forcing.timed_out,
+                    );
                 }
                 if forcing.exhausted {
                     break;
@@ -312,15 +354,24 @@ fn solve(root: &Position, max_moves: u8, node_budget: u64, max_entries: usize) -
                 MateOutcome::Unknown { no_mate_below: n },
                 &[],
                 full.nodes + forcing.nodes,
+                full.timed_out || forcing.timed_out,
             );
         }
     }
-    report(MateOutcome::NoMate { within: max_moves }, &[], full.nodes)
+    report(
+        MateOutcome::NoMate { within: max_moves },
+        &[],
+        full.nodes,
+        false,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(crate) const MIDDLEGAME: &str =
+        "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 9";
 
     #[test]
     fn a_full_table_costs_speed_not_correctness() {
@@ -331,17 +382,38 @@ mod tests {
             ("8/8/8/3k4/8/8/8/R3K3 w - - 0 1", 3),
         ] {
             let p = Position::from_fen(fen).unwrap();
-            let roomy = solve(&p, n, 50_000_000, MAX_TABLE_ENTRIES);
-            let tiny = solve(&p, n, 50_000_000, 16);
+            let roomy = solve(&p, n, 50_000_000, MAX_TABLE_ENTRIES, None);
+            let tiny = solve(&p, n, 50_000_000, 16, None);
             assert_eq!(roomy.outcome, tiny.outcome, "{fen}");
             assert_eq!(roomy.line_uci.len(), tiny.line_uci.len(), "{fen}");
         }
     }
 
     #[test]
+    fn a_passed_deadline_stops_the_search_as_unknown() {
+        let p = Position::from_fen(MIDDLEGAME).unwrap();
+        let past = Instant::now();
+        let r = solve_mate_until(&p, 5, u64::MAX / 4, Some(past));
+        assert!(
+            matches!(r.outcome, MateOutcome::Unknown { .. }),
+            "{:?}",
+            r.outcome
+        );
+        assert!(r.notes.iter().any(|n| n == "stopped at the time limit"));
+        assert!(r.nodes <= 2, "{}", r.nodes);
+    }
+
+    #[test]
+    fn no_deadline_means_no_time_note() {
+        let p = Position::from_fen("k7/8/2K5/8/8/8/8/7R w - - 0 1").unwrap();
+        let r = solve_mate_until(&p, 3, 1_000_000, None);
+        assert!(r.notes.is_empty(), "{:?}", r.notes);
+    }
+
+    #[test]
     fn the_table_never_grows_past_its_cap() {
         let p = Position::from_fen("8/8/8/8/8/8/1k6/3K3R w - - 0 1").unwrap();
-        let mut s = Search::new(false, 50_000_000, 16);
+        let mut s = Search::new(false, 50_000_000, 16, None);
         assert!(s.mates_in(&p, 5).is_some());
         assert!(s.tt.len() <= 16, "{}", s.tt.len());
     }

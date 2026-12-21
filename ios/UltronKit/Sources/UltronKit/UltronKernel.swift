@@ -167,13 +167,23 @@ public enum Ultron {
     }
 
     /// Forced-mate search for a position read from the screen (FEN).
-    /// Runs synchronously: call it off the main thread. The default budget
-    /// (2M positions) takes about 15 s at worst on an M1-class chip and
-    /// reports `unknown` rather than guessing when it runs out; memory is
-    /// capped at roughly 150 MB whatever the budget.
-    public static func solveMate(fen: String, maxMoves: UInt8 = 5, nodeBudget: UInt64 = 2_000_000) throws -> MateResult {
-        let f = Data(fen.utf8)
-        let (code, data) = callOut { out, outLen in withBytes(f) { ultron_chess_solve($0, $1, maxMoves, nodeBudget, out, outLen) } }
+    /// Runs synchronously: call it off the main thread. The search stops at
+    /// whichever comes first: `nodeBudget` positions (the default 2M takes
+    /// about 15 s at worst on an M1-class chip) or `timeLimit` seconds of
+    /// wall clock (whole milliseconds, clamped to 1...120000). When either
+    /// runs out it reports `unknown` rather than guessing; memory is capped
+    /// at roughly 150 MB whatever the budget. The kernel's JSON entry rejects
+    /// out-of-range values, so `maxMoves` is clamped to 1...10 and
+    /// `nodeBudget` to at least 1 before they are sent.
+    public static func solveMate(fen: String, maxMoves: UInt8 = 5, nodeBudget: UInt64 = 2_000_000,
+                                 timeLimit: TimeInterval = 20) throws -> MateResult {
+        let millis = timeLimit.isNaN ? 20_000 : Int(min(max((timeLimit * 1000).rounded(), 1), 120_000))
+        let request: [String: Any] = [
+            "fen": fen, "max_moves": Int(min(max(maxMoves, 1), 10)), "node_budget": max(nodeBudget, 1),
+            "time_limit_ms": millis,
+        ]
+        let json = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys, .withoutEscapingSlashes])
+        let (code, data) = callOut { out, outLen in withBytes(json) { ultron_chess_solve_json($0, $1, out, outLen) } }
         return try JSONDecoder().decode(MateResult.self, from: try check(code, data))
     }
 }

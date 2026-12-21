@@ -24,11 +24,12 @@ use std::ffi::{c_char, c_void, CStr};
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
-use ultron_chess::{solve_mate, MateMethod, MateOutcome, Position};
+use ultron_chess::{solve_mate_until, MateMethod, MateOutcome, Position};
 use ultron_kernel::aegis::{Aegis, AuthorizationRequest};
 use ultron_kernel::clock::SystemClock;
 use ultron_kernel::cortex::Cortex;
@@ -341,6 +342,72 @@ pub fn issue_token(seed: &[u8; 32], request: &[u8]) -> Reply {
 
 /// Solves "forced mate in N" for a FEN position; returns JSON.
 pub fn chess_solve(fen: &[u8], max_moves: u8, node_budget: u64) -> Reply {
+    chess_reply(fen, max_moves, node_budget, None)
+}
+
+/// Most `max_moves` the JSON entry point accepts.
+const JSON_MAX_MOVES: u64 = 10;
+/// Longest `time_limit_ms` the JSON entry point accepts.
+const JSON_MAX_TIME_MS: u64 = 120_000;
+
+/// The request of `ultron_chess_solve_json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChessRequest {
+    fen: String,
+    max_moves: Option<u64>,
+    node_budget: Option<u64>,
+    time_limit_ms: Option<u64>,
+}
+
+/// Like `chess_solve`, from a JSON request, with a wall-clock limit.
+pub fn chess_solve_json(request: &[u8]) -> Reply {
+    let started = Instant::now();
+    // Parsed straight into the struct so serde refuses a repeated field (a
+    // `serde_json::Value` would keep only the last copy). A derived struct
+    // would also accept a JSON array, so insist on an object first.
+    let is_object = request.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
+    let req = if is_object {
+        parse::<ChessRequest>(request)
+    } else {
+        None
+    };
+    let Some(req) = req else {
+        return text(
+            ULTRON_INVALID_ARGUMENT,
+            "request must be a JSON object with fen, and optionally max_moves, node_budget, time_limit_ms",
+        );
+    };
+    let max_moves = req.max_moves.unwrap_or(5);
+    if !(1..=JSON_MAX_MOVES).contains(&max_moves) {
+        return text(ULTRON_INVALID_ARGUMENT, "max_moves must be 1 to 10");
+    }
+    let node_budget = req.node_budget.unwrap_or(2_000_000);
+    if node_budget < 1 {
+        return text(ULTRON_INVALID_ARGUMENT, "node_budget must be at least 1");
+    }
+    let time_limit_ms = req.time_limit_ms.unwrap_or(20_000);
+    if !(1..=JSON_MAX_TIME_MS).contains(&time_limit_ms) {
+        return text(ULTRON_INVALID_ARGUMENT, "time_limit_ms must be 1 to 120000");
+    }
+    let deadline = started + Duration::from_millis(time_limit_ms);
+    // In range 1..=10 by the check above.
+    chess_reply(
+        req.fen.as_bytes(),
+        max_moves as u8,
+        node_budget,
+        Some((deadline, time_limit_ms)),
+    )
+}
+
+/// Builds the reply for both chess entry points. `limit` is the deadline and
+/// the milliseconds it was derived from, which the reply echoes.
+fn chess_reply(
+    fen: &[u8],
+    max_moves: u8,
+    node_budget: u64,
+    limit: Option<(Instant, u64)>,
+) -> Reply {
     let Ok(fen) = std::str::from_utf8(fen) else {
         return text(ULTRON_INVALID_ARGUMENT, "fen must be UTF-8");
     };
@@ -348,7 +415,7 @@ pub fn chess_solve(fen: &[u8], max_moves: u8, node_budget: u64) -> Reply {
         Ok(p) => p,
         Err(e) => return text(ULTRON_INVALID_ARGUMENT, e.to_string()),
     };
-    let r = solve_mate(&pos, max_moves, node_budget);
+    let r = solve_mate_until(&pos, max_moves, node_budget, limit.map(|l| l.0));
     let mut all_notes = notes;
     all_notes.extend(r.notes.iter().cloned());
     let method = |m: MateMethod| match m {
@@ -375,6 +442,9 @@ pub fn chess_solve(fen: &[u8], max_moves: u8, node_budget: u64) -> Reply {
     v["nodes"] = json!(r.nodes);
     v["notes"] = json!(all_notes);
     v["fen"] = json!(pos.to_fen());
+    if let Some((_, ms)) = limit {
+        v["time_limit_ms"] = json!(ms);
+    }
     (ULTRON_OK, v.to_string().into_bytes())
 }
 
@@ -857,6 +927,33 @@ pub unsafe extern "C" fn ultron_chess_solve(
         };
         // SAFETY: checked by `clear`.
         unsafe { give(out, out_len, chess_solve(f, max_moves, node_budget)) }
+    })
+}
+
+/// Like `ultron_chess_solve`, from a JSON request: {"fen", "max_moves"
+/// 1-10 (default 5), "node_budget" >= 1 (default 2000000), "time_limit_ms"
+/// 1-120000 (default 20000)}. Unknown fields or bad values are refused.
+///
+/// # Safety
+/// `request` valid for `request_len` bytes; `out`/`out_len` valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn ultron_chess_solve_json(
+    request: *const u8,
+    request_len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    guard(|| {
+        // SAFETY: caller contract.
+        if !unsafe { clear(out, out_len) } {
+            return ULTRON_INVALID_ARGUMENT;
+        }
+        // SAFETY: caller contract.
+        let Some(r) = (unsafe { bytes(request, request_len) }) else {
+            return ULTRON_INVALID_ARGUMENT;
+        };
+        // SAFETY: checked by `clear`.
+        unsafe { give(out, out_len, chess_solve_json(r)) }
     })
 }
 

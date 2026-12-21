@@ -103,8 +103,118 @@ func makeKernel(_ seed: [UInt8], root: String = "/w", builtin: Bool = false) thr
 @Test func chessFromAVisionReply() throws {
     let result = try ChessVision.solve(modelReply: "k7/8/2K5/8/8/8/8/7R w - - 0 1\n", maxMoves: 3)
     #expect(result.outcome == "mate" && result.moves == 2)
-    #expect(result.spoken.hasPrefix("Forced mate in 2:"))
+    #expect(result.spoken.hasPrefix("White to move. Forced mate in 2."))
     #expect(throws: UltronError.self) { try ChessVision.solve(modelReply: "UNREADABLE") }
+}
+
+private let startFEN = "k7/8/2K5/8/8/8/8/7R w - - 0 1"
+
+@Test func fenIsFoundMidReply() throws {
+    let reply = "Sure! Looking at the screenshot,\nthe position is \(startFEN). Good luck.\nAnything else?"
+    #expect(try ChessVision.extractFEN(from: reply) == startFEN)
+    let result = try ChessVision.solve(modelReply: reply, maxMoves: 3)
+    #expect(result.outcome == "mate" && result.moves == 2)
+}
+
+@Test func fenSurvivesQuotesBackticksLabelsAndPunctuation() throws {
+    for reply in ["`\(startFEN)`", "\"\(startFEN)\"", "FEN: \(startFEN)", "FEN:\(startFEN).",
+                  "```\n\(startFEN)\n```", "(\(startFEN)),"] {
+        #expect(try ChessVision.extractFEN(from: reply) == startFEN, "\(reply)")
+    }
+}
+
+@Test func missingCountersAreAppended() throws {
+    #expect(try ChessVision.extractFEN(from: "k7/8/2K5/8/8/8/8/7R w - -") == startFEN)
+    #expect(try ChessVision.extractFEN(from: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3")
+            == "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")
+}
+
+@Test func twoDifferentFensThrowButARepeatDoesNot() throws {
+    let other = "k7/8/2K5/8/8/8/8/6R1 w - - 0 1"
+    #expect(throws: UltronError.invalidArgument("the reply contained more than one position")) {
+        try ChessVision.extractFEN(from: "\(startFEN)\nor maybe\n\(other)")
+    }
+    #expect(try ChessVision.extractFEN(from: "\(startFEN)\nthat is, `\(startFEN)`") == startFEN)
+}
+
+@Test func noFenIsABoardError() {
+    let boardError = UltronError.invalidArgument("the board could not be read")
+    for reply in ["UNREADABLE", "", "I see a chess board but cannot say more.", "8/8/8/8/8/8/8/8 x - - 0 1",
+                  "UNREADABLE. Best guess: \(startFEN)", "unreadable - maybe \(startFEN)"] {
+        #expect(throws: boardError) { try ChessVision.solve(modelReply: reply) }
+    }
+}
+
+@Test func solveMateTimeLimitIsAcceptedAndClamped() throws {
+    let limits = [0.0, 0.0004, 20, 1e9, -3, .nan] as [TimeInterval]
+    let sent = try limits.map { try Ultron.solveMate(fen: startFEN, maxMoves: 3, timeLimit: $0).timeLimitMs }
+    #expect(sent == [1, 1, 20000, 120000, 1, 20000])
+}
+
+@Test func solveMateClampsMovesAndBudgetInsteadOfFailing() throws {
+    for moves in [0, 11, 255] as [UInt8] {
+        #expect(try Ultron.solveMate(fen: startFEN, maxMoves: moves, nodeBudget: 0, timeLimit: 5).fen.hasPrefix("k7/"))
+    }
+}
+
+@Test func anOversizedRankIsSkippedButAValidFenIsKept() throws {
+    let nineWide = "rnbqkbnrr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    #expect(try ChessVision.extractFEN(from: "\(nineWide)\nor rather \(startFEN)") == startFEN)
+}
+
+@Test func clocksStayOnTheFensLineAndFitSixteenBits() throws {
+    #expect(try ChessVision.extractFEN(from: "\(startFEN.dropLast(4))\n12 40") == "k7/8/2K5/8/8/8/8/7R w - - 0 1")
+    #expect(try ChessVision.extractFEN(from: "k7/8/2K5/8/8/8/8/7R w - - 65535 65535") == "k7/8/2K5/8/8/8/8/7R w - - 65535 65535")
+    #expect(throws: UltronError.invalidArgument("the board could not be read")) {
+        try ChessVision.extractFEN(from: "k7/8/2K5/8/8/8/8/7R w - - 65536 1")
+    }
+}
+
+@Test func sanBecomesWords() {
+    let say = MateResult.spokenMove
+    #expect(say("Qh5+") == "Queen to h5, check")
+    #expect(say("Kd2") == "King to d2")
+    #expect(say("Ra1") == "Rook to a1")
+    #expect(say("Bb5") == "Bishop to b5")
+    #expect(say("Nf3") == "Knight to f3")
+    #expect(say("e4") == "pawn to e4")
+    #expect(say("g6") == "pawn to g6")
+    #expect(say("exd5") == "e-pawn takes d5")
+    #expect(say("Qxf7#") == "Queen takes f7, checkmate")
+    #expect(say("Nxe5") == "Knight takes e5")
+    #expect(say("O-O") == "castles kingside")
+    #expect(say("O-O-O") == "castles queenside")
+    #expect(say("O-O+") == "castles kingside, check")
+    #expect(say("e8=Q") == "pawn to e8, promotes to Queen")
+    #expect(say("exd8=N#") == "e-pawn takes d8, promotes to Knight, checkmate")
+    #expect(say("Nbd2") == "Knight from the b-file to d2")
+    #expect(say("R1e2") == "Rook from rank 1 to e2")
+    #expect(say("Qh4e1") == "Queen from h4 to e1")
+    #expect(say("Rexe2+") == "Rook from the e-file takes e2, check")
+}
+
+@Test func spokenLineNamesTheSideAndAlternatesMovers() throws {
+    func result(_ json: String) throws -> MateResult { try JSONDecoder().decode(MateResult.self, from: Data(json.utf8)) }
+    let mate = try result("""
+    {"outcome":"mate","moves":2,"method":"full_width","line_uci":[],"line_san":["Qh5+","g6","Qxf7#"],
+     "nodes":1,"notes":[],"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"}
+    """)
+    #expect(mate.spoken == "White to move. Forced mate in 2. White: Queen to h5, check. Black: pawn to g6. "
+            + "White: Queen takes f7, checkmate.")
+    let black = try result("""
+    {"outcome":"mate","moves":1,"method":"quiet","line_uci":[],"line_san":["Qxh2#"],"nodes":1,"notes":[],
+     "fen":"k7/8/8/8/8/8/8/K6q b - - 0 1"}
+    """)
+    #expect(black.spoken == "Black to move. Forced mate in 1 (a shorter quiet mate was not ruled out). "
+            + "Black: Queen takes h2, checkmate.")
+    let none = try result("""
+    {"outcome":"no_mate","within":3,"line_uci":[],"line_san":[],"nodes":1,"notes":[],"fen":"k7/8/8/8/8/8/8/K6q b - - 0 1"}
+    """)
+    #expect(none.spoken == "Black to move. There is no forced mate within 3 moves.")
+    let noFEN = try result("""
+    {"outcome":"stalemate","line_uci":[],"line_san":[],"nodes":1,"notes":[],"fen":""}
+    """)
+    #expect(noFEN.spoken == "That position is stalemate.")
 }
 
 @Test func actionJSONMatchesTheKernel() throws {
