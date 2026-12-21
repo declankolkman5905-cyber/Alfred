@@ -17,8 +17,45 @@ struct PendingAction {
     /// The tool that queued it; its outcome is logged when it opens or is declined.
     var tool = "open_url"
 
+    /// Rebuild a useful preview if iOS reopened this action from a notification after Alfred restarted.
+    /// The content is decoded from the already-queued URL; it is not copied into notification text.
+    private var recoveredPreview: String? {
+        let raw = url.absoluteString
+        let scheme = url.scheme?.lowercased() ?? ""
+        let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        func query(_ name: String) -> String? {
+            parts?.queryItems?.first(where: { $0.name == name })?.value
+        }
+        switch scheme {
+        case "sms":
+            let payload = String(raw.dropFirst("sms:".count))
+            let pieces = payload.components(separatedBy: "&body=")
+            let recipient = pieces.first?.removingPercentEncoding ?? pieces.first ?? ""
+            let body = pieces.count > 1 ? pieces[1].removingPercentEncoding ?? pieces[1] : ""
+            return "To: \(recipient)\nMessage:\n\(body)"
+        case "mailto":
+            let recipient = url.path.removingPercentEncoding ?? url.path
+            return "To: \(recipient)\nSubject: \(query("subject") ?? "")\n\n\(query("body") ?? "")"
+        case "tel", "facetime", "facetime-audio":
+            return "Call type: \(scheme)\nNumber or address: \(url.path.isEmpty ? url.resourceSpecifier ?? "" : url.path)"
+        case "shortcuts":
+            return "Shortcut: \(query("name") ?? "Unknown")\nInput: \(query("text") ?? "")"
+        case "https", "http":
+            if parts?.host?.lowercased() == "wa.me" {
+                return "WhatsApp recipient: \(url.path)\nMessage:\n\(query("text") ?? "")"
+            }
+            if parts?.host?.lowercased() == "maps.apple.com" {
+                return "Destination: \(query("daddr") ?? "Not specified")\nTravel mode: \(query("dirflg") ?? "Driving")"
+            }
+            return raw
+        default:
+            return raw
+        }
+    }
+
     var approvalMessage: String {
-        let details = preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let supplied = preview?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let details = (supplied?.isEmpty == false ? supplied : recoveredPreview) ?? ""
         let previewText = details.isEmpty ? "" : "\n\nPreview:\n\(details)"
         return "\(label)\(previewText)\n\nNothing has been sent or run yet. Alfred will open the destination only after you approve. For messages and email, you must still press Send in that app."
     }
