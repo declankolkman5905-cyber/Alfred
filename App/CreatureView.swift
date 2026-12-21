@@ -69,6 +69,7 @@ struct CreaturePose {
     var yaw: Double = 1         // 1 turned three-quarters to the viewer's left, 0 facing the viewer
     var lean: Double = 0        // upper body, degrees forward (a bow)
     var handUp: Double = 0      // 0 hand at the chest, 1 hand at the chin
+    var earCup: Double = 0      // 1 brings the raised hand to his ear while listening
     var gesture: Double = 0     // the raised hand opens a little
     var rim: Double = 0         // soft blue rim light round the coat
 
@@ -88,7 +89,8 @@ struct CreaturePose {
         case .sleeping:
             tilt = -4; lift = -7; bow = 1; eyeOpen = 0; sleepy = 1; lean = 3.0
         case .listening:
-            tilt = sin(c * 0.7) * 0.8; lift = 1.5 + sin(c * 0.9) * 0.5; browLift = 1.0; yaw = 0.05; rim = 1
+            tilt = 2.0 + sin(c * 0.7) * 0.8; lift = 1.5 + sin(c * 0.9) * 0.5
+            browLift = 1.4; yaw = 0.05; rim = 1; handUp = 0.95; earCup = 1; gesture = 0.25
         case .heard:
             tilt = 0.5; lift = -2.0; bow = 0.3; browLift = 4.0; browRaise = 2.5; yaw = 0.2; lean = 2.5
         case .thinking:
@@ -108,7 +110,7 @@ struct CreaturePose {
         p.lookX = mix(a.lookX, lookX); p.lookY = mix(a.lookY, lookY); p.sleepy = mix(a.sleepy, sleepy)
         p.talk = mix(a.talk, talk); p.spectacles = mix(a.spectacles, spectacles); p.glow = mix(a.glow, glow)
         p.yaw = mix(a.yaw, yaw); p.lean = mix(a.lean, lean); p.handUp = mix(a.handUp, handUp)
-        p.gesture = mix(a.gesture, gesture); p.rim = mix(a.rim, rim)
+        p.earCup = mix(a.earCup, earCup); p.gesture = mix(a.gesture, gesture); p.rim = mix(a.rim, rim)
         return p
     }
 }
@@ -241,7 +243,7 @@ private struct CreaturePainter {
                 center: Figure.moon, startRadius: 24, endRadius: 62
             )
         )
-        page.fill(Path(ellipseIn: Figure.circle(Figure.moon, 27)), with: .color(Palette.moon))
+        drawTeaCrest(page)
         page.fill(Figure.deepTowers, with: .color(Palette.towerDeep))
         page.fill(Figure.farTowers, with: .color(Palette.towerFar))
         page.fill(Figure.farWindows, with: .color(Palette.windowFar))
@@ -322,6 +324,48 @@ private struct CreaturePainter {
     }
 
     // MARK: - State Cues & Ambient Effects
+
+    /// Original Alfred insignia: a quiet teacup-and-A monogram, not a borrowed superhero mark.
+    private func drawTeaCrest(_ ctx: GraphicsContext) {
+        let c = Figure.moon
+        let medallion = Path(ellipseIn: Figure.circle(c, 27))
+        ctx.fill(medallion, with: .color(Palette.panelEdge))
+        ctx.stroke(medallion, with: .color(Palette.coldRim), style: lineStyle(2.3))
+
+        var cup = Path()
+        cup.move(to: CGPoint(x: c.x - 9, y: c.y - 5))
+        cup.addLine(to: CGPoint(x: c.x + 8, y: c.y - 5))
+        cup.addQuadCurve(to: CGPoint(x: c.x + 5, y: c.y + 6), control: CGPoint(x: c.x + 8, y: c.y + 4))
+        cup.addQuadCurve(to: CGPoint(x: c.x - 6, y: c.y + 6), control: CGPoint(x: c.x, y: c.y + 9))
+        cup.addQuadCurve(to: CGPoint(x: c.x - 9, y: c.y - 5), control: CGPoint(x: c.x - 8, y: c.y + 3))
+        ctx.stroke(cup, with: .color(Palette.moon), style: lineStyle(2.4))
+
+        var handle = Path()
+        handle.move(to: CGPoint(x: c.x + 7, y: c.y - 3))
+        handle.addCurve(to: CGPoint(x: c.x + 7, y: c.y + 4), control1: CGPoint(x: c.x + 17, y: c.y - 4), control2: CGPoint(x: c.x + 17, y: c.y + 5))
+        ctx.stroke(handle, with: .color(Palette.moon), style: lineStyle(2.2))
+
+        var saucer = Path()
+        saucer.move(to: CGPoint(x: c.x - 12, y: c.y + 10))
+        saucer.addQuadCurve(to: CGPoint(x: c.x + 12, y: c.y + 10), control: CGPoint(x: c.x, y: c.y + 14))
+        ctx.stroke(saucer, with: .color(Palette.coldRim), style: lineStyle(2.2))
+
+        var steam = Path()
+        steam.move(to: CGPoint(x: c.x - 5, y: c.y - 9))
+        steam.addCurve(to: CGPoint(x: c.x - 4, y: c.y - 17), control1: CGPoint(x: c.x - 10, y: c.y - 13), control2: CGPoint(x: c.x - 1, y: c.y - 14))
+        steam.move(to: CGPoint(x: c.x + 2, y: c.y - 9))
+        steam.addCurve(to: CGPoint(x: c.x + 4, y: c.y - 17), control1: CGPoint(x: c.x - 1, y: c.y - 13), control2: CGPoint(x: c.x + 8, y: c.y - 14))
+        ctx.stroke(steam, with: .color(Palette.shine), style: lineStyle(1.8))
+
+        // A small, original A monogram on the cup bowl.
+        var monogram = Path()
+        monogram.move(to: CGPoint(x: c.x - 2.5, y: c.y + 4))
+        monogram.addLine(to: CGPoint(x: c.x, y: c.y - 1))
+        monogram.addLine(to: CGPoint(x: c.x + 2.5, y: c.y + 4))
+        monogram.move(to: CGPoint(x: c.x - 1.3, y: c.y + 1.5))
+        monogram.addLine(to: CGPoint(x: c.x + 1.3, y: c.y + 1.5))
+        ctx.stroke(monogram, with: .color(Palette.coldRim), style: lineStyle(1.2))
+    }
 
     private func drawAura(_ ctx: GraphicsContext, _ p: Assistant.Phase, fade: Double) {
         let strength: Double
@@ -515,10 +559,11 @@ private struct CreaturePainter {
     private func drawRaisedArm(_ ctx: GraphicsContext) {
         let u = CGFloat(pose.handUp)
         let g = CGFloat(pose.gesture)
+        let ear = CGFloat(pose.earCup)
         let shoulder = CGPoint(x: 174, y: 188)
-        let elbow = CGPoint(x: 166 - 4 * u, y: 296 - 26 * u)
-        let wrist = CGPoint(x: 172 + 20 * u - 3 * g, y: 276 - 78 * u)
-        let a = (-35 - 37 * Double(u) - 8 * Double(g)) * .pi / 180
+        let elbow = CGPoint(x: 166 - 4 * u - 10 * ear, y: 296 - 26 * u - 30 * ear)
+        let wrist = CGPoint(x: 172 + 20 * u - 3 * g - 46 * ear, y: 276 - 78 * u - 52 * ear)
+        let a = (-35 - 37 * Double(u) - 8 * Double(g) + 18 * Double(ear)) * .pi / 180
 
         var c = ctx
         c.translateBy(x: wrist.x, y: wrist.y)
