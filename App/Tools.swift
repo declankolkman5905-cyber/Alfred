@@ -218,7 +218,14 @@ enum Tools {
         case "look_at_screen":
             if settings.screenMode == "never" { return "Screen looking is off in Settings, master." }
             return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to turn on screen sharing in Alfred, or take a screenshot and ask again."
-        case "find_checkmate": return await ChessFlow.find(moves: wholeNumber(n(a, "moves"), 5, 1...99)) // ChessFlow caps the search at ten and tells the owner; 99 only keeps the Int conversion safe.
+        case "find_checkmate":
+            guard settings.screenMode != "never" else {
+                return env.fail("no_access", "Screen reading is off in Settings, master.")
+            }
+            guard await askOwner("Read the chessboard on your screen?", "Alfred will capture the current shared screen or latest screenshot, send the image to your configured AI provider to read the chess position, then calculate a forced mate.", approve: "Share screen") else {
+                return consentDenied(env, "read the chessboard")
+            }
+            return untrusted(env, "chessboard image and analysis", await ChessFlow.find(moves: wholeNumber(n(a, "moves"), 5, 1...99)))
         case "remember":
             let fact = s(a, "fact")
             guard await askOwner("Save this to memory?", "Alfred wants to add this fact to long-term memory:\n\n\(fact)") else {
@@ -364,30 +371,30 @@ enum Tools {
             let to = s(a, "to"), body = s(a, "body")
             guard to.range(of: "\\d{3,}|@", options: .regularExpression) != nil else { return env.fail("bad_input", "Need a phone number or email. Call find_contact first.") }
             if s(a, "via") == "whatsapp" {
-                return queue(env, "https://wa.me/\(to.filter { $0.isNumber })?text=\(urlEncode(body))", "WhatsApp opens with the message to \(to) ready; the user taps Send")
+                return queue(env, "https://wa.me/\(to.filter { $0.isNumber })?text=\(urlEncode(body))", "WhatsApp opens with the message to \(to) ready; the user taps Send", preview: "To: \(to)\nMessage:\n\(body)")
             }
             let addr = to.contains("@") ? to : to.filter { $0.isNumber || $0 == "+" }
-            return queue(env, "sms:\(addr)&body=\(urlEncode(body))", "Messages opens with the text to \(to) ready; the user taps Send")
+            return queue(env, "sms:\(addr)&body=\(urlEncode(body))", "Messages opens with the text to \(to) ready; the user taps Send", preview: "To: \(to)\nMessage:\n\(body)")
         case "send_email":
             let to = s(a, "to")
             guard to.contains("@") else { return env.fail("bad_input", "Need an email address. Try find_contact.") }
-            return queue(env, "mailto:\(to)?subject=\(urlEncode(s(a, "subject")))&body=\(urlEncode(s(a, "body")))", "Mail opens with the email to \(to) ready; the user taps Send")
+            return queue(env, "mailto:\(to)?subject=\(urlEncode(s(a, "subject")))&body=\(urlEncode(s(a, "body")))", "Mail opens with the email to \(to) ready; the user taps Send", preview: "To: \(to)\nSubject: \(s(a, "subject"))\n\n\(s(a, "body"))")
         case "call":
             let number = s(a, "number")
             guard number.range(of: "\\d{3,}|@", options: .regularExpression) != nil else { return env.fail("bad_input", "Need a number. Call find_contact first.") }
             let scheme = s(a, "type") == "facetime" ? "facetime:" : s(a, "type") == "facetime_audio" ? "facetime-audio:" : "tel:"
-            return queue(env, scheme + (number.contains("@") ? number : number.filter { $0.isNumber || $0 == "+" }), "the call to \(number) starts (iPhone asks to confirm)")
+            return queue(env, scheme + (number.contains("@") ? number : number.filter { $0.isNumber || $0 == "+" }), "the call to \(number) starts (iPhone asks to confirm)", preview: "Call type: \(s(a, "type").isEmpty ? "Phone" : s(a, "type"))\nNumber or address: \(number)")
         case "open_app":
             var key = s(a, "name").lowercased()
             if key.hasPrefix("the ") { key = String(key.dropFirst(4)) }
             if key.hasSuffix(" app") { key = String(key.dropLast(4)) }
             guard let link = appLinks[key] else { return env.fail("bad_input", "No direct link for \(s(a, "name")). If you know its website or URL scheme use open_url; otherwise tell the user to open it.") }
-            return queue(env, link, "\(s(a, "name")) opens")
+            return queue(env, link, "\(s(a, "name")) opens", preview: "App: \(s(a, "name"))")
         case "open_url":
             let u = s(a, "url")
             guard u.range(of: "^[a-z][a-z0-9+.-]*:", options: [.regularExpression, .caseInsensitive]) != nil,
                   u.range(of: "^(javascript|data|file|shortcuts):", options: [.regularExpression, .caseInsensitive]) == nil else { return env.fail("link_not_allowed", "That link isn't allowed.") }
-            return queue(env, u, ActionGate.linkLabel(u))
+            return queue(env, u, ActionGate.linkLabel(u), preview: String(u.prefix(1000)))
         case "start_pilot":
             let goal = s(a, "goal").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
@@ -402,11 +409,11 @@ enum Tools {
             return opened ? "Opening the pilot." : "The pilot is already open."
         case "directions":
             let mode = ["walking": "w", "transit": "r"][s(a, "mode")] ?? "d"
-            return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))")
+            return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))", preview: "Destination: \(s(a, "destination"))\nTravel mode: \(s(a, "mode").isEmpty ? "Driving" : s(a, "mode"))")
         case "play_music":
             let q = s(a, "query")
             if s(a, "app") == "spotify" { return queue(env, "spotify:search:\(urlEncode(q))", "Spotify opens to results for \(q); the user taps play") }
-            return queue(env, "https://music.apple.com/search?term=\(urlEncode(q))", "Apple Music opens to results for \(q); the user taps play")
+            return queue(env, "https://music.apple.com/search?term=\(urlEncode(q))", "Apple Music opens to results for \(q); the user taps play", preview: "Search: \(q)")
         case "run_shortcut":
             let nm = s(a, "name"), low = nm.lowercased()
             let ok = settings.helpers.contains { $0.name.lowercased() == low } || (nm.count > 2 && env.userText.lowercased().contains(low))
