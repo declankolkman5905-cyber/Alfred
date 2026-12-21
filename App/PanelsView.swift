@@ -173,11 +173,33 @@ struct SettingsView: View {
                     Text("For live screen vision, tap Screen on the main tab and choose Alfred Screen. Without it, Alfred uses your latest screenshot.")
                 }
 
-                Section("Routines & places") {
+                Section {
                     Toggle("Morning briefing", isOn: $s.briefingOn)
+                        .accessibilityLabel("Morning briefing")
                         .onChange(of: s.briefingOn) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
-                    Stepper("Briefing at \(s.briefingHour):00", value: $s.briefingHour, in: 4...11)
-                        .onChange(of: s.briefingHour) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
+                    HStack {
+                        Text("Briefing time")
+                        Spacer()
+                        Picker("Hour", selection: $s.briefingHour) {
+                            ForEach(0..<24, id: \.self) { h in
+                                Text(String(format: "%02d", h)).tag(h)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityLabel("Briefing hour")
+                        Text(":")
+                        Picker("Minute", selection: $s.briefingMinute) {
+                            ForEach(0..<60, id: \.self) { m in
+                                Text(String(format: "%02d", m)).tag(m)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityLabel("Briefing minute")
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(String(format: "Briefing time, %02d:%02d", s.briefingHour, s.briefingMinute))
+                    .onChange(of: s.briefingHour) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
+                    .onChange(of: s.briefingMinute) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
                     TextField("News topics for briefings", text: $s.newsTopics)
                     TextField("Home city (used if location is off)", text: $s.homeCity)
                     Picker("Units", selection: $s.units) {
@@ -185,6 +207,8 @@ struct SettingsView: View {
                         Text("Metric").tag("metric")
                         Text("Imperial").tag("imperial")
                     }
+                } header: {
+                    Text("Routines & places")
                 }
 
                 Section {
@@ -210,6 +234,13 @@ struct SettingsView: View {
                 }
 
                 Section("Diagnostics") {
+                    if let expiryDate = ButlerReminders.cachedExpirationDate {
+                        Text("Signed until \(expiryDate.formatted(.dateTime.year().month().day()))")
+                            .accessibilityLabel("Signed until \(expiryDate.formatted(.dateTime.year().month().day()))")
+                    } else {
+                        Text("Signing date unknown")
+                            .accessibilityLabel("Signing date unknown")
+                    }
                     NavigationLink("Owner key") { OwnerKeyView() }
                     Button("Grant all permissions") { grantAll() }
                         .accessibilityHint("Lets Alfred use your calendar, reminders, photos, contacts, location and notifications")

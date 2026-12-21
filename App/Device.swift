@@ -196,14 +196,14 @@ enum Notify {
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
     }
-    static func daily(hour: Int, id: String, title: String, body: String, info: [String: String]) async {
+    static func daily(hour: Int, minute: Int = 0, id: String, title: String, body: String, info: [String: String]) async {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
         c.userInfo = info
-        var comps = DateComponents(); comps.hour = hour; comps.minute = 0
+        var comps = DateComponents(); comps.hour = hour; comps.minute = minute
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
     }
