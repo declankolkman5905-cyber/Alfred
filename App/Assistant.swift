@@ -177,13 +177,35 @@ final class Assistant: ObservableObject {
         }
     }
 
-    /// Reads today's agenda from the phone, then listens for a command as after any wake.
+    /// Offers today's agenda. Calendar and Reminders are read on-device only after a fresh approval.
     private func giveAgenda() {
         let t = turn
         phase = .thinking
         Task { [weak self] in
-            let text = await CalendarService.agenda()
             guard let self = self, self.turn == t else { return }
+            let allowed = await self.requestConsent(
+                title: "Shall I read today's agenda?",
+                message: "Alfred will read Calendar events for the next 24 hours and reminders due today from this iPhone, then speak a short briefing. The agenda is composed locally and is not sent to your AI provider.",
+                approveTitle: "Read my agenda",
+                phase: .reading
+            )
+            guard self.turn == t else { return }
+            guard allowed else {
+                ActionLogStore.shared.record(tool: "list_events", outcome: .declined, code: "consent_denied")
+                self.addLog(self.settings.name, "Of course, master. I'll leave your diary private for now.")
+                self.phase = .speaking
+                self.voice.speak("Of course, master. I'll leave your diary private for now.") { [weak self] in
+                    guard let self = self, self.turn == t else { return }
+                    self.phase = .listening
+                    self.voice.listenForCommand(timeout: 6)
+                }
+                return
+            }
+
+            let text = await CalendarService.agenda()
+            guard self.turn == t else { return }
+            let unavailable = text == AgendaBrief.noAccess
+            ActionLogStore.shared.record(tool: "list_events", outcome: unavailable ? .failed : .done, code: unavailable ? "no_access" : "ok")
             self.addLog(self.settings.name, text)
             self.phase = .speaking
             self.voice.speak(text) { [weak self] in
