@@ -37,7 +37,7 @@ use ultron_kernel::cortex::Cortex;
 use ultron_kernel::hex;
 use ultron_kernel::keystone::{
     CapabilityToken, KeyRegistry, Keystone, KeystoneConfig, MandatoryPolicy, OwnerSigningKey,
-    TokenRequest,
+    TokenError, TokenRequest,
 };
 use ultron_kernel::rosetta::{Action, Resource};
 use ultron_kernel::sentinel::{
@@ -114,7 +114,9 @@ pub struct KernelConfig {
     #[serde(default = "default_max_read")]
     pub max_read_bytes: u64,
     /// Optional absolute path for durable single-use and revocation state.
+    /// Its parent must be a canonical, private (mode 0700) directory.
     /// When omitted, replay state remains in memory for compatibility.
+    #[serde(default)]
     pub token_state_path: Option<String>,
 }
 
@@ -213,19 +215,33 @@ impl UltronKernel {
             clock_skew_secs: 0,
         };
         let clock = Arc::new(SystemClock::new());
+        let mut forbidden_prefixes = cfg.forbidden_prefixes.clone();
         let keystone = Arc::new(match cfg.token_state_path.as_deref() {
-            Some(path) => Keystone::with_state_file(
-                registry,
-                keystone_config,
-                clock,
-                Path::new(path),
-            )
-            .map_err(|_| "persistent token state could not be opened or validated".to_string())?,
+            Some(path) => {
+                let state_path = Path::new(path);
+                let state_parent = state_path.parent()
+                    .ok_or_else(|| "token state path must name a file inside a private directory".to_string())?;
+                let canonical_parent = std::fs::canonicalize(state_parent)
+                    .map_err(|_| "token state directory must already exist and be canonical".to_string())?;
+                if canonical_parent.as_path() != state_parent {
+                    return Err("token state directory must be canonical and symlink-free".into());
+                }
+                // The journal, its lock file and compaction temps are private
+                // kernel state, never resources an agent tool may read/write.
+                forbidden_prefixes.push(canonical_parent.to_string_lossy().into_owned());
+                Keystone::with_state_file(
+                    registry,
+                    keystone_config,
+                    clock,
+                    state_path,
+                )
+                .map_err(|_| "persistent token state could not be opened or validated".to_string())?
+            }
             None => Keystone::new(registry, keystone_config, clock),
         });
         let policy = StratospherePolicy::with_workspace(cfg.workspace_roots.iter().cloned());
         let mandatory = MandatoryPolicy {
-            forbidden_prefixes: cfg.forbidden_prefixes.clone(),
+            forbidden_prefixes,
             allow_process_execution: cfg.allow_process_execution,
         };
         let aegis = Arc::new(
@@ -310,12 +326,17 @@ impl UltronKernel {
             return ULTRON_INVALID_ARGUMENT;
         };
         match CapabilityToken::from_wire(s) {
-            Ok(t) => {
-                match self.keystone.revoke_token(t.claims().token_id, t.claims().expires_at) {
+            Ok(token) => match self.keystone.verify(&token.to_bytes()) {
+                Ok(verified) => match self.keystone.revoke_token(
+                    verified.claims().token_id,
+                    verified.claims().expires_at,
+                ) {
                     Ok(()) => ULTRON_OK,
                     Err(_) => ULTRON_INTERNAL_ERROR,
-                }
-            }
+                },
+                Err(TokenError::StateUnavailable) => ULTRON_INTERNAL_ERROR,
+                Err(_) => ULTRON_DENIED,
+            },
             Err(_) => ULTRON_INVALID_ARGUMENT,
         }
     }
