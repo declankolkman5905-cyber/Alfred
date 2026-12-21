@@ -196,6 +196,14 @@ struct Reservation {
     settlement_uncertain: bool,
 }
 
+struct SpendPersistChange<'a> {
+    next_id: u64,
+    pending_add: Option<(u64, u64)>,
+    pending_remove: &'a [u64],
+    extra_spend: &'a [u64],
+    circuit_open: bool,
+}
+
 struct State {
     usage: Resources,
     reservations: HashMap<ReservationId, Reservation>,
@@ -295,11 +303,7 @@ impl Throttle {
         &self,
         st: &State,
         now_mono: u64,
-        next_id: u64,
-        pending_add: Option<(u64, u64)>,
-        pending_remove: &[u64],
-        extra_spend: &[u64],
-        circuit_open: bool,
+        change: SpendPersistChange<'_>,
     ) -> Result<(), ThrottleError> {
         let (Some(store), Some(wall_clock)) = (&self.spend_store, &self.wall_clock) else {
             return Ok(());
@@ -312,12 +316,12 @@ impl Throttle {
             .ok_or(ThrottleError::StateUnavailable)?;
         let effective_wall = wall_now.max(snapshot.high_water_secs);
 
-        let mut events = VecDeque::with_capacity(st.spend_events.len() + extra_spend.len());
+        let mut events = VecDeque::with_capacity(st.spend_events.len() + change.extra_spend.len());
         for (event_mono, amount) in &st.spend_events {
             let age_secs = now_mono.saturating_sub(*event_mono) / 1_000_000_000;
             events.push_back((effective_wall.saturating_sub(age_secs), *amount));
         }
-        for amount in extra_spend {
+        for amount in change.extra_spend {
             if *amount > 0 {
                 events.push_back((effective_wall, *amount));
             }
@@ -328,16 +332,16 @@ impl Throttle {
             .iter()
             .map(|(id, reservation)| (id.0, reservation.amounts.spend_micros))
             .collect();
-        for id in pending_remove {
+        for id in change.pending_remove {
             pending.remove(id);
         }
-        if let Some((id, amount)) = pending_add {
+        if let Some((id, amount)) = change.pending_add {
             pending.insert(id, amount);
         }
 
         snapshot.high_water_secs = effective_wall;
-        snapshot.next_reservation_id = next_id;
-        snapshot.circuit_open = circuit_open;
+        snapshot.next_reservation_id = change.next_id;
+        snapshot.circuit_open = change.circuit_open;
         snapshot.events = events;
         snapshot.pending = pending;
         store
@@ -468,11 +472,13 @@ impl Throttle {
         if let Err(error) = self.persist_spend_state(
             &st,
             now,
-            next_id,
-            Some((id.0, amounts.spend_micros)),
-            &[],
-            &[],
-            st.circuit_open,
+            SpendPersistChange {
+                next_id,
+                pending_add: Some((id.0, amounts.spend_micros)),
+                pending_remove: &[],
+                extra_spend: &[],
+                circuit_open: st.circuit_open,
+            },
         ) {
             st.circuit_open = true;
             return Err(error);
@@ -544,11 +550,13 @@ impl Throttle {
         if let Err(error) = self.persist_spend_state(
             &st,
             st.last_now,
-            st.next_id,
-            None,
-            &[id.0],
-            &[],
-            st.circuit_open,
+            SpendPersistChange {
+                next_id: st.next_id,
+                pending_add: None,
+                pending_remove: &[id.0],
+                extra_spend: &[],
+                circuit_open: st.circuit_open,
+            },
         ) {
             st.circuit_open = true;
             return Err(error);
@@ -585,11 +593,13 @@ impl Throttle {
         if let Err(error) = self.persist_spend_state(
             &st,
             now,
-            st.next_id,
-            None,
-            &[id.0],
-            &extra_spend,
-            circuit_open,
+            SpendPersistChange {
+                next_id: st.next_id,
+                pending_add: None,
+                pending_remove: &[id.0],
+                extra_spend: &extra_spend,
+                circuit_open,
+            },
         ) {
             // The durable pending reservation is deliberately retained. On
             // restart it will be charged and force owner review. Do not let a
@@ -613,7 +623,17 @@ impl Throttle {
     pub fn reset_circuit(&self) -> Result<(), ThrottleError> {
         let mut st = self.lock();
         let now = self.clock.now_nanos().max(st.last_now);
-        if let Err(error) = self.persist_spend_state(&st, now, st.next_id, None, &[], &[], false) {
+        if let Err(error) = self.persist_spend_state(
+            &st,
+            now,
+            SpendPersistChange {
+                next_id: st.next_id,
+                pending_add: None,
+                pending_remove: &[],
+                extra_spend: &[],
+                circuit_open: false,
+            },
+        ) {
             st.circuit_open = true;
             return Err(error);
         }
@@ -673,11 +693,13 @@ impl Throttle {
         if let Err(error) = self.persist_spend_state(
             &st,
             now,
-            st.next_id,
-            None,
-            &remove_ids,
-            &spend_to_charge,
-            circuit_open,
+            SpendPersistChange {
+                next_id: st.next_id,
+                pending_add: None,
+                pending_remove: &remove_ids,
+                extra_spend: &spend_to_charge,
+                circuit_open,
+            },
         ) {
             st.circuit_open = true;
             return Err(error);
