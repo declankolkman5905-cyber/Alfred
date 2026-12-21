@@ -244,7 +244,39 @@ the model again or proceed without one. Jarvis gets at most three challenges.
 
 ## 7. Making it sound like Jarvis
 
-ULTRON supplies the substance; the voice is Jarvis's. Good fits:
+ULTRON supplies the substance; the voice is Jarvis's. UltronKit also includes
+a SwiftUI `AssistantOrb` for the voice indicator. It matches the dark grid and
+luminous blue orb direction from the design reference; use its state to keep
+the visual synchronized with the actual audio lifecycle:
+
+```swift
+import SwiftUI
+import UltronKit
+
+struct AlfredVoiceIndicator: View {
+    let isListening: Bool
+    let isThinking: Bool
+    let isSpeaking: Bool
+
+    private var orbState: AssistantOrbState {
+        if isSpeaking { return .speaking }
+        if isThinking { return .thinking }
+        if isListening { return .listening }
+        return .idle
+    }
+
+    var body: some View {
+        AssistantOrb(state: orbState, diameter: 168)
+    }
+}
+```
+
+The orb honours the system Reduce Motion accessibility setting and exposes
+a state-specific accessibility label. The Jarvis app source is not part of
+this repository, so the app's existing voice screen still needs to place this
+view and drive it from its real listening, model and speech-synthesis states.
+
+Good voice and interaction fits:
 
 * Speak challenge text as advice, then the owner's options: "Before I do that:
   this deletes the only copy of your 2025 tax return. Shall I proceed?"
