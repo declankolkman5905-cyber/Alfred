@@ -1,0 +1,68 @@
+import XCTest
+@testable import Jarvis
+
+final class ActionConsentTests: XCTestCase {
+    func testOwnerOnlyActionSkipsOnlyTheAdditionalDeviceAuthentication() {
+        XCTAssertFalse(ActionGate.needsOwner(.ownerOnly))
+    }
+
+    func testOutsideContentRequiresDeviceOwnerAuthentication() {
+        XCTAssertTrue(ActionGate.needsOwner(.outsideContent))
+    }
+
+    func testMissingOriginRequiresDeviceOwnerAuthenticationAfterRestart() {
+        XCTAssertTrue(ActionGate.needsOwner(nil))
+    }
+
+    func testImageInputCountsAsOutsideContent() {
+        XCTAssertEqual(
+            ActionGate.origin(sawOutsideContent: false, sawImage: true),
+            .outsideContent
+        )
+    }
+
+    func testNativeActionApprovalPreviewDoesNotPretendToSendMessage() {
+        let action = PendingAction(
+            url: URL(string: "sms:+15551234567&body=Meet%20at%20six")!,
+            label: "Messages opens with the text ready; the user taps Send",
+            preview: "To: +15551234567\nMessage:\nMeet at six"
+        )
+
+        XCTAssertTrue(action.approvalMessage.contains("To: +15551234567"))
+        XCTAssertTrue(action.approvalMessage.contains("Meet at six"))
+        XCTAssertTrue(action.approvalMessage.contains("Nothing has been sent or run yet"))
+        XCTAssertTrue(action.approvalMessage.contains("you must still press Send"))
+    }
+
+    func testRestoredSMSActionRebuildsMessagePreview() {
+        // After a notification resume/restart the in-memory preview may be gone.
+        let action = PendingAction(
+            url: URL(string: "sms:+15551234567&body=Please%20call%20me")!,
+            label: "Messages opens with the text ready; the user taps Send"
+        )
+
+        XCTAssertTrue(action.approvalMessage.contains("To: +15551234567"))
+        XCTAssertTrue(action.approvalMessage.contains("Please call me"))
+    }
+
+    func testRestoredEmailActionRebuildsSubjectAndBodyPreview() {
+        let action = PendingAction(
+            url: URL(string: "mailto:hello@example.com?subject=Meeting&body=Please%20confirm")!,
+            label: "Mail opens with the email ready; the user taps Send"
+        )
+
+        XCTAssertTrue(action.approvalMessage.contains("hello@example.com"))
+        XCTAssertTrue(action.approvalMessage.contains("Meeting"))
+        XCTAssertTrue(action.approvalMessage.contains("Please confirm"))
+    }
+
+    func testOwnerConfirmationReasonNamesTheActionAndIsBounded() {
+        let reason = ActionGate.reason(
+            assistant: "Alfred",
+            label: "open a very long destination \(String(repeating: "x", count: 180))"
+        )
+
+        XCTAssertTrue(reason.hasPrefix("Alfred read outside content first. Confirm:"))
+        XCTAssertLessThanOrEqual(reason.count, 180)
+    }
+}
