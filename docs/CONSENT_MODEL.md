@@ -19,7 +19,7 @@ Reading private information is a separate operation from answering a general que
 
 The prompt should explain what Alfred wants to read and whether the result will be sent to the configured AI provider. A denial or unavailable consent UI fails closed. Screen access denied during a turn is not requested again through the fallback screen tool.
 
-The app's OS-level permissions (Contacts, Calendar, Reminders, Location, Photos, Camera, Microphone, Speech Recognition) remain separate. A user granting an iOS permission does not itself authorize Alfred to read that data for a particular request.
+The app's OS-level permissions (Contacts, Calendar, Reminders, Location, Photos, Camera, Microphone, Speech Recognition) remain separate. A user granting an iOS permission does not itself authorize Alfred to read that data for a particular request. Parent assistant turns and nested custom agents share a single consent session, so a granted/denied read scope and the one-action budget cannot be reset by handing work to an agent.
 
 ### 2. Prepare
 
