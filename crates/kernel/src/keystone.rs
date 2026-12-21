@@ -1270,7 +1270,8 @@ mod tests {
     }
 
     fn private_state_path(dir: &tempfile::TempDir) -> PathBuf {
-        let state_dir = dir.path().join("ULTRON");
+        let canonical_root = dir.path().canonicalize().unwrap();
+        let state_dir = canonical_root.join("ULTRON");
         std::fs::create_dir(&state_dir).unwrap();
         std::fs::set_permissions(
             &state_dir,
@@ -1480,12 +1481,13 @@ mod tests {
     #[test]
     fn persistent_state_rejects_a_public_parent_directory() {
         let dir = tempfile::tempdir().unwrap();
+        let canonical_root = dir.path().canonicalize().unwrap();
         std::fs::set_permissions(
-            dir.path(),
+            &canonical_root,
             std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
-        let path = dir.path().join("token-state.bin");
+        let path = canonical_root.join("token-state.bin");
         let owner = OwnerSigningKey::generate().unwrap();
         let mut registry = KeyRegistry::new();
         registry.trust(&owner.public_key()).unwrap();
