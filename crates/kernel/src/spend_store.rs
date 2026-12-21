@@ -508,11 +508,8 @@ mod tests {
         let path = private_path(&dir);
         let (store, snapshot) = SpendStore::open(&path, 10_000, 1_000_000).unwrap();
         std::fs::write(&path, b"corrupted by another writer").unwrap();
-        std::fs::set_permissions(
-            &path,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
-        .unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         assert!(store.commit(snapshot).is_err());
         assert_eq!(
             std::fs::read(&path).unwrap(),
