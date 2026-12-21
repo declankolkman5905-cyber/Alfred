@@ -7,16 +7,43 @@
 //! review. This avoids trusting wall-clock jumps to erase a spend window.
 
 use rustix::fs::{flock, FlockOperation, OFlags};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 const MAGIC: &[u8; 16] = b"ULTRON-SPEND-V1\0";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 200_000;
+
+static LOCAL_OPEN_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+struct LocalPathLock(PathBuf);
+
+impl LocalPathLock {
+    fn acquire(path: PathBuf) -> std::io::Result<Self> {
+        let paths = LOCAL_OPEN_PATHS.get_or_init(|| Mutex::new(HashSet::new()));
+        let mut paths = paths
+            .lock()
+            .map_err(|_| other("local spend-state lock poisoned"))?;
+        if !paths.insert(path.clone()) {
+            return Err(permission("spend state already has a live instance in this process"));
+        }
+        Ok(Self(path))
+    }
+}
+
+impl Drop for LocalPathLock {
+    fn drop(&mut self) {
+        if let Some(paths) = LOCAL_OPEN_PATHS.get() {
+            if let Ok(mut paths) = paths.lock() {
+                paths.remove(&self.0);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpendSnapshot {
@@ -47,6 +74,7 @@ pub(crate) struct SpendStore {
     state: Mutex<SpendSnapshot>,
     // Kept open to retain the exclusive lock until this store is dropped.
     _lock: File,
+    _local_path_lock: LocalPathLock,
 }
 
 impl SpendStore {
@@ -72,6 +100,8 @@ impl SpendStore {
         }
 
         let name = path.file_name().ok_or_else(|| invalid("spend state path has no filename"))?;
+        let canonical_path = parent.join(name);
+        let local_path_lock = LocalPathLock::acquire(canonical_path.clone())?;
         let lock_path = parent.join(format!(".{}.lock", name.to_string_lossy()));
         let lock = OpenOptions::new()
             .read(true)
@@ -85,9 +115,10 @@ impl SpendStore {
             .map_err(|_| permission("spend state is already in use or cannot be locked"))?;
 
         let store = Self {
-            path: path.to_path_buf(),
+            path: canonical_path,
             state: Mutex::new(SpendSnapshot::default()),
             _lock: lock,
+            _local_path_lock: local_path_lock,
         };
 
         let journal_existed = match std::fs::symlink_metadata(&store.path) {
