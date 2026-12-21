@@ -304,3 +304,54 @@ Recorded on 2026-12-20:
   and `build/` (both ignored by git).
 * A repository-local git identity (no global git settings were changed).
 * Temporary files used for checks were deleted.
+
+## 7. Follow-up security implementation (2026-12-21)
+
+Work is being carried on the separate branch
+`security/durable-token-state`, based on
+`feature/ultron-4.1-audit-installation`. The original `main` branch has not
+been changed. This section records code added after the audit above; it does
+not retroactively change the earlier test results.
+
+Implemented in the follow-up branch:
+
+* Optional `token_state_path` configuration is wired through the Rust FFI and
+  Swift `KernelConfiguration`. Existing callers that omit it retain the
+  previous in-memory behavior for compatibility.
+* Persistent mode uses a versioned append-only journal containing only token
+  IDs, expiry times and the wall-clock high-water mark. Records have CRC32
+  checksums; the journal is size-bounded and compacted through a synced
+  temporary file and atomic rename.
+* Separate `flock` coordination serializes independent kernel instances
+  sharing a journal. Files are created with mode `0600`; the parent must be a
+  canonical, symlink-free private directory with mode `0700`. Corrupt state,
+  unexpected file types, unsafe permissions and I/O errors fail closed.
+* The state directory is automatically added to mandatory forbidden paths,
+  so built-in agent file tools cannot read or change replay history.
+* FFI token revocation now verifies the token signature, trusted issuer and
+  validity window before persisting the revocation.
+* Rust and Swift regression tests were added for restart replay, restart
+  revocation, persisted clock high-water, independent kernels sharing state,
+  corrupt journals, unsafe directory permissions, and tool access to the
+  journal. **These new tests have not yet been run in this environment.**
+
+Operational notes and remaining work:
+
+* The iPhone integration example now creates a dedicated Application Support
+  directory with private permissions, first-unlock file protection and backup
+  exclusion, then configures `tokenStatePath`. The actual Jarvis app source
+  is still not available in this repository, so its production initializer
+  cannot be changed here.
+* Persistent behavior is opt-in. Production iPhone code must configure the
+  path and must treat initialization failure as fatal; it must not fall back
+  silently to in-memory state.
+* Throttle spend events and circuit-breaker state remain in memory and reset
+  when the app launches. A durable spend ledger with conservative handling of
+  wall-clock changes is a separate recommended hardening task.
+* CI, Xcode/iOS compilation, and an on-device test have not been run as part
+  of this follow-up. Do not call the changes production-verified until those
+  gates have passed.
+* Keep the frozen FILE/NETWORK/PROCESS token encoding and scope unchanged.
+  Phone actions, desktop input and phone-to-Mac handoff remain outside this
+  change and still require separate owner approval.
+
