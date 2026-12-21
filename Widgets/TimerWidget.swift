@@ -2,6 +2,8 @@ import SwiftUI
 import WidgetKit
 import ActivityKit
 
+#if !targetEnvironment(macCatalyst)
+
 /// Counts down to the end date; shows "Done" once the activity is stale.
 private struct Countdown: View {
     let end: Date
@@ -55,3 +57,5 @@ struct TimerLiveActivity: Widget {
         }
     }
 }
+
+#endif
