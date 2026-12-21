@@ -130,7 +130,11 @@ public final class UltronKernel: @unchecked Sendable {
     /// Revokes a token before it expires.
     public func revoke(token: String) throws {
         let t = Data(token.utf8)
-        _ = try check(withBytes(t) { ultron_revoke_token(handle, $0, $1) }, Data())
+        let code = withBytes(t) { ultron_revoke_token(handle, $0, $1) }
+        if code == ULTRON_DENIED {
+            throw UltronError.denied(reason: "token_invalid_or_untrusted")
+        }
+        _ = try check(code, Data())
     }
 }
 
