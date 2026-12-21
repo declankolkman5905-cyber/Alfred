@@ -83,7 +83,7 @@ final class Assistant: ObservableObject {
 
     init() {
         voice.onWake = { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.consentPrompt == nil else { return }   // an open sheet keeps its phase
             // Never greet over speech (phase is still .speaking then) or during a pilot run.
             self.greetNext = self.settings.teaGreeting && !self.pilotActive && self.phase != .speaking && self.voice.wakeWord == "alfred"
             self.phase = .heard
@@ -213,6 +213,7 @@ final class Assistant: ObservableObject {
     private func heardCommand(_ text: String) {
         guard !pilotActive else { return }
         if let ask = voiceAnswer { heardAnswer(text, ask); return }
+        if let prompt = consentPrompt { heardOverSheet(text, prompt.id); return }
         promptedOnce = false
         addLog("you", text)
         let photo = takePendingPhoto()
@@ -320,6 +321,7 @@ final class Assistant: ObservableObject {
     private func heardNothing() {
         guard !pilotActive else { return }
         if let ask = voiceAnswer { heardAnswer("", ask); return }
+        if let prompt = consentPrompt { heardOverSheet("", prompt.id); return }
         if takeGreeting() {
             promptedOnce = true  // a second silence ends the turn instead of asking again
             speakTea { [weak self] in self?.giveAgenda() }
@@ -695,12 +697,35 @@ final class Assistant: ObservableObject {
         // Still unclear: the sheet waits for a tap.
     }
 
+    /// Heard while a sheet is up that Alfred is not asking about: only a clear "no" counts, all else is ignored.
+    private func heardOverSheet(_ text: String, _ id: UUID) {
+        greetNext = false
+        promptedOnce = false
+        voice.resume()
+        guard Self.spokenAnswer(text) == false else { return }
+        addLog("you", text)
+        resolveConsent(false, requestID: id)
+    }
+
+    /// A call, Siri or an alarm cut the question or its answer off: the sheet stays up for a tap.
+    func voiceInterrupted() {
+        guard voiceAnswer != nil else { return }
+        voiceAnswer = nil
+        voice.hush()
+    }
+
     /// True or false only when the whole utterance is a clear yes or no; anything else is nil.
     static func spokenAnswer(_ text: String) -> Bool? {
-        let words = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
-            .split { !$0.isLetter && $0 != "'" }
-            .filter { !["alfred", "please", "master"].contains($0) }
-            .joined(separator: " ")
+        func plain(_ s: String) -> String {
+            s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").split { !$0.isLetter && $0 != "'" }.joined(separator: " ")
+        }
+        // Longest first, so "hey alfred" goes whole; a wake word may be several words.
+        let ignored = (["alfred", "jarvis", "ultron", "please", "master"] + shared.voice.variants().keys).map(plain).sorted { $0.count > $1.count }
+        var words = " \(plain(text)) "
+        for w in ignored where !w.isEmpty {
+            while let r = words.range(of: " \(w) ") { words.replaceSubrange(r, with: " ") }
+        }
+        words = words.trimmingCharacters(in: .whitespaces)
         if ["yes", "approve", "approved", "yes approve", "go ahead", "yes go ahead", "do it", "yes do it"].contains(words) { return true }
         if ["no", "stop", "cancel", "no thanks", "no thank you", "don't", "no don't", "do not", "never mind", "nevermind", "decline", "deny"].contains(words) { return false }
         return nil

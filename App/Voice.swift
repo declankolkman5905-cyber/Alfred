@@ -105,6 +105,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         stopCloud()
         engine.stop()
         isRunning = false
+        level = 0
         mode = .off
         // A pilot run's keep-alive engine still needs the session active.
         if keepAliveEngine == nil {
@@ -215,7 +216,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         while i < n { sum += ch[i] * ch[i]; i += 4 }
         let rms = sqrt(sum / Float(max(1, n / 4)))
         let lvl = min(1, rms * 14)
-        DispatchQueue.main.async { self.level = self.level * 0.5 + lvl * 0.5 }
+        DispatchQueue.main.async { self.level = self.isRunning ? self.level * 0.5 + lvl * 0.5 : 0 }   // may land just after stop()
     }
 
     private func startTask() {
@@ -280,7 +281,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
                     return
                 }
             case .command:
-                if let end = wakeMatchEnd(text) { wakeOffset = end }
+                wakeOffset = commandStart(text, from: wakeOffset)
                 commandText = after(text, wakeOffset)
                 armSilence(commandText.isEmpty ? 2.5 : 1.4)
             default:
@@ -301,7 +302,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     /// Every spoken form we accept, mapped to the wake word it stands for.
-    private func variants() -> [String: String] {
+    func variants() -> [String: String] {
         let aliases: [String: [String]] = ["alfred": ["alfredo", "elfred", "alfrid"], "jarvis": ["jervis", "jarvas", "jarves"],
                                            "ultron": ["altron", "ultran", "ultra on", "all tron"]]
         var out: [String: String] = [:]
@@ -313,20 +314,25 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     /// Where the last spoken wake word ends (UTF-16 offset) and which wake word it was, if any.
-    private func wakeMatch(_ text: String) -> (end: Int, word: String)? {
+    private func wakeMatch(_ text: String) -> (start: Int, end: Int, word: String)? {
         let lower = text.lowercased()
         let ns = lower as NSString
-        var best: (end: Int, word: String)?
+        var best: (start: Int, end: Int, word: String)?
         for (spoken, word) in variants().sorted(by: { $0.key < $1.key }) {
             guard let re = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: spoken) + "\\b"),
                   let m = re.matches(in: lower, range: NSRange(location: 0, length: ns.length)).last else { continue }
             let end = m.range.location + m.range.length
-            if best == nil || end > best!.end { best = (end, word) }
+            if best == nil || end > best!.end { best = (m.range.location, end, word) }
         }
         return best
     }
 
-    private func wakeMatchEnd(_ text: String) -> Int? { wakeMatch(text)?.end }
+    /// Where the command starts: a name starts it over, unless it only ends what was said ("Yes, Alfred").
+    func commandStart(_ text: String, from offset: Int) -> Int {
+        guard let m = wakeMatch(text) else { return offset }
+        let before = after((text as NSString).substring(to: m.start), offset)
+        return before.isEmpty || !after(text, m.end).isEmpty ? m.end : offset
+    }
 
     private func armSilence(_ t: TimeInterval) {
         silenceTimer?.invalidate()
@@ -574,6 +580,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         DispatchQueue.main.async {
             if type == .began {
+                MainActor.assumeIsolated { Assistant.shared.voiceInterrupted() }
                 self.stopTask()
                 self.stopCloud()
                 self.abandonSpeech()
@@ -584,6 +591,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
     @objc private func mediaReset(_ n: Notification) {
         DispatchQueue.main.async {
+            MainActor.assumeIsolated { Assistant.shared.voiceInterrupted() }
             self.stopCloud()
             self.abandonSpeech()
             self.engine = AVAudioEngine()
