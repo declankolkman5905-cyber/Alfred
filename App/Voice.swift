@@ -566,11 +566,15 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         DispatchQueue.main.async {
             if type == .began {
+                Task { @MainActor in Assistant.shared.audioInterrupted() }
                 self.stopTask()
                 self.stopCloud()
                 self.abandonSpeech()
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.restartEngine() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    self.restartEngine()
+                    Task { @MainActor in Assistant.shared.audioInterruptionEnded() }
+                }
             }
         }
     }
