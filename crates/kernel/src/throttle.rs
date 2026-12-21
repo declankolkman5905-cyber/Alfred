@@ -903,6 +903,7 @@ mod tests {
                 },
             )
             .unwrap();
+        let original_journal = fs::read(&path).unwrap();
 
         // Simulate a journal entry that cannot be atomically replaced after
         // the external request may already have been billed.
@@ -918,6 +919,9 @@ mod tests {
         );
 
         fs::remove_dir(&path).unwrap();
+        fs::write(&path, original_journal).unwrap();
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         t.settle(&lease, reservation, 150_000).unwrap();
         let usage = t.usage();
         assert_eq!(usage.window_spend_micros, 150_000);
