@@ -171,6 +171,15 @@ struct SettingsView: View {
                 SpendingSection()
 
                 Section {
+                    Toggle("Include memories and recent chats in AI requests", isOn: $s.shareContextWithAI)
+                        .accessibilityHint("When enabled, Alfred may send saved memories and recent conversation turns to your configured AI provider with each request.")
+                } header: {
+                    Text("Privacy & consent")
+                } footer: {
+                    Text("Off by default. When enabled, saved facts and recent conversation turns may be sent to your configured AI provider to personalise replies. Sensitive tool reads, such as the screen, contacts, calendar and clipboard, still require separate approval.")
+                }
+
+                Section {
                     Picker("Looking at the screen", selection: $s.screenMode) {
                         Text("When you mention it").tag("auto")
                         Text("Every request").tag("always")
