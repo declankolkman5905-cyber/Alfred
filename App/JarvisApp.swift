@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         Assistant.shared.boot()
         UltronHost.shared.start()
+        Task { @MainActor in ArrivalBriefManager.shared.setup() }
         return true
     }
 }

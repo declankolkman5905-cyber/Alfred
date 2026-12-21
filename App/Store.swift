@@ -107,6 +107,11 @@ final class Settings: ObservableObject {
     @Published var newsTopics: String { didSet { Self.d.set(newsTopics, forKey: "newsTopics") } }
     @Published var briefingOn: Bool { didSet { Self.d.set(briefingOn, forKey: "briefingOn") } }
     @Published var briefingHour: Int { didSet { Self.d.set(briefingHour, forKey: "briefingHour") } }
+    /// Arrival brief: opt-in, off by default. The home point stays on this phone (never sent to the model or logged).
+    @Published var arrivalBriefOn: Bool { didSet { Self.d.set(arrivalBriefOn, forKey: "arrivalBriefOn") } }
+    @Published var hasHomeLocation: Bool { didSet { Self.d.set(hasHomeLocation, forKey: "hasHomeLocation") } }
+    @Published var homeLat: Double { didSet { Self.d.set(homeLat, forKey: "homeLat") } }
+    @Published var homeLon: Double { didSet { Self.d.set(homeLon, forKey: "homeLon") } }
     @Published var language: String { didSet { Self.d.set(language, forKey: "language") } }
     @Published var helpers: [Helper] { didSet { Self.d.set(try? JSONEncoder().encode(helpers), forKey: "helpers") } }
 
@@ -138,6 +143,10 @@ final class Settings: ObservableObject {
         newsTopics = d.string(forKey: "newsTopics") ?? ""
         briefingOn = d.object(forKey: "briefingOn") as? Bool ?? false
         briefingHour = d.object(forKey: "briefingHour") as? Int ?? 7
+        arrivalBriefOn = d.object(forKey: "arrivalBriefOn") as? Bool ?? false
+        hasHomeLocation = d.object(forKey: "hasHomeLocation") as? Bool ?? false
+        homeLat = d.object(forKey: "homeLat") as? Double ?? 0
+        homeLon = d.object(forKey: "homeLon") as? Double ?? 0
         language = d.string(forKey: "language") ?? "en-US"
         if let data = d.data(forKey: "helpers"), let h = try? JSONDecoder().decode([Helper].self, from: data) { helpers = h } else { helpers = [] }
     }

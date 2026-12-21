@@ -39,7 +39,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, location]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
@@ -55,6 +55,7 @@ targets:
         NSRemindersUsageDescription: "Alfred can read and add reminders when you ask."
         NSContactsUsageDescription: "Alfred looks up people you ask it to text, call or email."
         NSLocationWhenInUseUsageDescription: "Alfred uses your location for weather and directions."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Alfred notices when you arrive home so he can welcome you and offer your evening agenda. Your home point stays on this iPhone."
         NSPhotoLibraryUsageDescription: "Alfred can look at your latest screenshot when you ask."
         NSCameraUsageDescription: "Alfred can look through the camera when you ask."
         NSFaceIDUsageDescription: "Alfred uses Face ID so only you can approve risky actions and reset spending."

@@ -20,17 +20,35 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyKilometer
     }
     func requestPermission() { manager.requestWhenInUseAuthorization() }
+    func requestAlwaysPermission() { manager.requestAlwaysAuthorization() }
+    var authorization: CLAuthorizationStatus { manager.authorizationStatus }
+
+    /// A fresh, best-accuracy fix for choosing a place (never the cached kilometre-level one).
+    /// Nil when location is off or unanswered yet; the caller still checks the accuracy.
+    func preciseFix() async -> CLLocation? {
+        let status = manager.authorizationStatus
+        if status == .notDetermined { manager.requestWhenInUseAuthorization(); return nil }
+        if status == .denied || status == .restricted { return nil }
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        let fix = await awaitFix(timeout: 15, askWhenInUse: false)
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+        return fix
+    }
 
     func current() async -> CLLocation? {
         let status = manager.authorizationStatus
         if status == .denied || status == .restricted { return nil }
         if let l = manager.location, Date().timeIntervalSince(l.timestamp) < 600 { return l }
-        return await withCheckedContinuation { cont in
+        return await awaitFix(timeout: 10, askWhenInUse: status == .notDetermined)
+    }
+    /// One requestLocation round trip, resolved by the delegate or by the timeout.
+    private func awaitFix(timeout: TimeInterval, askWhenInUse: Bool) async -> CLLocation? {
+        await withCheckedContinuation { cont in
             DispatchQueue.main.async {
                 self.waiters.append(cont)
-                if status == .notDetermined { self.manager.requestWhenInUseAuthorization() }
+                if askWhenInUse { self.manager.requestWhenInUseAuthorization() }
                 self.manager.requestLocation()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self.finish(nil) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { self.finish(nil) }
             }
         }
     }
@@ -43,6 +61,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         DispatchQueue.main.async { self.finish(nil) }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        DispatchQueue.main.async { Task { @MainActor in ArrivalBriefManager.shared.authorizationChanged() } }
     }
     func label(for l: CLLocation) async -> String {
         guard let p = try? await CLGeocoder().reverseGeocodeLocation(l).first else { return "" }
