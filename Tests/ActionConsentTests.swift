@@ -114,4 +114,36 @@ final class ActionConsentTests: XCTestCase {
         XCTAssertTrue(reason.hasPrefix("Alfred used saved or external context. Confirm:"))
         XCTAssertLessThanOrEqual(reason.count, 180)
     }
+
+    func testContactActionsNeedAnAffirmativeCurrentRequest() {
+        XCTAssertTrue(ToolAuthorization.contactActionAllowed("Please text Alex that I am running late."))
+        XCTAssertTrue(ToolAuthorization.contactActionAllowed("Email Morgan the document."))
+        XCTAssertFalse(ToolAuthorization.contactActionAllowed("What did Alex say about texting me?"))
+        XCTAssertFalse(ToolAuthorization.contactActionAllowed("Don't call Alex."))
+        XCTAssertFalse(ToolAuthorization.contactActionAllowed("Thanks for the reminder about Alex."))
+    }
+
+    func testShortcutRequiresConfiguredNameAndExplicitRunVerb() {
+        let configured = ["Focus Mode", "Evening Routine"]
+        XCTAssertTrue(ToolAuthorization.shortcutActionAllowed(
+            "Focus Mode", request: "Run Focus Mode.", configuredNames: configured
+        ))
+        XCTAssertFalse(ToolAuthorization.shortcutActionAllowed(
+            "Focus Mode", request: "I have a Focus Mode shortcut.", configuredNames: configured
+        ))
+        XCTAssertFalse(ToolAuthorization.shortcutActionAllowed(
+            "Focus Mode", request: "Do not run Focus Mode.", configuredNames: configured
+        ))
+        XCTAssertFalse(ToolAuthorization.shortcutActionAllowed(
+            "Unknown", request: "Run Unknown.", configuredNames: configured
+        ))
+    }
+
+    func testClipboardReadRequiresAnExplicitCurrentRequest() {
+        XCTAssertTrue(ToolAuthorization.clipboardReadAllowed("Read my clipboard."))
+        XCTAssertTrue(ToolAuthorization.clipboardReadAllowed("Show me what is on the pasteboard."))
+        XCTAssertFalse(ToolAuthorization.clipboardReadAllowed("What should I copy to my clipboard?"))
+        XCTAssertFalse(ToolAuthorization.clipboardReadAllowed("Summarise this screenshot."))
+    }
+
 }
