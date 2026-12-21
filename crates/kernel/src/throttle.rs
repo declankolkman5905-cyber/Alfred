@@ -876,6 +876,52 @@ mod tests {
     }
 
     #[test]
+    fn uncertain_settlement_cannot_be_released_as_a_refund() {
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_spend_path(&dir);
+        let clock = ManualClock::new(1_000, 0);
+        let t = Throttle::with_spend_state(
+            limits(),
+            Arc::new(clock.clone()),
+            Arc::new(clock),
+            &path,
+        )
+        .unwrap();
+        let lease = t.register_agent("jarvis");
+        let reservation = t
+            .reserve(
+                &lease,
+                1,
+                Resources {
+                    spend_micros: 200_000,
+                    ..Resources::default()
+                },
+            )
+            .unwrap();
+
+        // Simulate a journal entry that cannot be atomically replaced after
+        // the external request may already have been billed.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(
+            t.settle(&lease, reservation, 150_000),
+            Err(ThrottleError::StateUnavailable)
+        );
+        assert_eq!(
+            t.release(&lease, reservation),
+            Err(ThrottleError::SettlementUncertain)
+        );
+
+        fs::remove_dir(&path).unwrap();
+        t.settle(&lease, reservation, 150_000).unwrap();
+        let usage = t.usage();
+        assert_eq!(usage.window_spend_micros, 150_000);
+        assert!(usage.circuit_open);
+    }
+
+    #[test]
     fn durable_reservation_identifiers_are_not_reused_after_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = private_spend_path(&dir);
