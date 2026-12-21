@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +35,9 @@ struct Limits {
     max_agent_slots: u64,
     max_spend_micros: u64,
     spend_window_secs: u64,
+    /// Optional absolute path for durable spend and circuit-breaker state.
+    #[serde(default)]
+    spend_state_path: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -77,6 +81,7 @@ fn refusal(e: ThrottleError) -> Reply {
         | ThrottleError::AgentSlotsExhausted
         | ThrottleError::SpendExhausted
         | ThrottleError::CircuitOpen => ULTRON_LIMIT_EXCEEDED,
+        ThrottleError::StateUnavailable => ULTRON_INTERNAL_ERROR,
         _ => ULTRON_DENIED,
     };
     text(code, e.code())
@@ -113,8 +118,19 @@ impl UltronThrottle {
             max_spend_micros: l.max_spend_micros,
             spend_window_nanos: window,
         };
+        let clock = Arc::new(SystemClock::new());
+        let throttle = match l.spend_state_path.as_deref() {
+            Some(path) => Throttle::with_spend_state(
+                limits,
+                clock.clone(),
+                clock.clone(),
+                Path::new(path),
+            )
+            .map_err(|_| "persistent spend state could not be opened or validated".to_string())?,
+            None => Throttle::new(limits, clock),
+        };
         Ok(Self {
-            throttle: Throttle::new(limits, Arc::new(SystemClock::new())),
+            throttle,
             leases: Mutex::new(HashMap::new()),
             next_lease: AtomicU64::new(1),
         })
@@ -246,8 +262,11 @@ impl UltronThrottle {
     }
 
     /// Owner action: closes the circuit breaker after reviewing an overspend.
-    pub fn reset_circuit(&self) {
-        self.throttle.reset_circuit();
+    pub fn reset_circuit(&self) -> i32 {
+        match self.throttle.reset_circuit() {
+            Ok(()) => ULTRON_OK,
+            Err(_) => ULTRON_INTERNAL_ERROR,
+        }
     }
 }
 
@@ -480,7 +499,6 @@ pub unsafe extern "C" fn ultron_throttle_reset_circuit(throttle: *const UltronTh
         let Some(t) = (unsafe { throttle.as_ref() }) else {
             return ULTRON_INVALID_ARGUMENT;
         };
-        t.reset_circuit();
-        ULTRON_OK
+        t.reset_circuit()
     })
 }
