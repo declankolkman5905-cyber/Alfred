@@ -131,7 +131,7 @@ enum Tools {
             return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to turn on screen sharing in Jarvis, or take a screenshot and ask again."
         case "remember": return MemoryStore.shared.remember(s(a, "fact"))
         case "forget": return MemoryStore.shared.forget(s(a, "about"))
-        case "search_memory": return MemoryStore.shared.search(s(a, "query"))
+        case "search_memory": return untrusted("long-term memory search", MemoryStore.shared.search(s(a, "query")))
         case "save_note": return MemoryStore.shared.saveNote(s(a, "text"))
         case "web_search": return untrusted("web search", await Web.search(s(a, "query")))
         case "get_news": return untrusted("news", await Web.news(s(a, "topic")))
