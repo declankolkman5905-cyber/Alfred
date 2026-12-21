@@ -9,18 +9,22 @@ public struct ThrottleLimits: Codable, Sendable {
     /// Spend allowed per rolling window, in millionths of a dollar.
     public var maxSpendMicros: UInt64
     public var spendWindowSecs: UInt64
+    /// Optional canonical file path for spend history that survives app restarts.
+    /// The parent directory must already exist with mode 0700.
+    public var spendStatePath: String?
 
     public init(maxContextTokens: UInt64, maxVramMb: UInt64 = 0, maxAgentSlots: UInt64,
-                maxSpendMicros: UInt64, spendWindowSecs: UInt64) {
+                maxSpendMicros: UInt64, spendWindowSecs: UInt64, spendStatePath: String? = nil) {
         self.maxContextTokens = maxContextTokens; self.maxVramMb = maxVramMb
         self.maxAgentSlots = maxAgentSlots; self.maxSpendMicros = maxSpendMicros
         self.spendWindowSecs = spendWindowSecs
+        self.spendStatePath = spendStatePath
     }
 
     enum CodingKeys: String, CodingKey {
         case maxContextTokens = "max_context_tokens", maxVramMb = "max_vram_mb"
         case maxAgentSlots = "max_agent_slots", maxSpendMicros = "max_spend_micros"
-        case spendWindowSecs = "spend_window_secs"
+        case spendWindowSecs = "spend_window_secs", spendStatePath = "spend_state_path"
     }
 }
 
@@ -64,7 +68,8 @@ private let encoder = JSONEncoder()
 /// Hard limits for model calls: reserve before a call, settle with the
 /// real cost after it. Spending more than reserved, or past the window
 /// limit, opens a circuit breaker that only the owner can reset.
-/// State is in memory: the spend window starts empty when the app launches.
+/// Set ThrottleLimits.spendStatePath to persist spend and breaker state across
+/// restarts. Without it, the spend window starts empty on each launch.
 public final class UltronThrottle: @unchecked Sendable {
     private let handle: OpaquePointer
 
