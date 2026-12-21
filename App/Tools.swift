@@ -37,7 +37,8 @@ struct PendingAction {
             let recipient = url.path.removingPercentEncoding ?? url.path
             return "To: \(recipient)\nSubject: \(query("subject") ?? "")\n\n\(query("body") ?? "")"
         case "tel", "facetime", "facetime-audio":
-            return "Call type: \(scheme)\nNumber or address: \(url.path.isEmpty ? url.resourceSpecifier ?? "" : url.path)"
+            let target = url.path.isEmpty ? String(raw.dropFirst(scheme.count + 1)) : url.path
+            return "Call type: \(scheme)\nNumber or address: \(target)"
         case "shortcuts":
             return "Shortcut: \(query("name") ?? "Unknown")\nInput: \(query("text") ?? "")"
         case "https", "http":
