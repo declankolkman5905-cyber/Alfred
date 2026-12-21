@@ -1027,7 +1027,7 @@ mod tests {
         let untrusted_seed = untrusted.export_seed();
         let config = json!({
             "workspace_roots": ["/w"],
-            "trusted_owner_keys": [hex::encode(trusted.public_key())]
+            "trusted_owner_keys": [hex::encode(&trusted.public_key())]
         });
         let kernel = UltronKernel::from_config_json(config.to_string().as_bytes()).unwrap();
         let now = SystemTime::now()
@@ -1046,11 +1046,11 @@ mod tests {
 
         let forged = issue_token(&untrusted_seed, request_bytes.as_bytes());
         assert_eq!(forged.0, ULTRON_OK);
-        assert_eq!(kernel.revoke(forged.1.as_bytes()), ULTRON_DENIED);
+        assert_eq!(kernel.revoke(&forged.1), ULTRON_DENIED);
 
         let valid = issue_token(&trusted_seed, request_bytes.as_bytes());
         assert_eq!(valid.0, ULTRON_OK);
-        assert_eq!(kernel.revoke(valid.1.as_bytes()), ULTRON_OK);
+        assert_eq!(kernel.revoke(&valid.1), ULTRON_OK);
     }
 
     #[test]
