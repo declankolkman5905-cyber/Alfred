@@ -12,6 +12,8 @@ struct PendingAction {
     let label: String
     /// Set when the turn ends; nil (unmarked) makes ActionGate ask the owner.
     var origin: ActionOrigin? = nil
+    /// The tool that queued it; its final outcome goes in the action log when it opens or is declined.
+    var tool = "open_url"
 }
 
 final class ToolEnv {
@@ -22,7 +24,14 @@ final class ToolEnv {
     var actions: [PendingAction] = []
     /// An untrusted tool result reached the model this turn, so its actions wait for the owner.
     var sawOutsideContent = false
+    /// Set by `fail` when a tool refuses; read by `Tools.run` for the action log.
+    var failureCode: String?
     init(userText: String) { self.userText = userText }
+    /// Marks the call as refused with a fixed log code and hands back the sentence for the model.
+    func fail(_ code: String, _ message: String) -> String {
+        failureCode = code
+        return message
+    }
 }
 
 private func obj(_ props: [String: [String: Any]] = [:], _ req: [String] = []) -> [String: Any] { ["type": "object", "properties": props, "required": req] }
@@ -105,8 +114,8 @@ enum Tools {
         return nil
     }
     static func queue(_ env: ToolEnv, _ link: String, _ label: String) -> String {
-        guard let url = URL(string: link) else { return "Couldn't build that link." }
-        if !env.actions.isEmpty { return "Not done: only one phone action can happen per request and one is already queued. Offer to do this next." }
+        guard let url = URL(string: link) else { return env.fail("bad_input", "Couldn't build that link.") }
+        if !env.actions.isEmpty { return env.fail("one_action_only", "Not done: only one phone action can happen per request and one is already queued. Offer to do this next.") }
         env.actions.append(PendingAction(url: url, label: label))
         return "Queued: \(label). It happens right after you finish speaking, so describe it as about to happen."
     }
@@ -135,13 +144,40 @@ enum Tools {
         return nil
     }
 
+    /// Tools that act on the owner's behalf or on the phone: these, and only these, are logged here.
+    /// A queued phone action is logged later, where it opens or is declined (Assistant.open), so
+    /// each one gets a single line with its real outcome.
+    private static let loggedTools: Set<String> = [
+        "send_message", "send_email", "call", "open_app", "open_url", "directions", "play_music",
+        "run_shortcut", "set_timer", "set_alarm", "start_pilot", "create_reminder", "create_event"
+    ]
+
     static func run(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
+        env.failureCode = nil
+        let queuedBefore = env.actions.count
+        let result = await dispatch(name, a, env: env)
+        if env.actions.count > queuedBefore {
+            // Queued: the owner's phone opens it after the turn. Remember which tool it was.
+            env.actions[env.actions.count - 1].tool = name
+        } else if loggedTools.contains(name) {
+            let failed = env.failureCode ?? (isServiceFailure(result) ? "save_failed" : nil)
+            ActionLogStore.shared.record(tool: name, outcome: failed == nil ? .done : .failed, code: failed ?? "ok")
+        }
+        return result
+    }
+
+    /// The calendar and reminder helpers say what went wrong in a sentence; these are theirs.
+    private static func isServiceFailure(_ r: String) -> Bool {
+        r == CalendarService.noAccess || r.hasPrefix("Couldn't")
+    }
+
+    private static func dispatch(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
         let settings = Settings.shared
         // Safety: only contact people when the user actually asked to.
         if ["send_message", "send_email", "call"].contains(name) {
             let asked = ([env.userText] + MemoryStore.shared.sessionTurns(max: 2).map { $0.u }).joined(separator: " ")
             if asked.range(of: "\\b(text|message|msg|sms|imessage|whatsapp|email|e-mail|mail|call|phone|ring|facetime|tell|send|reply|respond|know)\\b", options: [.regularExpression, .caseInsensitive]) == nil {
-                return "Not done: the user didn't ask to contact anyone. Only message, email or call people when the user explicitly asks."
+                return env.fail("not_asked", "Not done: the user didn't ask to contact anyone. Only message, email or call people when the user explicitly asks.")
             }
         }
         // Fail closed: with a photo in view, nothing may be written to memory or files, or sent to a web address or search backend.
@@ -189,13 +225,13 @@ enum Tools {
             return await CalendarService.addReminder(title: s(a, "title"), due: due?.0, hasTime: due?.1 ?? false, notes: notes.isEmpty ? nil : notes)
         case "list_reminders": return untrusted(env, "reminders", await CalendarService.listReminders(all: s(a, "scope") == "all"))
         case "create_event":
-            guard let start = parseWhen(s(a, "start")) else { return "I couldn't understand the start time." }
+            guard let start = parseWhen(s(a, "start")) else { return env.fail("bad_input", "I couldn't understand the start time.") }
             let loc = s(a, "location"), notes = s(a, "notes")
             return await CalendarService.addEvent(title: s(a, "title"), start: start.0, end: parseWhen(s(a, "end"))?.0,
                                                   location: loc.isEmpty ? nil : loc, notes: notes.isEmpty ? nil : notes, allDay: (a["all_day"] as? Bool) ?? false)
         case "list_events": return untrusted(env, "calendar", await CalendarService.listEvents(days: wholeNumber(n(a, "days"), 1, 0...366)))
         case "set_timer":
-            guard let m = n(a, "minutes"), m.isFinite, m > 0, m <= 10_080 else { return "Need a number of minutes from 1 to 10,080 (a week)." }
+            guard let m = n(a, "minutes"), m.isFinite, m > 0, m <= 10_080 else { return env.fail("bad_input", "Need a number of minutes from 1 to 10,080 (a week).") }
             if let h = settings.helpers.first(where: { $0.name.lowercased().contains("timer") }) {
                 return queue(env, shortcutLink(h.name, String(Int(m.rounded()))), "a \(Int(m.rounded()))-minute Clock timer via \"\(h.name)\"")
             }
@@ -205,7 +241,7 @@ enum Tools {
             let live = LiveTimer.start(label: label, endDate: endDate)
             return "Timer set as a notification for \(endDate.formatted(date: .omitted, time: .shortened))" + (live ? ", with a countdown on the Lock Screen." : ".")
         case "set_alarm":
-            guard let when = parseWhen(s(a, "time"), future: true), when.0 > Date() else { return "I couldn't read that time, or it's in the past." }
+            guard let when = parseWhen(s(a, "time"), future: true), when.0 > Date() else { return env.fail("bad_input", "I couldn't read that time, or it's in the past.") }
             if let h = settings.helpers.first(where: { $0.name.lowercased().contains("alarm") }) {
                 return queue(env, shortcutLink(h.name, when.0.formatted(date: .omitted, time: .shortened)), "a Clock alarm for \(when.0.formatted(date: .abbreviated, time: .shortened)) via \"\(h.name)\"")
             }
@@ -214,7 +250,7 @@ enum Tools {
             return "Set as a notification for \(when.0.formatted(date: .abbreviated, time: .shortened)). It won't ring through silent mode; add a \"Jarvis Alarm\" helper shortcut for real Clock alarms."
         case "send_message":
             let to = s(a, "to"), body = s(a, "body")
-            guard to.range(of: "\\d{3,}|@", options: .regularExpression) != nil else { return "Need a phone number or email. Call find_contact first." }
+            guard to.range(of: "\\d{3,}|@", options: .regularExpression) != nil else { return env.fail("bad_input", "Need a phone number or email. Call find_contact first.") }
             if s(a, "via") == "whatsapp" {
                 return queue(env, "https://wa.me/\(to.filter { $0.isNumber })?text=\(urlEncode(body))", "WhatsApp opens with the message to \(to) ready; the user taps Send")
             }
@@ -222,27 +258,27 @@ enum Tools {
             return queue(env, "sms:\(addr)&body=\(urlEncode(body))", "Messages opens with the text to \(to) ready; the user taps Send")
         case "send_email":
             let to = s(a, "to")
-            guard to.contains("@") else { return "Need an email address. Try find_contact." }
+            guard to.contains("@") else { return env.fail("bad_input", "Need an email address. Try find_contact.") }
             return queue(env, "mailto:\(to)?subject=\(urlEncode(s(a, "subject")))&body=\(urlEncode(s(a, "body")))", "Mail opens with the email to \(to) ready; the user taps Send")
         case "call":
             let number = s(a, "number")
-            guard number.range(of: "\\d{3,}|@", options: .regularExpression) != nil else { return "Need a number. Call find_contact first." }
+            guard number.range(of: "\\d{3,}|@", options: .regularExpression) != nil else { return env.fail("bad_input", "Need a number. Call find_contact first.") }
             let scheme = s(a, "type") == "facetime" ? "facetime:" : s(a, "type") == "facetime_audio" ? "facetime-audio:" : "tel:"
             return queue(env, scheme + (number.contains("@") ? number : number.filter { $0.isNumber || $0 == "+" }), "the call to \(number) starts (iPhone asks to confirm)")
         case "open_app":
             var key = s(a, "name").lowercased()
             if key.hasPrefix("the ") { key = String(key.dropFirst(4)) }
             if key.hasSuffix(" app") { key = String(key.dropLast(4)) }
-            guard let link = appLinks[key] else { return "No direct link for \(s(a, "name")). If you know its website or URL scheme use open_url; otherwise tell the user to open it." }
+            guard let link = appLinks[key] else { return env.fail("bad_input", "No direct link for \(s(a, "name")). If you know its website or URL scheme use open_url; otherwise tell the user to open it.") }
             return queue(env, link, "\(s(a, "name")) opens")
         case "open_url":
             let u = s(a, "url")
             guard u.range(of: "^[a-z][a-z0-9+.-]*:", options: [.regularExpression, .caseInsensitive]) != nil,
-                  u.range(of: "^(javascript|data|file|shortcuts):", options: [.regularExpression, .caseInsensitive]) == nil else { return "That link isn't allowed." }
+                  u.range(of: "^(javascript|data|file|shortcuts):", options: [.regularExpression, .caseInsensitive]) == nil else { return env.fail("link_not_allowed", "That link isn't allowed.") }
             return queue(env, u, ActionGate.linkLabel(u))
         case "start_pilot":
             let goal = s(a, "goal").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !goal.isEmpty else { return "Say what the pilot should help with." }
+            guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
             let opened = await MainActor.run { () -> Bool in
                 if Assistant.shared.pilotOpen { return false }
                 Assistant.shared.pilotRequest = goal
@@ -259,7 +295,7 @@ enum Tools {
         case "run_shortcut":
             let nm = s(a, "name"), low = nm.lowercased()
             let ok = settings.helpers.contains { $0.name.lowercased() == low } || (nm.count > 2 && env.userText.lowercased().contains(low))
-            return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs") : "For safety I only run shortcuts listed as helpers, or ones the user named out loud."
+            return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones the user named out loud.")
         case "copy_to_clipboard":
             let t = s(a, "text")
             await MainActor.run { UIPasteboard.general.string = t }

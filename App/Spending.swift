@@ -93,9 +93,27 @@ final class Spending: @unchecked Sendable {
     /// can't write is held in it (`hasUnwrittenLines`) and its `begin` refuses until it's written.
     func finish(_ t: SpendTicket, usage: TokenUsage?) {
         // Throws only for a ticket this meter didn't issue, which a SpendTicket can't be.
-        _ = try? t.meter.finish(t.ticket, usage: usage)
+        let settled = (try? t.meter.finish(t.ticket, usage: usage)) != nil
         lock.lock(); defer { lock.unlock() }
         inFlight -= 1
+        // The one place a ticket settles, so each paid call reaches the action log exactly once.
+        if settled { logCost(t, usage: usage) }
+    }
+
+    /// Dollars for one settled call: what the provider's usage costs at the owner's prices, or the
+    /// reserved worst case when no usage came back (as the meter charges it). Caller holds `lock`.
+    private func logCost(_ t: SpendTicket, usage: TokenUsage?) {
+        let model = t.ticket.model
+        let micros: Double
+        if let usage, let price = prices.price(for: model) {
+            micros = (Double(usage.input) * Double(price.inputMicrosPerMillion)
+                      + Double(usage.output) * Double(price.outputMicrosPerMillion)) / 1_000_000
+        } else {
+            micros = Double(t.ticket.worstCaseMicros)
+        }
+        guard micros > 0 else { return }
+        ActionLogStore.shared.record(tool: model.hasPrefix("voice:") ? "cloud_voice" : "model_call",
+                                     outcome: .done, code: "paid_call", cost: micros / 1_000_000)
     }
 
     /// Releases a call that never left the phone. An unwritten release line is held like a spend line.

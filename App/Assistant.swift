@@ -330,22 +330,36 @@ final class Assistant: ObservableObject {
     /// Opens a queued action while Alfred is on screen. One that follows outside content (or is unmarked)
     /// waits for the owner: Face ID or passcode. If they decline, or can't authenticate, nothing opens.
     private func open(_ a: PendingAction) {
-        guard ActionGate.needsOwner(a.origin) else { UIApplication.shared.open(a.url); return }
+        guard ActionGate.needsOwner(a.origin) else { openAndLog(a); return }
         // Never authenticate from the background: keep it for appBecameActive.
-        guard UIApplication.shared.applicationState == .active else { pendingAction = a; return }
+        guard UIApplication.shared.applicationState == .active else {
+            pendingAction = a
+            ActionLogStore.shared.record(tool: a.tool, outcome: .waited, code: "needs_approval")
+            return
+        }
         let reason = ActionGate.reason(assistant: settings.name, label: a.label)
         Task {
             if await ownerConfirms(reason) {
-                await UIApplication.shared.open(a.url)
+                openAndLog(a)
             } else {
+                ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "not_confirmed")
                 addLog(settings.name, ActionGate.declined)
                 if !pilotActive { voice.speak(ActionGate.declined) { self.voice.resume() } }
             }
         }
     }
 
+    /// Opens the action and logs how it ended: one line per queued action.
+    private func openAndLog(_ a: PendingAction) {
+        let tool = a.tool
+        UIApplication.shared.open(a.url, options: [:]) { ok in
+            ActionLogStore.shared.record(tool: tool, outcome: ok ? .done : .failed, code: ok ? "ok" : "open_failed")
+        }
+    }
+
     /// The device owner authenticates (Face ID, passcode fallback). False if unavailable, declined or failed.
-    private func ownerConfirms(_ reason: String) async -> Bool {
+    /// Also used to unlock the action log.
+    func ownerConfirms(_ reason: String) async -> Bool {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false

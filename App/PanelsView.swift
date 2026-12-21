@@ -230,6 +230,7 @@ struct SettingsView: View {
 
                 Section("Diagnostics") {
                     NavigationLink("Owner key") { OwnerKeyView() }
+                    NavigationLink("Action log") { ActionLogView() }
                     Button("Grant all permissions") { grantAll() }
                         .accessibilityHint("Lets Alfred use your calendar, reminders, photos, contacts, location and notifications")
                     Button(testing ? "Testing…" : "Run self-test") {
