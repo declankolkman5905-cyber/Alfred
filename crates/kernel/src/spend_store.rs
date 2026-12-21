@@ -39,9 +39,13 @@ impl LocalPathLock {
 
 impl Drop for LocalPathLock {
     fn drop(&mut self) {
-        if let Some(paths) = LOCAL_OPEN_PATHS.get() {
-            let _ = paths.lock().map(|mut paths| paths.remove(&self.0));
-        }
+        let Some(paths) = LOCAL_OPEN_PATHS.get() else {
+            return;
+        };
+        let Ok(mut paths) = paths.lock() else {
+            return;
+        };
+        paths.remove(&self.0);
     }
 }
 
