@@ -31,8 +31,10 @@
 //!   exit. Reclaimed spend reservations are charged as spent, because the
 //!   calls may have happened.
 
-use crate::clock::MonotonicClock;
+use crate::clock::{MonotonicClock, WallClock};
+use crate::spend_store::{SpendSnapshot, SpendStore};
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -119,6 +121,8 @@ pub enum ThrottleError {
     OwnerNotTerminated,
     /// The monotonic clock went backwards.
     ClockRegression,
+    /// Durable spend state could not be read or committed; spending is denied.
+    StateUnavailable,
     /// An empty reservation was requested.
     EmptyReservation,
 }
@@ -141,6 +145,7 @@ impl ThrottleError {
             ThrottleError::UnknownLease => "unknown_lease",
             ThrottleError::OwnerNotTerminated => "owner_not_terminated",
             ThrottleError::ClockRegression => "clock_regression",
+            ThrottleError::StateUnavailable => "spend_state_unavailable",
             ThrottleError::EmptyReservation => "empty_reservation",
         }
     }
@@ -180,6 +185,7 @@ enum LeaseState {
     Terminated,
 }
 
+#[derive(Clone)]
 struct Reservation {
     lease: Lease,
     request_key: u64,
@@ -202,6 +208,8 @@ struct State {
 pub struct Throttle {
     limits: ThrottleLimits,
     clock: Arc<dyn MonotonicClock>,
+    wall_clock: Option<Arc<dyn WallClock>>,
+    spend_store: Option<SpendStore>,
     state: Mutex<State>,
 }
 
@@ -220,6 +228,8 @@ impl Throttle {
         Self {
             limits,
             clock,
+            wall_clock: None,
+            spend_store: None,
             state: Mutex::new(State {
                 usage: Resources::default(),
                 reservations: HashMap::new(),
@@ -232,6 +242,104 @@ impl Throttle {
                 circuit_open: false,
             }),
         }
+    }
+
+    /// Creates a Throttle whose spend ledger survives app and kernel restarts.
+    ///
+    /// One live Throttle instance may own a given path at a time. On restart,
+    /// existing spend is conservatively held for a full window, and any
+    /// in-flight spend reservation is charged and opens the circuit breaker
+    /// for owner review.
+    pub fn with_spend_state(
+        limits: ThrottleLimits,
+        clock: Arc<dyn MonotonicClock>,
+        wall_clock: Arc<dyn WallClock>,
+        path: &Path,
+    ) -> std::io::Result<Self> {
+        let wall_now = wall_clock
+            .unix_seconds()
+            .ok_or_else(|| std::io::Error::other("wall clock unavailable for spend state"))?;
+        let (spend_store, snapshot) =
+            SpendStore::open(path, wall_now, limits.max_spend_micros)?;
+        let now = clock.now_nanos();
+        let spend_events = snapshot
+            .events
+            .iter()
+            .map(|(_, amount)| (now, *amount))
+            .collect();
+        Ok(Self {
+            limits,
+            clock,
+            wall_clock: Some(wall_clock),
+            spend_store: Some(spend_store),
+            state: Mutex::new(State {
+                usage: Resources::default(),
+                reservations: HashMap::new(),
+                keys: HashMap::new(),
+                leases: HashMap::new(),
+                generations: HashMap::new(),
+                next_id: snapshot.next_reservation_id,
+                spend_events,
+                last_now: now,
+                circuit_open: snapshot.circuit_open,
+            }),
+        })
+    }
+
+    /// Writes the current rolling-window events and pending reservations to
+    /// the spend journal before the corresponding in-memory change is made.
+    fn persist_spend_state(
+        &self,
+        st: &State,
+        now_mono: u64,
+        next_id: u64,
+        pending_add: Option<(u64, u64)>,
+        pending_remove: &[u64],
+        extra_spend: &[u64],
+        circuit_open: bool,
+    ) -> Result<(), ThrottleError> {
+        let (Some(store), Some(wall_clock)) = (&self.spend_store, &self.wall_clock) else {
+            return Ok(());
+        };
+        let mut snapshot = store
+            .snapshot()
+            .map_err(|_| ThrottleError::StateUnavailable)?;
+        let wall_now = wall_clock
+            .unix_seconds()
+            .ok_or(ThrottleError::StateUnavailable)?;
+        let effective_wall = wall_now.max(snapshot.high_water_secs);
+
+        let mut events = VecDeque::with_capacity(st.spend_events.len() + extra_spend.len());
+        for (event_mono, amount) in &st.spend_events {
+            let age_secs = now_mono.saturating_sub(*event_mono) / 1_000_000_000;
+            events.push_back((effective_wall.saturating_sub(age_secs), *amount));
+        }
+        for amount in extra_spend {
+            if *amount > 0 {
+                events.push_back((effective_wall, *amount));
+            }
+        }
+
+        let mut pending: HashMap<u64, u64> = st
+            .reservations
+            .iter()
+            .map(|(id, reservation)| (id.0, reservation.amounts.spend_micros))
+            .collect();
+        for id in pending_remove {
+            pending.remove(id);
+        }
+        if let Some((id, amount)) = pending_add {
+            pending.insert(id, amount);
+        }
+
+        snapshot.high_water_secs = effective_wall;
+        snapshot.next_reservation_id = next_id;
+        snapshot.circuit_open = circuit_open;
+        snapshot.events = events;
+        snapshot.pending = pending;
+        store
+            .commit(snapshot)
+            .map_err(|_| ThrottleError::StateUnavailable)
     }
 
     /// The configured limits.
@@ -351,7 +459,22 @@ impl Throttle {
             return Err(ThrottleError::SpendExhausted);
         }
         let id = ReservationId(st.next_id);
-        st.next_id = st.next_id.checked_add(1).ok_or(ThrottleError::Overflow)?;
+        let next_id = st.next_id.checked_add(1).ok_or(ThrottleError::Overflow)?;
+        // Persist the pending reservation before permitting the caller to
+        // make a potentially billable provider request.
+        if let Err(error) = self.persist_spend_state(
+            &st,
+            now,
+            next_id,
+            Some((id.0, amounts.spend_micros)),
+            &[],
+            &[],
+            st.circuit_open,
+        ) {
+            st.circuit_open = true;
+            return Err(error);
+        }
+        st.next_id = next_id;
         // Every check passed: apply the whole reservation at once.
         st.usage = Resources {
             context_tokens: ctx,
@@ -371,22 +494,32 @@ impl Throttle {
         Ok(id)
     }
 
+    fn reservation(
+        &self,
+        st: &State,
+        lease: &Lease,
+        id: ReservationId,
+    ) -> Result<Reservation, ThrottleError> {
+        match st.reservations.get(&id) {
+            None if id.0 < st.next_id && id.0 > 0 => Err(ThrottleError::AlreadyReleased),
+            None => Err(ThrottleError::UnknownReservation),
+            Some(r) if &r.lease != lease => Err(ThrottleError::NotOwner),
+            Some(r) => Ok(r.clone()),
+        }
+    }
+
     fn take(
         &self,
         st: &mut State,
         lease: &Lease,
         id: ReservationId,
     ) -> Result<Reservation, ThrottleError> {
-        match st.reservations.get(&id) {
-            None if id.0 < st.next_id && id.0 > 0 => return Err(ThrottleError::AlreadyReleased),
-            None => return Err(ThrottleError::UnknownReservation),
-            Some(r) if &r.lease != lease => return Err(ThrottleError::NotOwner),
-            Some(_) => {}
-        }
+        let reservation = self.reservation(st, lease, id)?;
         let r = st
             .reservations
             .remove(&id)
             .ok_or(ThrottleError::UnknownReservation)?;
+        debug_assert_eq!(r.request_key, reservation.request_key);
         st.keys.remove(&(r.lease.clone(), r.request_key));
         let u = &mut st.usage;
         // These cannot underflow: usage is the sum of active reservations.
@@ -400,6 +533,13 @@ impl Throttle {
     /// Releases a reservation without spending (the work did not happen).
     pub fn release(&self, lease: &Lease, id: ReservationId) -> Result<(), ThrottleError> {
         let mut st = self.lock();
+        self.reservation(&st, lease, id)?;
+        if let Err(error) =
+            self.persist_spend_state(&st, st.last_now, st.next_id, None, &[id.0], &[], st.circuit_open)
+        {
+            st.circuit_open = true;
+            return Err(error);
+        }
         self.take(&mut st, lease, id).map(|_| ())
     }
 
@@ -418,22 +558,52 @@ impl Throttle {
         // event in the window longer is the conservative choice.
         let now = self.clock.now_nanos().max(st.last_now);
         st.last_now = now;
-        let r = self.take(&mut st, lease, id)?;
+        let reservation = self.reservation(&st, lease, id)?;
+        self.prune(&mut st, now);
+        let over_reservation = actual_spend_micros > reservation.amounts.spend_micros;
+        let over_window = Self::window_spend(&st) + u128::from(actual_spend_micros)
+            > u128::from(self.limits.max_spend_micros);
+        let circuit_open = st.circuit_open || over_reservation || over_window;
+        let extra_spend = if actual_spend_micros > 0 {
+            vec![actual_spend_micros]
+        } else {
+            Vec::new()
+        };
+        if let Err(error) = self.persist_spend_state(
+            &st,
+            now,
+            st.next_id,
+            None,
+            &[id.0],
+            &extra_spend,
+            circuit_open,
+        ) {
+            // The durable pending reservation is deliberately retained. On
+            // restart it will be charged and force owner review.
+            st.circuit_open = true;
+            return Err(error);
+        }
+        self.take(&mut st, lease, id)?;
         if actual_spend_micros > 0 {
             st.spend_events.push_back((now, actual_spend_micros));
         }
         self.prune(&mut st, now);
-        let over_reservation = actual_spend_micros > r.amounts.spend_micros;
-        let over_window = Self::window_spend(&st) > u128::from(self.limits.max_spend_micros);
-        if over_reservation || over_window {
-            st.circuit_open = true;
-        }
+        st.circuit_open = circuit_open;
         Ok(())
     }
 
     /// Owner action: closes the circuit breaker after reviewing an overspend.
-    pub fn reset_circuit(&self) {
-        self.lock().circuit_open = false;
+    pub fn reset_circuit(&self) -> Result<(), ThrottleError> {
+        let mut st = self.lock();
+        let now = self.clock.now_nanos().max(st.last_now);
+        if let Err(error) =
+            self.persist_spend_state(&st, now, st.next_id, None, &[], &[], false)
+        {
+            st.circuit_open = true;
+            return Err(error);
+        }
+        st.circuit_open = false;
+        Ok(())
     }
 
     /// Supervisor action: records that the process holding `lease` has
@@ -467,12 +637,39 @@ impl Throttle {
             .map(|(id, _)| *id)
             .collect();
         ids.sort();
+        self.prune(&mut st, now);
+        let mut spend_to_charge = Vec::with_capacity(ids.len());
+        for id in &ids {
+            let reservation = st
+                .reservations
+                .get(id)
+                .ok_or(ThrottleError::UnknownReservation)?;
+            if reservation.amounts.spend_micros > 0 {
+                spend_to_charge.push(reservation.amounts.spend_micros);
+            }
+        }
+        let reclaim_spend: u128 = spend_to_charge.iter().map(|amount| u128::from(*amount)).sum();
+        let circuit_open = st.circuit_open
+            || Self::window_spend(&st) + reclaim_spend
+                > u128::from(self.limits.max_spend_micros);
+        let remove_ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
+        if let Err(error) = self.persist_spend_state(
+            &st,
+            now,
+            st.next_id,
+            None,
+            &remove_ids,
+            &spend_to_charge,
+            circuit_open,
+        ) {
+            st.circuit_open = true;
+            return Err(error);
+        }
+
         let mut total = Resources::default();
         for id in ids {
             let r = self.take(&mut st, lease, id)?;
-            total.context_tokens = total
-                .context_tokens
-                .saturating_add(r.amounts.context_tokens);
+            total.context_tokens = total.context_tokens.saturating_add(r.amounts.context_tokens);
             total.vram_mb = total.vram_mb.saturating_add(r.amounts.vram_mb);
             total.agent_slots = total.agent_slots.saturating_add(r.amounts.agent_slots);
             total.spend_micros = total.spend_micros.saturating_add(r.amounts.spend_micros);
@@ -480,6 +677,7 @@ impl Throttle {
                 st.spend_events.push_back((now, r.amounts.spend_micros));
             }
         }
+        st.circuit_open = circuit_open;
         Ok(total)
     }
 
