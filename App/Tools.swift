@@ -69,6 +69,8 @@ final class ToolEnv {
     var photoInView = false
     /// Screen access was declined for this request; never prompt again during the same turn.
     var screenAccessDenied = false
+    /// Counts committed side effects and prepared phone actions; at most one per request.
+    var sideEffectCount = 0
     var actions: [PendingAction] = []
     /// Any outside/private context reached the model this turn; its actions require stronger checks.
     var sawOutsideContent = false
@@ -166,7 +168,10 @@ enum Tools {
     }
     static func queue(_ env: ToolEnv, _ link: String, _ label: String, preview: String? = nil) -> String {
         guard let url = URL(string: link) else { return env.fail("bad_input", "Couldn't build that link.") }
-        if !env.actions.isEmpty { return env.fail("one_action_only", "Not done: only one phone action can happen per request and one is already queued. Offer to do this next.") }
+        guard env.sideEffectCount == 0, env.actions.isEmpty else {
+            return env.fail("one_action_only", "Not done: only one action can be prepared or executed per request. Offer to do this next.")
+        }
+        env.sideEffectCount += 1
         env.actions.append(PendingAction(url: url, label: label, preview: preview))
         return "Prepared, not executed: \(label). Nothing has opened, been sent, or run. Please review Alfred's approval prompt."
     }
@@ -240,6 +245,10 @@ enum Tools {
     /// influenced the request, require device-owner authentication as a second, independent check.
     private static func askAction(_ env: ToolEnv, _ title: String, _ message: String,
                                   approve: String = "Confirm", action: String) async -> Bool {
+        guard env.sideEffectCount == 0 else {
+            env.failureCode = "one_action_only"
+            return false
+        }
         await MainActor.run { Assistant.shared.phase = .preparing }
         guard await askOwner(title, message, approve: approve, phase: .approving) else { return false }
         if env.sawOutsideContent || env.hasImage {
@@ -247,12 +256,16 @@ enum Tools {
             let reason = ActionGate.reason(assistant: Settings.shared.name, label: action)
             guard await Assistant.shared.ownerConfirms(reason) else { return false }
         }
+        env.sideEffectCount += 1
         await MainActor.run { Assistant.shared.phase = .executing }
         return true
     }
 
     private static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
-        env.fail("consent_denied", "I haven't \(action), master. You didn't approve it.")
+        if env.failureCode == "one_action_only" {
+            return env.fail("one_action_only", "I've already prepared or completed one change in this request, master. We can review the next one afterwards.")
+        }
+        return env.fail("consent_denied", "I haven't \(action), master. You didn't approve it.")
     }
 
     private static func dispatch(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
