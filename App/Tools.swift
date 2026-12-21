@@ -73,6 +73,26 @@ final class ToolSession {
     var sawUntrustedToolOutput = false
 }
 
+/// A read approval is cached only for the resource and purpose the owner actually approved.
+/// Sharing one broad key across different people or destinations can silently widen consent.
+enum ReadConsentScope {
+    static let screen = "screen"
+    static let allAgents = "agents:all"
+    static let weatherLocation = "location:weather-service"
+    static let conversationLocation = "location:ai-conversation"
+
+    static func contact(_ name: String) -> String {
+        "contacts:\(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    static func agent(_ name: String) -> String {
+        "agents:\(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    static func calendar(days: Int) -> String { "calendar:days:\(days)" }
+    static func reminders(all: Bool) -> String { all ? "reminders:all" : "reminders:today" }
+}
+
 final class ToolEnv {
     let userText: String
     let session: ToolSession
@@ -347,11 +367,22 @@ enum Tools {
             guard settings.screenMode != "never" else {
                 return env.fail("no_access", "Screen reading is off in Settings, master.")
             }
-            guard await askRead(env, scope: "screen", "Read the chessboard on your screen?", "Alfred will capture the current shared screen or latest screenshot, send the image to your configured AI provider to read the chess position, then calculate a forced mate.", approve: "Share screen") else {
+            guard let result = await ChessFlow.find(
+                moves: wholeNumber(n(a, "moves"), 5, 1...99),
+                authorize: {
+                    await askRead(
+                        env,
+                        scope: ReadConsentScope.screen,
+                        "Read the chessboard on your screen?",
+                        "Alfred will capture the current shared screen or latest screenshot, send the image to your configured AI provider to read the chess position, then calculate a forced mate.",
+                        approve: "Share screen"
+                    )
+                }
+            ) else {
                 env.screenAccessDenied = true
                 return consentDenied(env, "read the chessboard")
             }
-            return untrusted(env, "chessboard image and analysis", await ChessFlow.find(moves: wholeNumber(n(a, "moves"), 5, 1...99)))
+            return untrusted(env, "chessboard image and analysis", result)
         case "remember":
             let fact = s(a, "fact")
             guard await askAction(env, "Save this to memory?", "Alfred wants to add this fact to long-term memory:\n\n\(fact)", approve: "Save memory", action: "save a memory") else {
@@ -384,7 +415,7 @@ enum Tools {
             }
             return untrusted(env, "research report", await Research.run(s(a, "question")))
         case "list_agents":
-            guard await askRead(env, scope: "agents", "Read custom agent instructions?", "Alfred will read the instructions saved for your custom agents and include them in this AI conversation.", approve: "Read agents") else {
+            guard await askRead(env, scope: ReadConsentScope.allAgents, "Read custom agent instructions?", "Alfred will read the instructions saved for your custom agents and include them in this AI conversation.", approve: "Read agents") else {
                 return consentDenied(env, "read your custom agent instructions")
             }
             let agents = CustomAgents.all().map { "- \($0.name): \($0.instructions.prefix(120))" }.joined(separator: "\n")
@@ -392,9 +423,12 @@ enum Tools {
         case "run_agent":
             let name = s(a, "name")
             let task = s(a, "task")
+            guard !name.isEmpty else {
+                return env.fail("bad_input", "Please give me the name of the custom agent to run, master.")
+            }
             guard await askRead(
                 env,
-                scope: "agents",
+                scope: ReadConsentScope.agent(name),
                 "Read custom agent instructions?",
                 "Alfred will search the local Agents folder and read saved definitions to find \(name). The selected instructions and allowed-tools list will be sent to your configured AI provider when you run it.",
                 approve: "Read agent files"
@@ -426,7 +460,7 @@ enum Tools {
             var here: (lat: Double, lon: Double, label: String)? = nil
             if s(a, "place").isEmpty {
                 let hasHomeCity = !settings.homeCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let allowed = await askRead(env, scope: "location",
+                let allowed = await askRead(env, scope: ReadConsentScope.weatherLocation,
                     "Use your current location for weather?",
                     "Alfred can use the iPhone's current location to find nearby weather. The coordinates and request will be sent to the weather service. Choose Don't Allow to use your saved home city instead."
                 )
@@ -445,7 +479,7 @@ enum Tools {
             let imperial = settings.units == "imperial" || (settings.units == "auto" && Locale.current.measurementSystem == .us)
             return untrusted(env, "weather forecast", await Web.weather(place: place, here: here, imperial: imperial))
         case "get_location":
-            guard await askRead(env, scope: "location", "Read your current location?", "Alfred wants to read the iPhone's approximate location for this request. The result will be included in your AI conversation.") else {
+            guard await askRead(env, scope: ReadConsentScope.conversationLocation, "Read your current location?", "Alfred wants to read the iPhone's approximate location for this request. The result will be included in your AI conversation.") else {
                 return consentDenied(env, "read your location")
             }
             guard let loc = await LocationService.shared.current() else { return env.fail("no_access", "Location unavailable (permission off or no signal).") }
@@ -459,7 +493,10 @@ enum Tools {
             return untrusted(env, "device status", await MainActor.run { Telemetry.summary() })
         case "find_contact":
             let name = s(a, "name")
-            guard await askRead(env, scope: "contacts", "Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to your configured AI provider.", approve: "Look up contact") else {
+            guard !name.isEmpty else {
+                return env.fail("bad_input", "Please give me a contact name to look up, master.")
+            }
+            guard await askRead(env, scope: ReadConsentScope.contact(name), "Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to your configured AI provider.", approve: "Look up contact") else {
                 return consentDenied(env, "looked up that contact")
             }
             return untrusted(env, "contacts", await ContactsService.find(name))
@@ -474,10 +511,11 @@ enum Tools {
             }
             return await CalendarService.addReminder(title: title, due: due?.0, hasTime: due?.1 ?? false, notes: notes.isEmpty ? nil : notes)
         case "list_reminders":
-            guard await askRead(env, scope: "reminders", "Read your reminders?", "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to your configured AI provider.", approve: "Read reminders") else {
+            let all = s(a, "scope") == "all"
+            guard await askRead(env, scope: ReadConsentScope.reminders(all: all), "Read your reminders?", "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to your configured AI provider.", approve: "Read reminders") else {
                 return consentDenied(env, "read your reminders")
             }
-            return untrusted(env, "reminders", await CalendarService.listReminders(all: s(a, "scope") == "all"))
+            return untrusted(env, "reminders", await CalendarService.listReminders(all: all))
         case "create_event":
             let title = s(a, "title")
             guard let start = parseWhen(s(a, "start")) else { return env.fail("bad_input", "I couldn't understand the start time.") }
@@ -493,7 +531,7 @@ enum Tools {
                                                   location: loc.isEmpty ? nil : loc, notes: notes.isEmpty ? nil : notes, allDay: (a["all_day"] as? Bool) ?? false)
         case "list_events":
             let days = wholeNumber(n(a, "days"), 1, 0...14)
-            guard await askRead(env, scope: "calendar", "Read your calendar?", "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to your configured AI provider.", approve: "Read calendar") else {
+            guard await askRead(env, scope: ReadConsentScope.calendar(days: days), "Read your calendar?", "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to your configured AI provider.", approve: "Read calendar") else {
                 return consentDenied(env, "read your calendar")
             }
             return untrusted(env, "calendar", await CalendarService.listEvents(days: days))
