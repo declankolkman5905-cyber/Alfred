@@ -357,10 +357,35 @@ enum Tools {
         case "run_agent":
             let name = s(a, "name")
             let task = s(a, "task")
-            guard await askAction(env, "Run this custom agent?", "Alfred will read the saved instructions and allowed-tools list for \(name), send those instructions and this task to your configured AI provider, then run the agent. It may use the tools enabled for it, and any sensitive reads or changes will still require their own approval. Provider usage may count toward your charges or limits.\n\nTask:\n\(task)", approve: "Run agent", action: "run custom agent \(name)") else {
+            guard await askRead(
+                env,
+                scope: "agents",
+                "Read custom agent instructions?",
+                "Alfred will search the local Agents folder and read saved definitions to find \(name). The selected instructions and allowed-tools list will be sent to your configured AI provider when you run it.",
+                approve: "Read agent files"
+            ) else {
+                return consentDenied(env, "read custom agent instructions")
+            }
+            guard let definition = CustomAgents.definition(name) else {
+                return env.fail("bad_input", "I couldn't find a custom agent called \(name), master.")
+            }
+
+            // The selected file is now in model context; actions it influences require stronger owner checks.
+            env.sawOutsideContent = true
+            let toolList = definition.tools?.sorted().joined(separator: ", ") ?? "the default available tool set"
+            let instructionPreview = String(definition.instructions.prefix(1_200))
+            let remainder = definition.instructions.count > 1_200 ? "\n[The remaining instructions will also be sent.]" : ""
+            let details = "Agent: \(definition.name)\nAllowed tools: \(toolList)\nInstructions:\n\(instructionPreview)\(remainder)\n\nTask:\n\(task)\n\nThe instructions and task will be sent to your configured AI provider. Provider usage may count toward your charges or limits."
+            guard await askAction(
+                env,
+                "Run this custom agent?",
+                details,
+                approve: "Run agent",
+                action: "run custom agent \(definition.name)"
+            ) else {
                 return consentDenied(env, "ran that agent")
             }
-            return untrusted(env, "custom agent result", await CustomAgents.run(name, task: task, env: env))
+            return untrusted(env, "custom agent result", await CustomAgents.run(definition, task: task, env: env))
         case "get_weather":
             var here: (lat: Double, lon: Double, label: String)? = nil
             if s(a, "place").isEmpty {
@@ -648,21 +673,38 @@ enum CustomAgents {
             .map { parse(Files.text($0), fallback: $0.deletingPathExtension().lastPathComponent) }
     }
 
-    /// Outside content the agent read taints the calling turn too, since its answer carries it.
-    static func run(_ name: String, task: String, env: ToolEnv) async -> String {
-        let defs = all()
-        guard let def = defs.first(where: { $0.name.lowercased() == name.lowercased() }) else {
-            return "No agent called \(name). Available: \(defs.map { $0.name }.joined(separator: ", "))."
-        }
+    /// Reads the named definition only after the owner approves access to the Agents folder.
+    static func definition(_ name: String) -> Def? {
+        all().first(where: { $0.name.lowercased() == name.lowercased() })
+    }
+
+    /// Local custom-agent instructions are tainted context. Child actions require their own
+    /// native approval and device-owner authentication in addition to the run approval.
+    static func run(_ def: Def, task: String, env: ToolEnv) async -> String {
         let allowed = (def.tools ?? Set(Tools.specs.map { $0.name })).subtracting(["run_agent"])
         do {
-            let out = try await Agent.run(task, extraSystem: "You are acting as the custom agent \"\(def.name)\". You cannot queue phone actions. \(def.instructions)",
-                                          allowed: allowed, maxSteps: def.maxSteps, useHistory: false, photoInView: env.photoInView)
+            let out = try await Agent.run(
+                task,
+                extraSystem: "You are acting as the custom agent \"\(def.name)\". You cannot queue phone actions. \(def.instructions)",
+                allowed: allowed,
+                maxSteps: def.maxSteps,
+                useHistory: false,
+                photoInView: env.photoInView,
+                untrustedSystemContext: true
+            )
             if out.sawOutsideContent { env.sawOutsideContent = true }
             return "Agent \(def.name) finished: \(out.text)"
         } catch {
             return "Agent \(def.name) failed: \(error.localizedDescription)"
         }
+    }
+
+    /// Compatibility helper for any local caller that already has an agent name.
+    static func run(_ name: String, task: String, env: ToolEnv) async -> String {
+        guard let def = definition(name) else {
+            return "No agent called \(name). Available: \(all().map { $0.name }.joined(separator: ", "))."
+        }
+        return await run(def, task: task, env: env)
     }
 }
 
