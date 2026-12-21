@@ -407,6 +407,7 @@ final class Assistant: ObservableObject {
     /// A missing UI, a backgrounded app, or a second simultaneous request fails closed.
     func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading) async -> Bool {
         guard UIApplication.shared.applicationState == .active,
+              !pilotActive, !pilotOpen,
               consentContinuation == nil,
               consentPrompt == nil else { return false }
         let previousPhase = phase
