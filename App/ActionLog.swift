@@ -35,7 +35,7 @@ enum ActionLog {
         "open_url": "Open a link", "directions": "Directions", "play_music": "Play music",
         "run_shortcut": "Run a shortcut", "set_timer": "Timer", "set_alarm": "Alarm",
         "start_pilot": "Pilot", "create_reminder": "Reminder", "create_event": "Calendar event",
-        "model_call": "Paid reply", "cloud_voice": "Paid voice", unknown: "Something else"
+        "model_call": "Paid reply", "cloud_voice": "Paid voice", "read_clipboard": "Read clipboard", "copy_to_clipboard": "Copy to clipboard", "remember": "Save memory", "forget": "Delete memory", "save_note": "Save note", unknown: "Something else"
     ]
 
     static let reasons: [String: String] = [
@@ -49,6 +49,7 @@ enum ActionLog {
         "save_failed": "It wouldn't save.",
         "needs_approval": "It followed outside content, so I waited for you.",
         "not_confirmed": "You said no, or I couldn't confirm it was you.",
+        "consent_denied": "You did not approve this access or change.",
         "ultron_unclassified": "ULTRON couldn't classify that link.",
         "ultron_refused": "ULTRON refused it.",
         "ultron_limit": "ULTRON's limit held it back for now.",
