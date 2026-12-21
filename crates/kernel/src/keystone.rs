@@ -1269,6 +1269,17 @@ mod tests {
         (owner, ks, clock)
     }
 
+    fn private_state_path(dir: &tempfile::TempDir) -> PathBuf {
+        let state_dir = dir.path().join("ULTRON");
+        std::fs::create_dir(&state_dir).unwrap();
+        std::fs::set_permissions(
+            &state_dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        state_dir.join("token-state.bin")
+    }
+
     fn request() -> TokenRequest {
         TokenRequest {
             subject: "jarvis".into(),
@@ -1336,7 +1347,7 @@ mod tests {
     #[test]
     fn persistent_consumption_survives_reopening_the_kernel() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("token-state.bin");
+        let path = private_state_path(&dir);
         let owner = OwnerSigningKey::generate().unwrap();
         let mut registry = KeyRegistry::new();
         registry.trust(&owner.public_key()).unwrap();
@@ -1366,7 +1377,7 @@ mod tests {
     #[test]
     fn persistent_revocation_survives_reopening_the_kernel() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("token-state.bin");
+        let path = private_state_path(&dir);
         let owner = OwnerSigningKey::generate().unwrap();
         let mut registry = KeyRegistry::new();
         registry.trust(&owner.public_key()).unwrap();
@@ -1395,7 +1406,7 @@ mod tests {
     #[test]
     fn persistent_high_water_prevents_clock_rollback_after_restart() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("token-state.bin");
+        let path = private_state_path(&dir);
         let owner = OwnerSigningKey::generate().unwrap();
         let mut registry = KeyRegistry::new();
         registry.trust(&owner.public_key()).unwrap();
@@ -1422,7 +1433,7 @@ mod tests {
     #[test]
     fn two_kernel_instances_share_the_durable_replay_lock() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("token-state.bin");
+        let path = private_state_path(&dir);
         let owner = OwnerSigningKey::generate().unwrap();
         let mut registry = KeyRegistry::new();
         registry.trust(&owner.public_key()).unwrap();
@@ -1450,7 +1461,7 @@ mod tests {
     #[test]
     fn corrupt_persistent_state_fails_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("token-state.bin");
+        let path = private_state_path(&dir);
         std::fs::write(&path, b"not-a-valid-journal").unwrap();
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
             .unwrap();
