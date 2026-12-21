@@ -15,6 +15,7 @@ Reading private information is a separate operation from answering a general que
 - Saved memories and custom-agent instructions.
 - Clipboard text.
 - Device telemetry.
+- The wake-word agenda read (Calendar events and Reminders), which is composed locally and not sent to the AI provider.
 
 The prompt should explain what Alfred wants to read and whether the result will be sent to the configured AI provider. A denial or unavailable consent UI fails closed. Screen access denied during a turn is not requested again through the fallback screen tool.
 
@@ -24,7 +25,7 @@ The app's OS-level permissions (Contacts, Calendar, Reminders, Location, Photos,
 
 A phone action is only prepared when Alfred creates a `PendingAction`. Preparing an action must not open an app, send a message, start a call, run a shortcut, or change device state.
 
-Only one side effect or queued phone action is allowed per assistant request. The approval preview should show the destination and meaningful parameters such as recipient, subject, message body, shortcut name/input, or destination. When an action is resumed from a local notification after an app restart, Alfred reconstructs a preview from the queued URL when possible.
+Only one side effect or queued phone action is allowed per assistant request. The approval preview should show the destination and meaningful parameters such as recipient, subject, message body, shortcut name/input, or destination. If Alfred is backgrounded, the action stays in memory while the app process survives and a generic notification asks the owner to return. Notification payloads never contain message bodies, recipients, phone numbers, or destination URLs. If iOS terminates Alfred before review, the in-memory action is lost and must be prepared again.
 
 ### 3. Execute
 
