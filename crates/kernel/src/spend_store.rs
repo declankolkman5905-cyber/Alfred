@@ -39,10 +39,14 @@ impl LocalPathLock {
 
 impl Drop for LocalPathLock {
     fn drop(&mut self) {
-        if let Some(paths) = LOCAL_OPEN_PATHS.get() {
-            if let Ok(mut paths) = paths.lock() {
-                paths.remove(&self.0);
-            }
+        match LOCAL_OPEN_PATHS.get() {
+            Some(paths) => match paths.lock() {
+                Ok(mut paths) => {
+                    paths.remove(&self.0);
+                }
+                Err(_) => {}
+            },
+            None => {}
         }
     }
 }
@@ -145,7 +149,6 @@ impl SpendStore {
         // Never let a forward wall-clock jump erase old spend during restart.
         // Rebase all historic events to the recovery instant so they remain
         // counted for a complete window after this process starts.
-        let previous_events = snapshot.events.len();
         snapshot.events = snapshot
             .events
             .iter()
@@ -168,7 +171,7 @@ impl SpendStore {
         if snapshot.next_reservation_id == 0 {
             return Err(data_error("invalid next reservation identifier"));
         }
-        if snapshot.events.len() > MAX_ENTRIES || previous_events > MAX_ENTRIES {
+        if snapshot.events.len() > MAX_ENTRIES {
             return Err(data_error("spend state entry limit exceeded"));
         }
 
@@ -180,21 +183,27 @@ impl SpendStore {
         Ok((store, snapshot))
     }
 
-    pub(crate) fn snapshot(&self) -> Result<SpendSnapshot, ()> {
-        self.state.lock().map(|state| state.clone()).map_err(|_| ())
+    pub(crate) fn snapshot(&self) -> std::io::Result<SpendSnapshot> {
+        self.state
+            .lock()
+            .map(|state| state.clone())
+            .map_err(|_| other("spend state lock poisoned"))
     }
 
     /// Atomically persists a full snapshot before publishing it in memory.
-    pub(crate) fn commit(&self, next: SpendSnapshot) -> Result<(), ()> {
-        let mut current = self.state.lock().map_err(|_| ())?;
+    pub(crate) fn commit(&self, next: SpendSnapshot) -> std::io::Result<()> {
+        let mut current = self
+            .state
+            .lock()
+            .map_err(|_| other("spend state lock poisoned"))?;
         // Detect external replacement or corruption rather than overwriting
         // the journal with a stale in-memory copy.
-        let mut file = self.open_file().map_err(|_| ())?;
-        let on_disk = self.read_snapshot(&mut file, true).map_err(|_| ())?;
+        let mut file = self.open_file()?;
+        let on_disk = self.read_snapshot(&mut file, true)?;
         if on_disk != *current {
-            return Err(());
+            return Err(data_error("spend state journal changed outside this process"));
         }
-        self.write_snapshot(&next).map_err(|_| ())?;
+        self.write_snapshot(&next)?;
         *current = next;
         Ok(())
     }
