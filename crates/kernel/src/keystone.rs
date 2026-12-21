@@ -1045,7 +1045,6 @@ impl TokenStateJournal {
     }
 }
 
-
 /// The capability kernel.
 pub struct Keystone {
     registry: RwLock<KeyRegistry>,
