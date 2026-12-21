@@ -263,8 +263,7 @@ impl Throttle {
         let wall_now = wall_clock
             .unix_seconds()
             .ok_or_else(|| std::io::Error::other("wall clock unavailable for spend state"))?;
-        let (spend_store, snapshot) =
-            SpendStore::open(path, wall_now, limits.max_spend_micros)?;
+        let (spend_store, snapshot) = SpendStore::open(path, wall_now, limits.max_spend_micros)?;
         let now = clock.now_nanos();
         let spend_events = snapshot
             .events
@@ -542,9 +541,15 @@ impl Throttle {
         if reservation.settlement_uncertain {
             return Err(ThrottleError::SettlementUncertain);
         }
-        if let Err(error) =
-            self.persist_spend_state(&st, st.last_now, st.next_id, None, &[id.0], &[], st.circuit_open)
-        {
+        if let Err(error) = self.persist_spend_state(
+            &st,
+            st.last_now,
+            st.next_id,
+            None,
+            &[id.0],
+            &[],
+            st.circuit_open,
+        ) {
             st.circuit_open = true;
             return Err(error);
         }
@@ -608,9 +613,7 @@ impl Throttle {
     pub fn reset_circuit(&self) -> Result<(), ThrottleError> {
         let mut st = self.lock();
         let now = self.clock.now_nanos().max(st.last_now);
-        if let Err(error) =
-            self.persist_spend_state(&st, now, st.next_id, None, &[], &[], false)
-        {
+        if let Err(error) = self.persist_spend_state(&st, now, st.next_id, None, &[], &[], false) {
             st.circuit_open = true;
             return Err(error);
         }
@@ -660,10 +663,12 @@ impl Throttle {
                 spend_to_charge.push(reservation.amounts.spend_micros);
             }
         }
-        let reclaim_spend: u128 = spend_to_charge.iter().map(|amount| u128::from(*amount)).sum();
+        let reclaim_spend: u128 = spend_to_charge
+            .iter()
+            .map(|amount| u128::from(*amount))
+            .sum();
         let circuit_open = st.circuit_open
-            || Self::window_spend(&st) + reclaim_spend
-                > u128::from(self.limits.max_spend_micros);
+            || Self::window_spend(&st) + reclaim_spend > u128::from(self.limits.max_spend_micros);
         let remove_ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
         if let Err(error) = self.persist_spend_state(
             &st,
@@ -681,7 +686,9 @@ impl Throttle {
         let mut total = Resources::default();
         for id in ids {
             let r = self.take(&mut st, lease, id)?;
-            total.context_tokens = total.context_tokens.saturating_add(r.amounts.context_tokens);
+            total.context_tokens = total
+                .context_tokens
+                .saturating_add(r.amounts.context_tokens);
             total.vram_mb = total.vram_mb.saturating_add(r.amounts.vram_mb);
             total.agent_slots = total.agent_slots.saturating_add(r.amounts.agent_slots);
             total.spend_micros = total.spend_micros.saturating_add(r.amounts.spend_micros);
@@ -882,13 +889,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = private_spend_path(&dir);
         let clock = ManualClock::new(1_000, 0);
-        let t = Throttle::with_spend_state(
-            limits(),
-            Arc::new(clock.clone()),
-            Arc::new(clock),
-            &path,
-        )
-        .unwrap();
+        let t =
+            Throttle::with_spend_state(limits(), Arc::new(clock.clone()), Arc::new(clock), &path)
+                .unwrap();
         let lease = t.register_agent("jarvis");
         let reservation = t
             .reserve(
