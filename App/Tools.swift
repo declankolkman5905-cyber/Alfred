@@ -422,7 +422,7 @@ enum Tools {
             guard let start = parseWhen(s(a, "start")) else { return env.fail("bad_input", "I couldn't understand the start time.") }
             let loc = s(a, "location"), notes = s(a, "notes")
             let end = parseWhen(s(a, "end"))?.0
-            let startText = start.0.formatted(date: .full, time: start.1 ? .shortened : .omitted)
+            let startText = start.0.formatted(date: .long, time: start.1 ? .shortened : .omitted)
             let endText = end?.formatted(date: .omitted, time: .shortened) ?? "One hour after start"
             let preview = "Event: \(title)\nStart: \(startText)\nEnd: \(endText)\nLocation: \(loc)\nNotes: \(notes)"
             guard await askAction(env, "Create this calendar event?", preview, approve: "Create event", action: "create calendar event") else {
@@ -455,10 +455,10 @@ enum Tools {
             if let h = settings.helpers.first(where: { $0.name.lowercased().contains("alarm") }) {
                 return queue(env, shortcutLink(h.name, when.0.formatted(date: .omitted, time: .shortened)),
                              "a Clock alarm for \(when.0.formatted(date: .abbreviated, time: .shortened)) via \"\(h.name)\"",
-                             preview: "Shortcut: \(h.name)\nTime: \(when.0.formatted(date: .full, time: .shortened))")
+                             preview: "Shortcut: \(h.name)\nTime: \(when.0.formatted(date: .long, time: .shortened))")
             }
             let label = s(a, "label").isEmpty ? "Alarm" : s(a, "label")
-            guard await askAction(env, "Set this alarm?", "Alfred will schedule an alert for \(when.0.formatted(date: .full, time: .shortened)), labelled \(label).", approve: "Set alarm", action: "set alarm") else {
+            guard await askAction(env, "Set this alarm?", "Alfred will schedule an alert for \(when.0.formatted(date: .long, time: .shortened)), labelled \(label).", approve: "Set alarm", action: "set alarm") else {
                 return consentDenied(env, "set that alarm")
             }
             await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0)
