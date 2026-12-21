@@ -83,7 +83,7 @@ fn refusal(e: ThrottleError) -> Reply {
         | ThrottleError::CircuitOpen => ULTRON_LIMIT_EXCEEDED,
         ThrottleError::StateUnavailable | ThrottleError::SettlementUncertain => {
             ULTRON_INTERNAL_ERROR
-        },
+        }
         _ => ULTRON_DENIED,
     };
     text(code, e.code())
