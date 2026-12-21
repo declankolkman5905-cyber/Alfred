@@ -70,6 +70,7 @@ final class Assistant: ObservableObject {
         CustomAgents.ensureDefaults()
         Task { [weak self] in
             await Notify.requestPermission()
+            await ButlerReminders.refreshSigningReminder()
             await self?.scheduleBriefing()
         }
         VoiceEngine.requestPermissions { [weak self] ok in
@@ -88,6 +89,7 @@ final class Assistant: ObservableObject {
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
         if let a = pendingAction { pendingAction = nil; open(a) }
         if settings.alwaysListen && micReady && !voice.isRunning { voice.start(); phase = .listening }
+        Task { await ButlerReminders.refreshSigningReminder() }
         briefingIfDue()
     }
 
@@ -372,7 +374,7 @@ final class Assistant: ObservableObject {
             pendingAction = nil
             open(a)
         }
-        if info["briefing"] != nil { runBriefing() }
+        if info["briefing"] != nil || info["brief"] == "morning" { runBriefing() }
         if info["action"] == "arrival_brief", !pilotActive { giveAgenda() }
         if let job = info["job"] { addLog("system", job) }
     }
@@ -385,8 +387,9 @@ final class Assistant: ObservableObject {
     // MARK: routines
     func scheduleBriefing() async {
         if settings.briefingOn {
-            await Notify.daily(hour: settings.briefingHour, id: "briefing", title: "Good morning, master",
-                               body: "Tap for your \(settings.name) briefing.", info: ["briefing": "1"])
+            await Notify.requestPermission()
+            await Notify.daily(hour: settings.briefingHour, minute: settings.briefingMinute, id: "briefing", title: "Good morning, master",
+                               body: "Your tea and today's agenda await.", info: ["briefing": "1", "brief": "morning"])
         } else {
             Notify.cancel("briefing")
         }

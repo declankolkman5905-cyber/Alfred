@@ -112,6 +112,7 @@ final class Settings: ObservableObject {
     @Published var hasHomeLocation: Bool { didSet { Self.d.set(hasHomeLocation, forKey: "hasHomeLocation") } }
     @Published var homeLat: Double { didSet { Self.d.set(homeLat, forKey: "homeLat") } }
     @Published var homeLon: Double { didSet { Self.d.set(homeLon, forKey: "homeLon") } }
+    @Published var briefingMinute: Int { didSet { Self.d.set(briefingMinute, forKey: "briefingMinute") } }
     @Published var language: String { didSet { Self.d.set(language, forKey: "language") } }
     @Published var helpers: [Helper] { didSet { Self.d.set(try? JSONEncoder().encode(helpers), forKey: "helpers") } }
 
@@ -147,6 +148,7 @@ final class Settings: ObservableObject {
         hasHomeLocation = d.object(forKey: "hasHomeLocation") as? Bool ?? false
         homeLat = d.object(forKey: "homeLat") as? Double ?? 0
         homeLon = d.object(forKey: "homeLon") as? Double ?? 0
+        briefingMinute = d.object(forKey: "briefingMinute") as? Int ?? 30
         language = d.string(forKey: "language") ?? "en-US"
         if let data = d.data(forKey: "helpers"), let h = try? JSONDecoder().decode([Helper].self, from: data) { helpers = h } else { helpers = [] }
     }
