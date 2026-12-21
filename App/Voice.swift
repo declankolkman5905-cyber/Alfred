@@ -246,6 +246,9 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     private func stopTask() {
+        // A cancelled SFSpeechRecognitionTask may still deliver a queued callback. Invalidate
+        // its token before cancellation so it cannot finish an interrupted or replaced command.
+        generation &+= 1
         lock.lock(); accepting = false; let req = request; request = nil; lock.unlock()
         req?.endAudio()
         task?.cancel()
