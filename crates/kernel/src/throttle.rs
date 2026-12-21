@@ -123,6 +123,8 @@ pub enum ThrottleError {
     ClockRegression,
     /// Durable spend state could not be read or committed; spending is denied.
     StateUnavailable,
+    /// The provider call may have happened; this reservation must not be refunded.
+    SettlementUncertain,
     /// An empty reservation was requested.
     EmptyReservation,
 }
@@ -146,6 +148,7 @@ impl ThrottleError {
             ThrottleError::OwnerNotTerminated => "owner_not_terminated",
             ThrottleError::ClockRegression => "clock_regression",
             ThrottleError::StateUnavailable => "spend_state_unavailable",
+            ThrottleError::SettlementUncertain => "settlement_uncertain",
             ThrottleError::EmptyReservation => "empty_reservation",
         }
     }
@@ -190,6 +193,7 @@ struct Reservation {
     lease: Lease,
     request_key: u64,
     amounts: Resources,
+    settlement_uncertain: bool,
 }
 
 struct State {
@@ -489,6 +493,7 @@ impl Throttle {
                 lease: lease.clone(),
                 request_key,
                 amounts,
+                settlement_uncertain: false,
             },
         );
         Ok(id)
@@ -533,7 +538,10 @@ impl Throttle {
     /// Releases a reservation without spending (the work did not happen).
     pub fn release(&self, lease: &Lease, id: ReservationId) -> Result<(), ThrottleError> {
         let mut st = self.lock();
-        self.reservation(&st, lease, id)?;
+        let reservation = self.reservation(&st, lease, id)?;
+        if reservation.settlement_uncertain {
+            return Err(ThrottleError::SettlementUncertain);
+        }
         if let Err(error) =
             self.persist_spend_state(&st, st.last_now, st.next_id, None, &[id.0], &[], st.circuit_open)
         {
@@ -579,8 +587,12 @@ impl Throttle {
             circuit_open,
         ) {
             // The durable pending reservation is deliberately retained. On
-            // restart it will be charged and force owner review.
+            // restart it will be charged and force owner review. Do not let a
+            // generic release path refund an ambiguous provider operation.
             st.circuit_open = true;
+            if let Some(pending) = st.reservations.get_mut(&id) {
+                pending.settlement_uncertain = true;
+            }
             return Err(error);
         }
         self.take(&mut st, lease, id)?;
