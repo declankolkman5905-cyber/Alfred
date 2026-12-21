@@ -32,7 +32,7 @@
 //!   calls may have happened.
 
 use crate::clock::{MonotonicClock, WallClock};
-use crate::spend_store::{SpendSnapshot, SpendStore};
+use crate::spend_store::SpendStore;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::fmt;
