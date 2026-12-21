@@ -4,7 +4,9 @@ import UIKit
 import PhotosUI
 
 struct RootView: View {
+    @ObservedObject private var assistant = Assistant.shared
     @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
         TabView {
             HUDView().tabItem { Label("Alfred", systemImage: "waveform.circle") }
@@ -13,10 +15,22 @@ struct RootView: View {
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(Theme.accent)
+        .sheet(item: $assistant.consentPrompt, onDismiss: { assistant.resolveConsent(false) }) { prompt in
+            ConsentApprovalSheet(
+                prompt: prompt,
+                onApprove: { assistant.resolveConsent(true) },
+                onDeny: { assistant.resolveConsent(false) }
+            )
+            .interactiveDismissDisabled(true)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
-                Assistant.shared.appBecameActive()
+                assistant.appBecameActive()
                 Task { await LiveTimer.endExpired() }
+            } else {
+                assistant.resolveConsent(false)
             }
         }
         .onOpenURL { url in
@@ -24,6 +38,44 @@ struct RootView: View {
             guard url.scheme == "alfred", url.host == "listen",
                   url.path.isEmpty || url.path == "/", url.query == nil else { return }
             Assistant.shared.faceTap()
+        }
+    }
+}
+
+/// A scrollable, root-level native approval sheet. It remains available from every tab.
+struct ConsentApprovalSheet: View {
+    let prompt: ConsentPrompt
+    let onApprove: () -> Void
+    let onDeny: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Review before Alfred proceeds.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    Text(prompt.message)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(.vertical, 4)
+                }
+                HStack(spacing: 12) {
+                    Button("Don't Allow", role: .cancel, action: onDeny)
+                        .buttonStyle(.bordered)
+                    Spacer(minLength: 8)
+                    Button(prompt.approveTitle, action: onApprove)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding()
+            .navigationTitle(prompt.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onDeny)
+                }
+            }
         }
     }
 }
@@ -111,7 +163,6 @@ struct HUDView: View {
     @ObservedObject private var voice = Assistant.shared.voice
     @ObservedObject private var settings = Settings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
     @State private var typed = ""
     @State private var showCamera = false
     @State private var cameraImage: UIImage?
@@ -170,24 +221,9 @@ struct HUDView: View {
             }
         }
         .sheet(isPresented: $showPilot) { PilotView(initialGoal: pilotGoal) }
-        .alert(
-            Text(a.consentPrompt?.title ?? "Approval needed"),
-            isPresented: Binding(
-                get: { a.consentPrompt != nil },
-                set: { showing in if !showing { a.resolveConsent(false) } }
-            )
-        ) {
-            Button(a.consentPrompt?.approveTitle ?? "Allow") { a.resolveConsent(true) }
-            Button("Don't Allow", role: .cancel) { a.resolveConsent(false) }
-        } message: {
-            Text(a.consentPrompt?.message ?? "")
-        }
         .onAppear { openPilotRequest() }
         .onChange(of: a.pilotRequest) { _, _ in openPilotRequest() }
         .onChange(of: showPilot) { _, open in a.pilotOpen = open }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase != .active { a.resolveConsent(false) }
-        }
     }
 
     /// Opens the pilot prefilled with a request from the start_pilot tool.
