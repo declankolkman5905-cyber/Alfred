@@ -22,6 +22,10 @@ schemes:
     build:
       targets:
         Jarvis: all
+    test:
+      config: Debug
+      targets:
+        - JarvisTests
     archive:
       config: Release
 targets:
@@ -111,3 +115,14 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app.widgets
         PRODUCT_NAME: AlfredWidgets
+  JarvisTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Jarvis
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app.tests
+        TEST_TARGET_NAME: Jarvis
