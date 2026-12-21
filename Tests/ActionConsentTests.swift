@@ -56,6 +56,17 @@ final class ActionConsentTests: XCTestCase {
         XCTAssertTrue(action.approvalMessage.contains("Please confirm"))
     }
 
+    func testOnlyOnePhoneActionCanBePreparedPerTurn() {
+        let env = ToolEnv(userText: "Open the calendar link.")
+        let first = Tools.queue(env, "https://example.com/first", "Open the first link")
+        let second = Tools.queue(env, "https://example.com/second", "Open the second link")
+
+        XCTAssertTrue(first.contains("Prepared, not executed"))
+        XCTAssertTrue(second.contains("only one action"))
+        XCTAssertEqual(env.actions.count, 1)
+        XCTAssertEqual(env.sideEffectCount, 1)
+    }
+
     func testOwnerConfirmationReasonNamesTheActionAndIsBounded() {
         let reason = ActionGate.reason(
             assistant: "Alfred",
