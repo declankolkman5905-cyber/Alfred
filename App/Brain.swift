@@ -265,7 +265,16 @@ enum Agent {
             }
             if !r.text.isEmpty { final = r.text }
             var results: [ToolResult] = []
+            let permittedToolNames = Set(specs.map { $0.name })
             for call in r.calls {
+                guard permittedToolNames.contains(call.name) else {
+                    results.append(ToolResult(
+                        id: call.id,
+                        name: call.name,
+                        output: "Blocked: this agent was not granted permission to use the \(call.name) tool."
+                    ))
+                    continue
+                }
                 let out = await Tools.run(call.name, call.args, env: env)
                 results.append(ToolResult(id: call.id, name: call.name, output: String(out.prefix(9000))))
             }
