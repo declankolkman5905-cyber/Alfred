@@ -1385,9 +1385,7 @@ mod tests {
         assert_eq!(first.is_revoked(&token.claims().token_id), Ok(true));
         drop(first);
 
-        let reopened = Keystone::with_state_file(
-            registry, config, Arc::new(clock), &path,
-        ).unwrap();
+        let reopened = Keystone::with_state_file(registry, config, Arc::new(clock), &path).unwrap();
         let verified = reopened.verify(&token.to_bytes()).unwrap();
         assert_eq!(reopened.consume(&verified), Err(TokenError::Revoked));
     }
@@ -1404,16 +1402,18 @@ mod tests {
         let token = owner.issue(&request()).unwrap();
 
         let first = Keystone::with_state_file(
-            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
-        ).unwrap();
+            registry.clone(),
+            config.clone(),
+            Arc::new(clock.clone()),
+            &path,
+        )
+        .unwrap();
         clock.set_wall(1_200);
         assert_eq!(first.verify(&token.to_bytes()), Err(TokenError::Expired));
         drop(first);
 
         clock.set_wall(1_000);
-        let reopened = Keystone::with_state_file(
-            registry, config, Arc::new(clock), &path,
-        ).unwrap();
+        let reopened = Keystone::with_state_file(registry, config, Arc::new(clock), &path).unwrap();
         assert_eq!(reopened.verify(&token.to_bytes()), Err(TokenError::Expired));
     }
 
@@ -1427,11 +1427,13 @@ mod tests {
         let clock = ManualClock::new(1_000, 0);
         let config = KeystoneConfig::default();
         let first = Keystone::with_state_file(
-            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
-        ).unwrap();
-        let second = Keystone::with_state_file(
-            registry, config, Arc::new(clock), &path,
-        ).unwrap();
+            registry.clone(),
+            config.clone(),
+            Arc::new(clock.clone()),
+            &path,
+        )
+        .unwrap();
+        let second = Keystone::with_state_file(registry, config, Arc::new(clock), &path).unwrap();
         let token = owner.issue(&request()).unwrap();
         let first_verified = first.verify(&token.to_bytes()).unwrap();
         let second_verified = second.verify(&token.to_bytes()).unwrap();
@@ -1468,13 +1470,17 @@ mod tests {
         std::fs::set_permissions(
             dir.path(),
             std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        ).unwrap();
+        )
+        .unwrap();
         let path = dir.path().join("token-state.bin");
         let owner = OwnerSigningKey::generate().unwrap();
         let mut registry = KeyRegistry::new();
         registry.trust(&owner.public_key()).unwrap();
         let result = Keystone::with_state_file(
-            registry, KeystoneConfig::default(), Arc::new(ManualClock::new(1_000, 0)), &path,
+            registry,
+            KeystoneConfig::default(),
+            Arc::new(ManualClock::new(1_000, 0)),
+            &path,
         );
         assert!(matches!(result, Err(KeystoneError::StateStore(_))));
     }
