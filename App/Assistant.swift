@@ -4,6 +4,7 @@ import UIKit
 import Speech
 import AVFoundation
 import LocalAuthentication
+import UserNotifications
 
 struct LogLine: Identifiable, Hashable {
     let id = UUID()
@@ -69,8 +70,10 @@ final class Assistant: ObservableObject {
     private var greetNext = false
     /// Bumped whenever a turn is cancelled or replaced, so a finished greeting doesn't resume a stale one.
     private var turn = 0
-    /// The turn the owner last stopped: nothing it prepared may open afterwards.
-    private var stoppedTurn = -1
+    /// The phone action of the reply being spoken now; `finish` handles it when the speech ends.
+    private var speakingAction: PendingAction?
+    /// Whether any action has waited since launch: if none has, a tapped "action waiting" is from before iOS closed the app.
+    private var actionKept = false
     /// The arrival brief's agenda, kept until it can be asked about.
     private var agendaPending = false
     /// Trips to the background so far: a refusal that spans one was nobody's choice.
@@ -96,6 +99,7 @@ final class Assistant: ObservableObject {
         _ = NetMonitor.shared
         CustomAgents.ensureDefaults()
         Task { [weak self] in
+            await Self.removeOldActionNotifications()
             await Notify.requestPermission()
             await ButlerReminders.refreshSigningReminder()
             await self?.scheduleBriefing()
@@ -145,9 +149,13 @@ final class Assistant: ObservableObject {
         UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil
     }
 
+    /// The owner is being listened to, or is hearing the "Yes?" before it.
+    private var ownerTalks: Bool { voice.mode == .command || (promptedOnce && voice.mode == .speaking) }
+
     /// Presents what was kept for a better moment, the action first. True if something started.
     @discardableResult
     func runWaiting() -> Bool {
+        guard !ownerTalks else { return false }   // the end of that turn comes back here
         if let a = pendingAction, canAsk, a.preapproved || !pilotOpen {
             pendingAction = nil
             open(a)
@@ -178,6 +186,7 @@ final class Assistant: ObservableObject {
     /// Called by "Talk to Jarvis" (Siri, Action button, Vocal Shortcuts) and the talk button.
     func listenNow(greet: Bool = true) {
         guard !pilotActive else { return }
+        keepSpeakingAction()
         turn += 1
         let t = turn
         voiceAnswer = nil
@@ -241,6 +250,7 @@ final class Assistant: ObservableObject {
     /// smart mode reads it at once, locked or not. It is composed on-device either way.
     private func giveAgenda() {
         guard consentContinuation == nil, consentPrompt == nil else { agendaPending = true; return }
+        keepSpeakingAction()
         turn += 1
         current?.cancel()
         voice.stopSpeaking()
@@ -348,8 +358,10 @@ final class Assistant: ObservableObject {
     }
 
     func run(_ text: String, speak: Bool, image: ImageInput? = nil) {
+        keepSpeakingAction()
         turn += 1
         current?.cancel()
+        if voice.mode == .speaking && !pilotActive { voice.hush() }
         promptedOnce = false
         phase = .thinking
         current = Task { [weak self] in
@@ -363,7 +375,7 @@ final class Assistant: ObservableObject {
 
     /// Stop. `keepWaiting` is for a face tap or the widget, which must not drop what waits.
     func cancelCurrent(keepWaiting: Bool = false) {
-        stoppedTurn = turn
+        speakingAction = nil
         turn += 1
         current?.cancel()
         resolveConsent(false)
@@ -400,7 +412,10 @@ final class Assistant: ObservableObject {
     /// Answers without opening the app (used by the "Ask Jarvis" shortcut action).
     func answer(_ text: String, speak: Bool) async -> String {
         addLog("you", text)
+        let before = phase
         let out = await process(text, image: nil)
+        // A tool leaves its phase behind; one with a sheet up belongs to another request.
+        if [.reading, .preparing, .approving, .executing].contains(phase) && consentPrompt == nil { phase = before }
         addLog(settings.name, out.text)
         if let a = out.actions.first { perform(a) }
         let spoken = Agent.speakable(out.text)
@@ -410,6 +425,7 @@ final class Assistant: ObservableObject {
 
     private func localCommand(_ text: String) -> String? {
         let t = text.lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil }   // as the Stop button does
         if ["stop", "cancel", "never mind", "nevermind", "that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
             return "Very good."
         }
@@ -448,14 +464,19 @@ final class Assistant: ObservableObject {
         guard !spoken.isEmpty else { finish(out, spoken: true); return }
         phase = .speaking
         let t = turn
+        speakingAction = out.actions.first
         voice.speak(String(spoken.prefix(1500))) { [weak self] in
-            guard let self = self else { return }
-            if self.turn == t {
-                self.finish(out, spoken: true)
-            } else if t != self.stoppedTurn, let action = out.actions.first {
-                self.keepDraft(action)   // something else took over mid-reply; its action is still wanted
-            }
+            guard let self = self, self.turn == t else { return }
+            self.speakingAction = nil
+            self.finish(out, spoken: true)
         }
+    }
+
+    /// Something else takes over mid-reply; the reply's action is still wanted, so it waits for the end of the new turn.
+    private func keepSpeakingAction() {
+        guard let a = speakingAction else { return }
+        speakingAction = nil
+        keep(a)
     }
 
     private func finish(_ out: AgentOutcome, spoken: Bool) {
@@ -475,12 +496,20 @@ final class Assistant: ObservableObject {
     }
 
     /// Opens a preapproved action at once, or presents the approval sheet for any other. One that cannot
-    /// be shown now (app not on screen, pilot open, another prompt up) waits.
+    /// be shown now (app not on screen, pilot open, another prompt up) waits. An older waiting one is dropped,
+    /// or it would open right after this one.
     func perform(_ a: PendingAction) {
+        dropWaiting()
         open(a)
     }
 
-    /// An action nobody is waiting on (a background job's, an interrupted reply's): shown if Alfred is idle,
+    private func dropWaiting() {
+        guard pendingAction != nil else { return }
+        pendingAction = nil
+        addLog("system", "A newer action has replaced the one that was waiting.")
+    }
+
+    /// An action nobody is waiting on (a background job's): shown if Alfred is idle,
     /// else kept for the end of the turn. False if another already waits, so this one was not kept.
     @discardableResult
     func keepDraft(_ a: PendingAction) -> Bool {
@@ -495,8 +524,9 @@ final class Assistant: ObservableObject {
 
     /// Stores a waiting action: not lost, and not counted as refused.
     private func keep(_ a: PendingAction) {
-        if pendingAction != nil { addLog("system", "A newer action has replaced the one that was waiting.") }
+        dropWaiting()
         pendingAction = a
+        actionKept = true
         ActionLogStore.shared.record(tool: a.tool, outcome: .waited, code: "needs_approval")
         guard UIApplication.shared.applicationState != .active else { return }
         let name = settings.name
@@ -504,17 +534,19 @@ final class Assistant: ObservableObject {
             // Never put recipients, message bodies, call details, or destinations in notification payloads.
             await Notify.schedule(
                 title: "\(name): action waiting",
-                body: "Open Alfred to review a prepared action. Nothing has been sent or run.",
+                body: a.preapproved ? Self.opensLater : "Open Alfred to review a prepared action. Nothing has been sent or run.",
                 at: Date().addingTimeInterval(1),
                 info: ["action": "review_pending"]
             )
         }
     }
 
+    private static let opensLater = "Open Alfred and I'll open that for you, master."
+
     private func hold(_ a: PendingAction) {
         keep(a)
-        if UIApplication.shared.applicationState != .active && !a.preapproved && !pilotActive && voice.mode == .busy {
-            let line = "I need you to open Alfred to approve that, master."
+        if UIApplication.shared.applicationState != .active && !pilotActive && voice.mode == .busy {
+            let line = a.preapproved ? Self.opensLater : "I need you to open Alfred to approve that, master."
             addLog(settings.name, line)
             phase = .speaking
             voice.speak(line) { [weak self] in self?.standDown() }
@@ -699,15 +731,36 @@ final class Assistant: ObservableObject {
     }
 
     func handleNotification(_ info: [String: String]) {
-        if let u = info["url"], let url = URL(string: u) {
-            // Only the action still waiting here keeps its mark; one rebuilt from the notification is unmarked and asks.
-            let a = pendingAction.flatMap { $0.url == url ? $0 : nil } ?? PendingAction(url: url, label: info["label"] ?? "")
-            pendingAction = nil
-            open(a)
-        }
-        if info["briefing"] != nil || info["brief"] == "morning", UserDefaults.standard.string(forKey: "lastBriefing") != todayKey { runBriefing() }
+        if info["action"] == "review_pending" { sayIfActionGone() }
+        if info["briefing"] != nil || info["brief"] == "morning", !pilotActive, consentPrompt == nil,
+           UserDefaults.standard.string(forKey: "lastBriefing") != todayKey { runBriefing() }
         if info["action"] == "arrival_brief", !pilotActive { giveAgenda() }
-        if let job = info["job"] { addLog("system", job) }
+        if let id = info["job"] {
+            let result = jobs.first { $0.id.uuidString == id }?.status ?? "That task's result is gone because the app was closed, master; please ask me again."
+            if !log.contains(where: { $0.text == result }) { addLog("\(settings.name) (task)", result) }
+        }
+    }
+
+    /// A tapped "action waiting" whose action went when iOS closed the app: actions live in memory only.
+    private func sayIfActionGone() {
+        Task {
+            _ = await waitUntilActive()
+            guard pendingAction == nil, !actionKept else { return }
+            let line = "That action is gone because the app was closed, master; please ask me again."
+            addLog(settings.name, line)
+            guard canAsk, phase == .sleeping || phase == .listening, voice.mode != .command else { return }
+            phase = .speaking
+            voice.speak(line) { self.standDown() }
+        }
+    }
+
+    /// Notifications from older versions carry a message, number or destination in "url" and "label".
+    private static func removeOldActionNotifications() async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests().filter { $0.content.userInfo["url"] != nil }
+        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier))
+        let delivered = await center.deliveredNotifications().filter { $0.request.content.userInfo["url"] != nil }
+        center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request.identifier))
     }
 
     func addLog(_ who: String, _ text: String) {
@@ -766,7 +819,7 @@ final class Assistant: ObservableObject {
             }
             self?.updateJob(id, status: result)
             self?.addLog("\(name) (task)", result)
-            await Notify.schedule(title: "\(name) finished a task", body: String(result.prefix(180)), at: Date().addingTimeInterval(1), info: ["job": result])
+            await Notify.schedule(title: "\(name) finished a task", body: "Open Alfred to see the result.", at: Date().addingTimeInterval(1), info: ["job": id.uuidString])
         }
         if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].task = t }
     }
