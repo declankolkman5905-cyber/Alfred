@@ -139,14 +139,34 @@ private let startFEN = "k7/8/2K5/8/8/8/8/7R w - - 0 1"
 
 @Test func noFenIsABoardError() {
     let boardError = UltronError.invalidArgument("the board could not be read")
-    for reply in ["UNREADABLE", "", "I see a chess board but cannot say more.", "8/8/8/8/8/8/8/8 x - - 0 1"] {
+    for reply in ["UNREADABLE", "", "I see a chess board but cannot say more.", "8/8/8/8/8/8/8/8 x - - 0 1",
+                  "UNREADABLE. Best guess: \(startFEN)", "unreadable - maybe \(startFEN)"] {
         #expect(throws: boardError) { try ChessVision.solve(modelReply: reply) }
     }
 }
 
 @Test func solveMateTimeLimitIsAcceptedAndClamped() throws {
-    for limit in [0.0, 0.0004, 20, 1e9, -3, .nan] as [TimeInterval] {
-        #expect(try Ultron.solveMate(fen: startFEN, maxMoves: 3, timeLimit: limit).fen.hasPrefix("k7/"))
+    let limits = [0.0, 0.0004, 20, 1e9, -3, .nan] as [TimeInterval]
+    let sent = try limits.map { try Ultron.solveMate(fen: startFEN, maxMoves: 3, timeLimit: $0).timeLimitMs }
+    #expect(sent == [1, 1, 20000, 120000, 1, 20000])
+}
+
+@Test func solveMateClampsMovesAndBudgetInsteadOfFailing() throws {
+    for moves in [0, 11, 255] as [UInt8] {
+        #expect(try Ultron.solveMate(fen: startFEN, maxMoves: moves, nodeBudget: 0, timeLimit: 5).fen.hasPrefix("k7/"))
+    }
+}
+
+@Test func anOversizedRankIsSkippedButAValidFenIsKept() throws {
+    let nineWide = "rnbqkbnrr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    #expect(try ChessVision.extractFEN(from: "\(nineWide)\nor rather \(startFEN)") == startFEN)
+}
+
+@Test func clocksStayOnTheFensLineAndFitSixteenBits() throws {
+    #expect(try ChessVision.extractFEN(from: "\(startFEN.dropLast(4))\n12 40") == "k7/8/2K5/8/8/8/8/7R w - - 0 1")
+    #expect(try ChessVision.extractFEN(from: "k7/8/2K5/8/8/8/8/7R w - - 65535 65535") == "k7/8/2K5/8/8/8/8/7R w - - 65535 65535")
+    #expect(throws: UltronError.invalidArgument("the board could not be read")) {
+        try ChessVision.extractFEN(from: "k7/8/2K5/8/8/8/8/7R w - - 65536 1")
     }
 }
 

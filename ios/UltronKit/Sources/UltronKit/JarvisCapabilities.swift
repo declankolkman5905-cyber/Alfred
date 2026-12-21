@@ -67,17 +67,22 @@ public enum ChessVision {
     private static let fenPattern: NSRegularExpression = {
         let rank = "[pnbrqkPNBRQK1-8]+"
         let pattern = "(?<![A-Za-z0-9/])((?:\(rank)/){7}\(rank))\\s+([wb])\\s+(-|(?=[KQkq])K?Q?k?q?)\\s+(-|[a-h][36])"
-            + "(?:\\s+(\\d+)(?:\\s+(\\d+))?)?(?![A-Za-z0-9/])"
+            + "(?:[ \\t]+(\\d+)(?:[ \\t]+(\\d+))?)?(?![A-Za-z0-9/])"
         // The pattern is a constant, so a failure here is a programming error.
         return try! NSRegularExpression(pattern: pattern)
     }()
 
     /// The one FEN in a model reply: scans the whole text, ignoring quotes,
     /// backticks, a "FEN:" label and trailing punctuation. Missing move
-    /// counters become " 0 1". Throws when there is no FEN, or when there
-    /// are two different ones; identical repeats are fine.
+    /// counters become " 0 1"; the counters must sit on the FEN's line and
+    /// be at most 65535. Throws when the reply says UNREADABLE (the prompt's
+    /// "not sure" answer, even if a guess follows), when there is no FEN, or
+    /// when there are two different ones; identical repeats are fine.
     static func extractFEN(from modelReply: String) throws -> String {
         let text = modelReply
+        if text.range(of: "\\bUNREADABLE\\b", options: [.regularExpression, .caseInsensitive]) != nil {
+            throw UltronError.invalidArgument("the board could not be read")
+        }
         let whole = NSRange(text.startIndex..., in: text)
         var found: [String] = []
         for match in fenPattern.matches(in: text, range: whole) {
@@ -87,7 +92,9 @@ public enum ChessVision {
             }
             guard let placement = group(1), let side = group(2), let castling = group(3), let passant = group(4),
                   placement.split(separator: "/").allSatisfy({ rankWidth($0) == 8 }) else { continue }
-            let fen = "\(placement) \(side) \(castling) \(passant) \(group(5) ?? "0") \(group(6) ?? "1")"
+            let halfmove = group(5) ?? "0", fullmove = group(6) ?? "1"
+            guard (Int(halfmove) ?? .max) <= 65535, (Int(fullmove) ?? .max) <= 65535 else { continue }
+            let fen = "\(placement) \(side) \(castling) \(passant) \(halfmove) \(fullmove)"
             if !found.contains(fen) { found.append(fen) }
         }
         guard let first = found.first else { throw UltronError.invalidArgument("the board could not be read") }

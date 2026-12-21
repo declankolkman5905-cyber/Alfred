@@ -158,10 +158,13 @@ public struct MateResult: Decodable, Sendable {
     public let nodes: UInt64
     public let notes: [String]
     public let fen: String
+    /// The wall-clock limit the kernel applied, in milliseconds.
+    public let timeLimitMs: Int?
 
     enum CodingKeys: String, CodingKey {
         case outcome, moves, method, noMateBelow = "no_mate_below", within
         case lineUci = "line_uci", lineSan = "line_san", nodes, notes, fen
+        case timeLimitMs = "time_limit_ms"
     }
 
     /// A sentence for Jarvis to speak. Starts with the side to move (from the
