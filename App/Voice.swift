@@ -587,11 +587,18 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
     @objc private func mediaReset(_ n: Notification) {
         DispatchQueue.main.async {
+            self.stopTask()
             self.stopCloud()
             self.abandonSpeech()
+            // A media-services reset is an interruption too: invalidate any pending response,
+            // approval, or action before a freshly-created audio engine starts listening again.
+            Task { @MainActor in Assistant.shared.audioInterrupted() }
             self.engine = AVAudioEngine()
             self.tapInstalled = false
             self.restartEngine()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                Task { @MainActor in Assistant.shared.audioInterruptionEnded() }
+            }
         }
     }
     func restartEngine() {
