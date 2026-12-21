@@ -171,8 +171,8 @@ enum ToolAuthorization {
         // running automations plus an unrelated mention must not authorize this Shortcut.
         let escapedName = NSRegularExpression.escapedPattern(for: trimmed)
         let named = #"\b"# + escapedName + #"\b"#
-        let actionBeforeName = #"\b(run|execute|launch|start|use)\b.{0,40}"# + named
-        let actionAfterName = named + #".{0,40}\b(run|execute|launch|start|use)\b"#
+        let actionBeforeName = #"\b(run|execute|launch|start|use)\b.{0,20}"# + named
+        let actionAfterName = named + #".{0,20}\b(run|execute|launch|start|use)\b"#
         // Normalize line breaks because String's regex comparison options have no dot-all flag.
         let normalizedRequest = request.replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
