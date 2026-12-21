@@ -116,12 +116,18 @@ struct TelemetryBar: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 3)) { _ in
             let b = Telemetry.batteryPercent()
+            let charging = Telemetry.charging()
             HStack(spacing: 14) {
-                Label(b < 0 ? "--" : "\(b)%", systemImage: Telemetry.charging() ? "battery.100.bolt" : "battery.75")
+                Label(b < 0 ? "--" : "\(b)%", systemImage: charging ? "battery.100.bolt" : "battery.75")
+                    .accessibilityLabel(b < 0 ? "Battery unknown" : "Battery \(b) percent\(charging ? ", charging" : "")")
                 Label(Telemetry.thermal(), systemImage: "thermometer.medium")
+                    .accessibilityLabel("Temperature \(Telemetry.thermal())")
                 Label(NetMonitor.shared.status, systemImage: "antenna.radiowaves.left.and.right")
+                    .accessibilityLabel("Network \(NetMonitor.shared.status)")
                 Label("\(Int(Telemetry.memoryMB())) MB", systemImage: "memorychip")
+                    .accessibilityLabel("Alfred is using \(Int(Telemetry.memoryMB())) megabytes of memory")
             }
+            .lineLimit(1).minimumScaleFactor(0.6)
             .font(.system(.caption2, design: .monospaced))
             .foregroundStyle(Theme.accent.opacity(0.8))
         }
@@ -199,7 +205,7 @@ struct HUDView: View {
                 if !voice.problem.isEmpty {
                     Label(voice.problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.warning)
                 }
-                Waveform(level: voice.level)
+                Waveform(level: voice.level).accessibilityHidden(true)
 
                 transcript
                 jobsList
@@ -274,8 +280,8 @@ struct HUDView: View {
                         Text("⧗ \(job.title)").lineLimit(1)
                         Spacer()
                         if job.status == "Working…" {
-                            Button("Stop") { a.cancelJob(job.id) }.font(.caption)
-                                .padding(.horizontal, 12).padding(.vertical, 8)
+                            Button { a.cancelJob(job.id) } label: { Text("Stop").font(.caption).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                                .accessibilityLabel("Stop \(job.title)")
                         } else {
                             Text("done").font(.caption).foregroundStyle(.secondary)
                         }
@@ -290,6 +296,7 @@ struct HUDView: View {
         HStack(spacing: 8) {
             Button { a.listenNow(greet: false) } label: { Label("Talk", systemImage: "mic.fill") }
             Button { a.cancelCurrent() } label: { Label("Stop", systemImage: "stop.fill") }
+                .accessibilityLabel("Stop Alfred")
             Button { showCamera = true } label: { Label("Look", systemImage: "camera.fill") }
                 .accessibilityHint("Takes a photo for Alfred to look at")
             Button { showPhotoPicker = true } label: { Label("Photo", systemImage: "photo.fill") }
@@ -304,6 +311,7 @@ struct HUDView: View {
                 .accessibilityHint("Opens the screen pilot")
         }
         .labelStyle(VerticalLabelStyle())
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundStyle(Theme.accent)
     }
 
@@ -323,7 +331,7 @@ struct HUDView: View {
                 .textFieldStyle(.roundedBorder)
                 .submitLabel(.send)
                 .onSubmit { send() }
-            Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+            Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("Send")
             Menu {
                 Button("Work on it in the background") { let t = typed; typed = ""; if !t.isEmpty { a.startJob(t) } }
@@ -332,7 +340,7 @@ struct HUDView: View {
                     typed = ""
                     Task { if let img = await SharedScreen.latestScreenshot() { a.ask(q, image: img) } else { a.addLog("system", "No screenshot found (or Photos access is off).") } }
                 }
-            } label: { Image(systemName: "ellipsis.circle").font(.title2) }
+            } label: { Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
             .accessibilityLabel("More options")
         }
         .foregroundStyle(Theme.accent)
@@ -354,5 +362,6 @@ struct VerticalLabelStyle: LabelStyle {
             configuration.icon.font(.title3)
             configuration.title.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
         }
+        .frame(minWidth: 40, minHeight: 44).contentShape(Rectangle())
     }
 }
