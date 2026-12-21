@@ -1376,7 +1376,10 @@ mod tests {
         let token = owner.issue(&request()).unwrap();
 
         let first = Keystone::with_state_file(
-            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
+            registry.clone(),
+            config.clone(),
+            Arc::new(clock.clone()),
+            &path,
         )
         .unwrap();
         first
