@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Alfred's face: an elderly English butler in a dark, dramatic comic-book style (heavy ink, flat
-/// shadow shapes, a little halftone), head and shoulders in his black tailcoat, against a night city of
-/// deco towers under a pale moon. His pose shows the state; his mouth and moustache follow your voice.
-/// Poses blend over a moment when the state changes.
+/// Alfred, full length: an elderly English butler in a black tailcoat, standing on a grey plinth in
+/// front of a night city of deco towers under a pale moon. Flat cel shading, clean black outlines.
+/// His pose shows the state; his mouth and moustache follow your voice. Poses blend over a moment
+/// when the state changes.
 struct CreatureView: View {
     var phase: Assistant.Phase
     var level: Float
@@ -16,8 +16,9 @@ struct CreatureView: View {
             CreatureDrawing(phase: phase, level: level, time: ctx.date.timeIntervalSinceReferenceDate,
                             motion: motion, still: reduceMotion)
         }
-        .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: CreaturePainter.side, maxHeight: CreaturePainter.side)
+        .aspectRatio(CreaturePainter.width / CreaturePainter.height, contentMode: .fit)
+        .frame(maxWidth: CreaturePainter.maxHeight * CreaturePainter.width / CreaturePainter.height,
+               maxHeight: CreaturePainter.maxHeight)
         .onChange(of: phase) { old, _ in
             let now = Date().timeIntervalSinceReferenceDate
             motion = (motion ?? CreatureMotion(settledIn: old)).changing(from: old, at: now)
@@ -41,8 +42,8 @@ struct CreatureDrawing: View {
         let painter = CreaturePainter(phase: phase, level: CGFloat(min(max(level, 0), 1)), time: time,
                                       motion: motion ?? CreatureMotion(settledIn: phase), still: still)
         Canvas { ctx, size in
-            let s = min(size.width, size.height) / CreaturePainter.side
-            ctx.translateBy(x: (size.width - CreaturePainter.side * s) / 2, y: (size.height - CreaturePainter.side * s) / 2)
+            let s = min(size.width / CreaturePainter.width, size.height / CreaturePainter.height)
+            ctx.translateBy(x: (size.width - CreaturePainter.width * s) / 2, y: (size.height - CreaturePainter.height * s) / 2)
             ctx.scaleBy(x: s, y: s)
             painter.paint(&ctx)
         }
@@ -61,10 +62,15 @@ struct CreaturePose {
     var browRaise: Double = 0   // his left brow only (on the viewer's right), points up
     var lookX: Double = 0       // -1 to his right (the viewer's left), 1 to his left
     var lookY: Double = 0       // -1 up, 1 down
-    var sleepy: Double = 0      // 1 asleep: dimmer, paler, breathing instead of swaying
+    var sleepy: Double = 0      // 1 asleep: dimmer, paler, breathing slowly
     var talk: Double = 0        // how far the mouth may open
     var spectacles: Double = 0  // half-moon spectacles, faded in while thinking
-    var glow: Double = 0        // the slow rings of thought behind his head
+    var glow: Double = 0        // the slow rings of thought around his head
+    var yaw: Double = 1         // 1 turned three-quarters to the viewer's left, 0 facing the viewer
+    var lean: Double = 0        // upper body, degrees forward (a bow)
+    var handUp: Double = 0      // 0 hand at the chest, 1 hand at the chin
+    var gesture: Double = 0     // the raised hand opens a little
+    var rim: Double = 0         // soft blue rim light round the coat
 
     /// How fast each state's motion runs; it scales the phase clock, never the wall clock.
     static func speed(_ phase: Assistant.Phase) -> Double {
@@ -80,16 +86,17 @@ struct CreaturePose {
     init(_ phase: Assistant.Phase, clock c: Double) {
         switch phase {
         case .sleeping:
-            tilt = -3; lift = -5; bow = 1; eyeOpen = 0; sleepy = 1
+            tilt = -4; lift = -7; bow = 1; eyeOpen = 0; sleepy = 1; lean = 3.0
         case .listening:
-            tilt = 3 + sin(c * 0.7) * 1.2; lift = sin(c * 0.9) * 0.6; browLift = 1.5
+            tilt = sin(c * 0.7) * 0.8; lift = 1.5 + sin(c * 0.9) * 0.5; browLift = 1.0; yaw = 0.05; rim = 1
         case .heard:
-            tilt = 1; lift = 2.5; browLift = 3.5
+            tilt = 0.5; lift = -2.0; bow = 0.3; browLift = 4.0; browRaise = 2.5; yaw = 0.2; lean = 2.5
         case .thinking:
-            tilt = -2 + sin(c * 0.8) * 1.5; browLift = 0.5; browRaise = 5; lookX = 0.75; lookY = -0.8
-            spectacles = 1; glow = 1
+            tilt = -3 + sin(c * 0.8) * 1.0; lift = -1.0; browLift = -0.5; browRaise = 6; lookX = 0.8; lookY = -0.9
+            spectacles = 1; glow = 1; handUp = 1.0; gesture = 0.2
         case .speaking:
-            tilt = sin(c * 1.3) * 1.8; talk = 1; browLift = 0.6
+            tilt = sin(c * 1.5) * 2.2; lift = sin(c * 2.0) * 1.2; talk = 1; browLift = 1.5; yaw = 0.4
+            gesture = 0.6 + 0.4 * sin(c * 2.5); handUp = 0.3
         }
     }
 
@@ -100,6 +107,8 @@ struct CreaturePose {
         p.eyeOpen = mix(a.eyeOpen, eyeOpen); p.browLift = mix(a.browLift, browLift); p.browRaise = mix(a.browRaise, browRaise)
         p.lookX = mix(a.lookX, lookX); p.lookY = mix(a.lookY, lookY); p.sleepy = mix(a.sleepy, sleepy)
         p.talk = mix(a.talk, talk); p.spectacles = mix(a.spectacles, spectacles); p.glow = mix(a.glow, glow)
+        p.yaw = mix(a.yaw, yaw); p.lean = mix(a.lean, lean); p.handUp = mix(a.handUp, handUp)
+        p.gesture = mix(a.gesture, gesture); p.rim = mix(a.rim, rim)
         return p
     }
 }
@@ -144,9 +153,13 @@ struct CreatureMotion {
     }
 }
 
-/// Draws the butler in his comic panel on a 280×280 canvas.
+
+/// Draws the butler on a 418×732 canvas (the proportions of a tall portrait).
 private struct CreaturePainter {
-    static let side: CGFloat = 280
+    static let width: CGFloat = 418
+    static let height: CGFloat = 732
+    /// The tallest he is drawn in the HUD, in points.
+    static let maxHeight: CGFloat = 320
 
     let phase: Assistant.Phase
     let level: CGFloat
@@ -179,16 +192,23 @@ private struct CreaturePainter {
         }
     }
 
+    /// Head space is the old 280-point head drawing: its neck joint sits at (140, 192).
     private let neckJoint = CGPoint(x: 140, y: 192)
+    /// Where that joint lands on the body, and the head's size on it.
+    private let neckAt = CGPoint(x: 204, y: 153)
+    private let headScale: CGFloat = 0.49
+    private let hip = CGPoint(x: 214, y: 340)
 
     private func lineStyle(_ width: CGFloat) -> StrokeStyle {
         StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
     }
 
-    private var nodDip: CGFloat {
-        guard phase == .heard, !still else { return 0 }
-        let t = min(1, max(0, (since - 0.2) / 0.45))
-        return CGFloat(2.5 * sin(t * .pi))
+    /// 0 to 1 and back over the small bow of "Yes?".
+    private var bowPulse: CGFloat {
+        guard phase == .heard else { return 0 }
+        if still { return 0.8 }
+        let t = min(1, max(0, (since - 0.1) / 0.6))
+        return CGFloat(sin(t * .pi))
     }
 
     private var glint: Double {
@@ -199,65 +219,83 @@ private struct CreaturePainter {
     }
 
     private var mouthOpen: CGFloat {
-        let chatter = still ? 0.35 : 0.2 + 0.2 * CGFloat(sin(time * 12))
-        return CGFloat(pose.talk) * min(1, max(level, chatter))
+        let voiceFactor = CGFloat(min(max(level, 0), 1))
+        let chatter = still ? 0.4 : 0.05 + 0.95 * abs(CGFloat(sin(time * 14)))
+        let activeLevel = voiceFactor > 0.02 ? voiceFactor : chatter
+        return CGFloat(pose.talk) * activeLevel
     }
 
     func paint(_ ctx: inout GraphicsContext) {
-        // 1. Night city panel: deep blue sky, a pale moon, deco towers with lit windows, fine grain
+        // 1. The night city: gradient sky, a pale moon, deco towers with lit windows, black ground, grain
         ctx.fill(Figure.panel, with: .color(Palette.panelEdge))
         var page = ctx
         page.clip(to: Figure.panel)
         page.fill(
             Figure.panel,
-            with: .linearGradient(
-                Gradient(colors: [Palette.skyTop, Palette.skyMid, Palette.skyLow]),
-                startPoint: CGPoint(x: 140, y: 12),
-                endPoint: CGPoint(x: 140, y: 210)
-            )
+            with: .linearGradient(Figure.sky, startPoint: CGPoint(x: 210, y: 8), endPoint: CGPoint(x: 210, y: 520))
         )
         page.fill(
-            Path(ellipseIn: Figure.circle(Figure.moon, 34)),
+            Path(ellipseIn: Figure.circle(Figure.moon, 62)),
             with: .radialGradient(
-                Gradient(colors: [Palette.moonGlow.opacity(0.4), Palette.moonGlow.opacity(0)]),
-                center: Figure.moon, startRadius: 10, endRadius: 34
+                Gradient(colors: [Palette.moonGlow.opacity(0.28), Palette.moonGlow.opacity(0)]),
+                center: Figure.moon, startRadius: 24, endRadius: 62
             )
         )
-        page.fill(Path(ellipseIn: Figure.circle(Figure.moon, 12)), with: .color(Palette.moon))
+        page.fill(Path(ellipseIn: Figure.circle(Figure.moon, 27)), with: .color(Palette.moon))
+        page.fill(Figure.deepTowers, with: .color(Palette.towerDeep))
         page.fill(Figure.farTowers, with: .color(Palette.towerFar))
         page.fill(Figure.farWindows, with: .color(Palette.windowFar))
         page.fill(Figure.nearTowers, with: .color(Palette.towerNear))
         page.fill(Figure.nearWindows, with: .color(Palette.windowNear))
-        page.fill(Figure.grain, with: .color(Palette.ink.opacity(0.35)))
+        // A few windows go dark while he stands by.
+        var flicker = page
+        flicker.opacity = 1 - pose.sleepy * 0.9
+        flicker.fill(Figure.farWindowsDim, with: .color(Palette.windowFar))
+        flicker.fill(Figure.nearWindowsDim, with: .color(Palette.windowNear))
+        page.fill(Figure.ground, with: .color(Palette.ground))
+        // film grain sits on the scene only, not on the figure
+        page.fill(Figure.grain, with: .color(Palette.grain))
 
         // State auras & thought effects
         if arrival < 1 { drawAura(page, previous, fade: 1 - arrival) }
         drawAura(page, phase, fade: arrival)
         if pose.glow > 0.01 { drawThoughtRings(page) }
-        drawEmphasis(page)
 
-        // 2. Animated body (breathing & idle sway)
-        var body = page
-        let breath = 1 + 0.016 * sin(time * 1.2) * pose.sleepy
-        body.translateBy(x: 140, y: 280)
-        body.scaleBy(x: 1 + (breath - 1) * 0.5, y: breath)
-        body.translateBy(x: -140, y: -280)
-        body.translateBy(x: 0, y: CGFloat(sin(clock * 1.1) * 1.2 * (1 - pose.sleepy)))
+        // 2. The figure on his plinth, a little larger than the page so he fills it
+        var fig = page
+        fig.translateBy(x: 208, y: Figure.figureTop)
+        fig.scaleBy(x: Figure.figureScale, y: Figure.figureScale)
+        fig.translateBy(x: -208, y: -Figure.figureTop)
+        if pose.rim > 0.01 {
+            // listening: a soft blue glow behind him, off the outline
+            var glow = page
+            glow.opacity = 0.25 * pose.rim
+            glow.fill(Path(ellipseIn: CGRect(x: 36, y: 90, width: 344, height: 560)),
+                      with: .radialGradient(Gradient(colors: [Palette.coldRim.opacity(0.55), Palette.coldRim.opacity(0)]),
+                                            center: CGPoint(x: 212, y: 340), startRadius: 60, endRadius: 230))
+        }
+        drawPlinth(fig)
+        drawLowerBody(fig)
 
-        drawNeck(body)
-        drawCoat(body)
+        var upper = fig
+        let breath = CGFloat(sin(clock * 2.2)) * (pose.sleepy > 0.5 ? 0.012 : 0.004)
+        upper.translateBy(x: hip.x, y: hip.y)
+        upper.rotate(by: .degrees(-(pose.lean + Double(bowPulse) * 5)))
+        upper.scaleBy(x: 1, y: 1 + breath)
+        upper.translateBy(x: -hip.x, y: -hip.y)
+        drawTorso(upper)
 
-        // 3. Animated head & facial features
-        var head = body
-        head.translateBy(x: 0, y: nodDip - CGFloat(pose.lift))
-        head.translateBy(x: neckJoint.x, y: neckJoint.y)
+        // 3. Head and face, in the old head's own space, scaled onto the neck
+        var head = upper
+        head.translateBy(x: neckAt.x, y: neckAt.y + (bowPulse * 2 - CGFloat(pose.lift)) * headScale)
         head.rotate(by: .degrees(pose.tilt))
+        head.scaleBy(x: headScale * (1 - 0.05 * CGFloat(pose.yaw)), y: headScale)
         head.translateBy(x: -neckJoint.x, y: -neckJoint.y)
 
+        drawNeck(head)
         drawHead(head)
-
         var features = head
-        features.translateBy(x: 0, y: CGFloat(pose.bow) * 3)
+        features.translateBy(x: -5 * CGFloat(pose.yaw), y: CGFloat(pose.bow) * 3)
         drawEye(features, at: Figure.eyes[0], isLitSide: true)
         drawEye(features, at: Figure.eyes[1], isLitSide: false)
         drawBrows(features)
@@ -266,16 +304,19 @@ private struct CreaturePainter {
         drawHairFront(head)
         if pose.spectacles > 0.01 { drawSpectacles(features) }
 
-        // Sleeping 'Z' glyphs
+        drawTie(upper)
+        drawRaisedArm(upper)
+
+        // Cues
         if phase == .sleeping {
             var z = page
             z.opacity = arrival
             drawSleepyZ(z)
         }
+        drawSparkle(page)
 
-        // Panel borders: gold accent inner stroke + heavy 3 pt ink outer line
-        ctx.stroke(Figure.panelInner, with: .color(Theme.accent.opacity(0.9)), style: lineStyle(1.5))
-        ctx.stroke(Figure.panel, with: .color(Palette.ink), style: lineStyle(3.0))
+        // Panel edge: one plain ink line, no frame
+        ctx.stroke(Figure.panel, with: .color(Palette.ink), style: lineStyle(4))
 
         if phase == .speaking { drawSpeechTail(ctx) }
     }
@@ -289,171 +330,244 @@ private struct CreaturePainter {
         case .thinking: strength = 0.32 + 0.08 * sin(clock * 1.2)
         default: strength = 0.22 + Double(level) * 0.22
         }
-        let radius = 138 + level * 12
-        let center = CGPoint(x: 140, y: 122)
+        let radius = 250 + level * 30
+        let center = CGPoint(x: 212, y: 300)
         var aura = ctx
         aura.opacity = strength * fade
         aura.fill(
             Path(ellipseIn: Figure.circle(center, radius)),
-            with: .radialGradient(Figure.aura(p), center: center, startRadius: 18, endRadius: radius)
+            with: .radialGradient(Figure.aura(p), center: center, startRadius: 40, endRadius: radius)
         )
     }
 
     private func drawThoughtRings(_ ctx: GraphicsContext) {
-        let center = CGPoint(x: 140, y: 104)
+        let center = CGPoint(x: 204, y: 112)
         for i in 0..<3 {
             let f = fract(clock * 0.25 + Double(i) / 3.0)
-            let r = 74 + CGFloat(f) * 64
+            let r = 62 + CGFloat(f) * 100
             ctx.stroke(
                 Path(ellipseIn: Figure.circle(center, r)),
                 with: .color(Theme.thinking.opacity(0.85 * sin(f * .pi) * pose.glow)),
-                style: lineStyle(2.2)
+                style: lineStyle(3.4)
             )
         }
     }
 
-    private func drawEmphasis(_ ctx: GraphicsContext) {
-        let heardShow = phase == .heard ? (still ? 1 : min(1, since / 0.12)) : 0
-        if heardShow > 0.01 {
-            var c = ctx
-            c.opacity = heardShow
-            c.stroke(Figure.heardBurst, with: .color(Theme.accent), style: lineStyle(4.2))
-            c.stroke(Figure.heardBurst, with: .color(Palette.ink), style: lineStyle(2.4))
-        }
-        if phase == .thinking {
-            var c = ctx
-            c.opacity = arrival * (0.65 + 0.35 * sin(clock * 2.4))
-            c.stroke(Figure.thinkFlicks, with: .color(Theme.thinking), style: lineStyle(3.5))
-            c.stroke(Figure.thinkFlicks, with: .color(Palette.ink), style: lineStyle(2.0))
+    /// The "Yes?" sparkle beside his head.
+    private func drawSparkle(_ ctx: GraphicsContext) {
+        let g = glint
+        guard g > 0.01 else { return }
+        for (x, y, k) in [(CGFloat(268), CGFloat(92), CGFloat(1)), (CGFloat(286), CGFloat(138), CGFloat(0.55))] {
+            var star = ctx
+            star.opacity = g
+            star.translateBy(x: x, y: y)
+            star.scaleBy(x: (8 + 16 * g) * k, y: (8 + 16 * g) * k)
+            star.fill(Figure.sparkle, with: .color(Palette.shine))
+            star.stroke(Figure.sparkle, with: .color(Theme.accent), style: lineStyle(0.12))
         }
     }
 
     private func drawSpeechTail(_ ctx: GraphicsContext) {
         var c = ctx
         c.opacity = arrival
-        let len = 14 + level * 7
+        let len = 14 + level * 6
         var tail = Path()
-        tail.move(to: CGPoint(x: 180, y: Figure.panelBottom - 1))
-        tail.addLine(to: CGPoint(x: 168, y: Figure.panelBottom + len))
-        tail.addLine(to: CGPoint(x: 202, y: Figure.panelBottom - 1))
+        tail.move(to: CGPoint(x: 250, y: Figure.panelBottom - 1))
+        tail.addLine(to: CGPoint(x: 234, y: Figure.panelBottom + len))
+        tail.addLine(to: CGPoint(x: 286, y: Figure.panelBottom - 1))
         tail.closeSubpath()
         c.fill(tail, with: .color(Palette.panelEdge))
         var edge = Path()
-        edge.move(to: CGPoint(x: 180, y: Figure.panelBottom))
-        edge.addLine(to: CGPoint(x: 168, y: Figure.panelBottom + len))
-        edge.addLine(to: CGPoint(x: 202, y: Figure.panelBottom))
-        c.stroke(edge, with: .color(Palette.ink), style: lineStyle(3.0))
+        edge.move(to: CGPoint(x: 250, y: Figure.panelBottom))
+        edge.addLine(to: CGPoint(x: 234, y: Figure.panelBottom + len))
+        edge.addLine(to: CGPoint(x: 286, y: Figure.panelBottom))
+        c.stroke(edge, with: .color(Palette.ink), style: lineStyle(6.5))
     }
 
-    // MARK: - Body & Suit Drawing
+    private func drawSleepyZ(_ ctx: GraphicsContext) {
+        for i in 0..<2 {
+            let p = fract(time * 0.16 + Double(i) / 2.0)
+            var z = ctx
+            z.opacity = sin(p * .pi) * 0.95
+            z.translateBy(x: 250 + CGFloat(p) * 24, y: 98 - CGFloat(p) * 44)
+            z.scaleBy(x: 14 + CGFloat(p) * 8, y: 14 + CGFloat(p) * 8)
+            z.stroke(Figure.zGlyph, with: .color(Palette.coldRim), style: lineStyle(0.3))
+            z.stroke(Figure.zGlyph, with: .color(Palette.ink), style: lineStyle(0.16))
+        }
+    }
+
+    private func fract(_ x: Double) -> Double { x - floor(x) }
+
+    // MARK: - Plinth, legs and shoes
+
+    private func drawPlinth(_ ctx: GraphicsContext) {
+        // one continuous side band, darker toward its foot; a plain lit top, no engraving
+        ctx.fill(Figure.plinthSide, with: .linearGradient(
+            Gradient(colors: [Palette.plinthSide, Palette.plinthSideShade]),
+            startPoint: CGPoint(x: 0, y: Figure.plinthCentre.y), endPoint: CGPoint(x: 0, y: Figure.plinthCentre.y + 62)))
+        ctx.stroke(Figure.plinthSide, with: .color(Palette.ink), style: lineStyle(4))
+        ctx.fill(Figure.plinthTop, with: .radialGradient(
+            Gradient(colors: [Palette.plinthLit, Palette.plinthTop]),
+            center: Figure.plinthCentre, startRadius: 30, endRadius: 150))
+        var t = ctx
+        t.clip(to: Figure.plinthTop)
+        t.fill(Figure.plinthGrain, with: .color(Palette.plinthGrain))
+        ctx.stroke(Figure.plinthTop, with: .color(Palette.ink), style: lineStyle(4))
+        // soft shadows under the shoes
+        for e in Figure.shoeShadows {
+            ctx.fill(Path(ellipseIn: e), with: .color(Palette.contactShadow.opacity(0.6)))
+        }
+    }
+
+    private func drawLowerBody(_ ctx: GraphicsContext) {
+        // split coat tails behind the legs
+        // the legs and tails are drawn a little long: stretched down from the hips
+        var long = ctx
+        long.translateBy(x: 0, y: 300)
+        long.scaleBy(x: 1, y: Figure.legStretch)
+        long.translateBy(x: 0, y: -300)
+        long.fill(Figure.tails, with: .color(Palette.coat))
+        long.stroke(Figure.tails, with: .color(Palette.ink), style: lineStyle(3.4))
+        long.stroke(Figure.tailEdge, with: .color(Palette.coatHighlight.opacity(0.8)), style: lineStyle(1.6))
+        // slim pointed oxfords, under the trouser hems
+        for (shoe, shine) in zip(Figure.shoes, Figure.shoeShines) {
+            ctx.fill(shoe, with: .color(Palette.shoe))
+            ctx.stroke(shoe, with: .color(Palette.ink), style: lineStyle(3))
+            ctx.stroke(shine, with: .color(Palette.shoeShine), style: lineStyle(2.2))
+        }
+        // trousers: the back leg in shade, the weight-bearing front leg lit, one crease on it
+        for (leg, shadow) in [(Figure.legLeft, true), (Figure.legRight, false)] {
+            long.fill(leg, with: .color(shadow ? Palette.trouserShadow : Palette.trouser))
+            long.stroke(leg, with: .color(Palette.ink), style: lineStyle(3.4))
+        }
+        long.stroke(Figure.legCrease, with: .color(Palette.creaseLine), style: lineStyle(1.8))
+    }
+
+    // MARK: - Torso
+
+    private func drawTorso(_ ctx: GraphicsContext) {
+        // coat, with its front cut away over the waistcoat
+        ctx.fill(Figure.coat, with: .color(Palette.coat))
+        var shade = ctx
+        shade.clip(to: Figure.coat)
+        shade.fill(Figure.coatShade, with: .color(Palette.clothShadow))
+        ctx.stroke(Figure.coat, with: .color(Palette.ink), style: lineStyle(4))
+        let rimMix = 0.75 + 0.25 * pose.rim
+        ctx.stroke(Figure.coatLitEdge, with: .color(Palette.coatHighlight.opacity(rimMix)), style: lineStyle(2.2))
+        ctx.stroke(Figure.frontEdgeRight, with: .color(Palette.ink), style: lineStyle(2.6))
+
+        // the hanging arm (his left): sleeve, white cuff, loosely closed hand
+        ctx.fill(Figure.cuffRight, with: .color(Palette.cuff))
+        ctx.stroke(Figure.cuffRight, with: .color(Palette.ink), style: lineStyle(2.4))
+        ctx.fill(Figure.armHang, with: .color(Palette.coat))
+        ctx.stroke(Figure.armHang, with: .color(Palette.ink), style: lineStyle(3.6))
+        ctx.stroke(Figure.armEdge, with: .color(Palette.coatHighlight.opacity(rimMix)), style: lineStyle(1.6))
+        ctx.fill(Figure.fist, with: .color(Palette.skinShadow))
+        ctx.stroke(Figure.fistLines, with: .color(Palette.ink), style: lineStyle(2))
+        ctx.stroke(Figure.fist, with: .color(Palette.ink), style: lineStyle(3))
+
+        // shirt front, black studs, low waistcoat, lapels: the chest plane turned toward the viewer's left
+        var f = ctx
+        f.translateBy(x: Figure.turnShift, y: 0)
+        f.fill(Figure.shirt, with: .color(Palette.shirtLit))
+        var sh = f
+        sh.clip(to: Figure.shirt)
+        sh.fill(Figure.shirtShade, with: .color(Palette.shirtShadow))
+        f.stroke(Figure.shirt, with: .color(Palette.ink), style: lineStyle(2.6))
+        for c in Figure.studs {
+            f.fill(Path(ellipseIn: Figure.circle(c, 3.8)), with: .color(Palette.ink))
+            f.fill(Path(ellipseIn: Figure.circle(CGPoint(x: c.x - 1, y: c.y - 1), 1.1)), with: .color(Palette.studGlint))
+        }
+        f.fill(Figure.waistcoat, with: .color(Palette.waistcoat))
+        var wc = f
+        wc.clip(to: Figure.waistcoat)
+        wc.fill(Figure.waistcoatShade, with: .color(Palette.waistcoatShadow))
+        f.stroke(Figure.waistcoatPlacket, with: .color(Palette.ink.opacity(0.8)), style: lineStyle(1.6))
+        f.stroke(Figure.waistcoat, with: .color(Palette.ink), style: lineStyle(3))
+        let button = CGPoint(x: 213, y: 306)
+        f.fill(Path(ellipseIn: Figure.circle(button, 4.2)), with: .color(Palette.button))
+        f.fill(Path(ellipseIn: Figure.circle(CGPoint(x: button.x - 1.2, y: button.y - 1.2), 1.3)), with: .color(Palette.studGlint))
+        f.stroke(Path(ellipseIn: Figure.circle(button, 4.2)), with: .color(Palette.ink), style: lineStyle(1.4))
+        f.fill(Figure.lapelLeft, with: .color(Palette.coat))
+        f.fill(Figure.lapelRight, with: .color(Palette.clothShadow))
+        f.stroke(Figure.lapelLeft, with: .color(Palette.ink), style: lineStyle(2.8))
+        f.stroke(Figure.lapelRight, with: .color(Palette.ink), style: lineStyle(2.8))
+        f.stroke(Figure.lapelLeftEdge, with: .color(Palette.coatHighlight), style: lineStyle(1.5))
+        f.stroke(Figure.lapelRightEdge, with: .color(Palette.coatHighlight.opacity(0.7)), style: lineStyle(1.3))
+    }
+
+    /// Wing collar and black bow tie, over the bottom of the neck.
+    private func drawTie(_ ctx: GraphicsContext) {
+        var ctx = ctx
+        ctx.translateBy(x: Figure.turnShift, y: 0)
+        for (i, wing) in Figure.collarWings.enumerated() {
+            ctx.fill(wing, with: .color(i == 0 ? Palette.shirtLit : Palette.shirtShadow))
+            ctx.stroke(wing, with: .color(Palette.ink), style: lineStyle(2.4))
+        }
+        ctx.fill(Figure.bowTie, with: .color(Palette.bowTie))
+        ctx.stroke(Figure.bowTieHighlight, with: .color(Palette.bowTieHighlight), style: lineStyle(1.8))
+        ctx.stroke(Figure.bowTie, with: .color(Palette.ink), style: lineStyle(2.8))
+        ctx.fill(Figure.bowTieKnot, with: .color(Palette.bowTieKnot))
+        ctx.stroke(Figure.bowTieKnot, with: .color(Palette.ink), style: lineStyle(2.2))
+    }
+
+    /// His right arm (the viewer's left): upper arm, sleeve, cuff and hand, from the chest to the chin.
+    private func drawRaisedArm(_ ctx: GraphicsContext) {
+        let u = CGFloat(pose.handUp)
+        let g = CGFloat(pose.gesture)
+        let shoulder = CGPoint(x: 174, y: 188)
+        let elbow = CGPoint(x: 166 - 4 * u, y: 296 - 26 * u)
+        let wrist = CGPoint(x: 172 + 20 * u - 3 * g, y: 276 - 78 * u)
+        let a = (-35 - 37 * Double(u) - 8 * Double(g)) * .pi / 180
+
+        var c = ctx
+        c.translateBy(x: wrist.x, y: wrist.y)
+        c.rotate(by: .radians(a))
+        c.scaleBy(x: 0.92, y: 0.92)
+        c.fill(Figure.cuffLocal, with: .color(Palette.cuff))
+        c.stroke(Figure.cuffLocal, with: .color(Palette.ink), style: lineStyle(2.4))
+
+        let upperArm = Figure.limb(shoulder, elbow, 11, 9)
+        let forearm = Figure.limb(elbow, wrist, 9, 7.5)
+        for p in [upperArm, forearm] {
+            ctx.fill(p, with: .color(Palette.coat))
+            ctx.stroke(p, with: .color(Palette.ink), style: lineStyle(3.6))
+        }
+        ctx.fill(upperArm, with: .color(Palette.coat))
+        ctx.stroke(Figure.limb(CGPoint(x: shoulder.x - 8, y: shoulder.y + 12), CGPoint(x: elbow.x - 7, y: elbow.y - 10), 0.5, 0.5),
+                   with: .color(Palette.coatHighlight.opacity(0.75 + 0.25 * pose.rim)), style: lineStyle(2))
+
+        var h = ctx
+        h.translateBy(x: wrist.x, y: wrist.y)
+        h.rotate(by: .radians(a))
+        h.scaleBy(x: 0.92, y: 0.92)
+        h.translateBy(x: 9, y: 0)
+        h.rotate(by: .degrees(-22 * Double(g)))
+        h.fill(Figure.hand, with: .color(Palette.skinLit))
+        var hs = h
+        hs.clip(to: Figure.hand)
+        hs.fill(Figure.handShade, with: .color(Palette.skinShadow))
+        h.stroke(Figure.handFingers, with: .color(Palette.ink), style: lineStyle(2.2))
+        h.stroke(Figure.hand, with: .color(Palette.ink), style: lineStyle(3))
+        if g > 0.02 {
+            var thumb = h
+            thumb.translateBy(x: 12, y: -10)
+            thumb.rotate(by: .degrees(-30 * Double(g)))
+            thumb.fill(Figure.thumb, with: .color(Palette.skinLit))
+            thumb.stroke(Figure.thumb, with: .color(Palette.ink), style: lineStyle(3))
+        }
+    }
+
+    // MARK: - Head & Facial Features (the old head drawing, in head space)
 
     private func drawNeck(_ ctx: GraphicsContext) {
-        // Base lit skin
         ctx.fill(Figure.neck, with: .color(Palette.skinLit))
-
-        // Spot black cast shadow from angular jaw onto the right and upper neck
         var shade = ctx
         shade.clip(to: Figure.neck)
         shade.fill(Figure.neckShadow, with: .color(Palette.skinShadow))
         shade.fill(Figure.neckCoreShadow, with: .color(Palette.skinCore))
-        shade.fill(Figure.neckDots, with: .color(Palette.skinCore.opacity(0.25)))
-
         ctx.stroke(Figure.neck, with: .color(Palette.ink), style: lineStyle(4.5))
     }
-
-    private func drawCoat(_ ctx: GraphicsContext) {
-        // Tailcoat base
-        ctx.fill(Figure.coat, with: .color(Palette.coat))
-
-        // Cloth shadow spot black on the right (shadow) side
-        var coatShade = ctx
-        coatShade.clip(to: Figure.coat)
-        coatShade.fill(Figure.coatShadowShape, with: .color(Palette.clothShadow))
-        coatShade.fill(Figure.coatDots, with: .color(Palette.panelLight.opacity(0.12)))
-
-        // Lit edge highlight on left shoulder
-        ctx.stroke(Figure.coatLitEdge, with: .color(Palette.coatHighlight), style: lineStyle(2.4))
-        // Cold rim light on shadow side shoulder
-        ctx.stroke(Figure.shoulderRim, with: .color(Palette.coldRim), style: lineStyle(1.8))
-        // Heavy contour ink
-        ctx.stroke(Figure.coat, with: .color(Palette.ink), style: lineStyle(4.8))
-
-        // Waistcoat
-        ctx.fill(Figure.waistcoat, with: .color(Palette.waistcoat))
-        var wc = ctx
-        wc.clip(to: Figure.waistcoat)
-        wc.fill(Figure.waistcoatShadowShape, with: .color(Palette.waistcoatShadow))
-        ctx.stroke(Figure.waistcoat, with: .color(Palette.ink), style: lineStyle(2.8))
-
-        // Shirt Front
-        ctx.fill(Figure.shirtFront, with: .color(Palette.shirtLit))
-        var sf = ctx
-        sf.clip(to: Figure.shirtFront)
-        sf.fill(Figure.shirtFrontShadow, with: .color(Palette.shirtShadow))
-        ctx.stroke(Figure.shirtFront, with: .color(Palette.ink), style: lineStyle(2.6))
-
-        // Stud buttons in gold Theme.accent
-        for y: CGFloat in [245, 258] {
-            let center = CGPoint(x: 139, y: y)
-            ctx.fill(Path(ellipseIn: Figure.circle(center, 3.4)), with: .color(Theme.accent))
-            ctx.stroke(Path(ellipseIn: Figure.circle(center, 3.4)), with: .color(Palette.ink), style: lineStyle(1.6))
-        }
-
-        // Angular Peaked Lapels
-        ctx.fill(Figure.lapelLeft, with: .color(Palette.coat))
-        ctx.fill(Figure.lapelRight, with: .color(Palette.clothShadow))
-        ctx.stroke(Figure.lapelLeftEdge, with: .color(Palette.coatHighlight), style: lineStyle(2.0))
-        ctx.stroke(Figure.lapelLeft, with: .color(Palette.ink), style: lineStyle(3.4))
-        ctx.stroke(Figure.lapelRight, with: .color(Palette.ink), style: lineStyle(3.4))
-
-        // Pocket Square (Linen with gold Theme.accent edge)
-        ctx.fill(Figure.pocketSquare, with: .color(Palette.shirtLit))
-        var ps = ctx
-        ps.clip(to: Figure.pocketSquare)
-        ps.fill(Figure.pocketSquareShadow, with: .color(Palette.shirtShadow))
-        ctx.stroke(Figure.pocketSquareEdge, with: .color(Theme.accent), style: lineStyle(1.8))
-        ctx.stroke(Figure.pocketSquare, with: .color(Palette.ink), style: lineStyle(2.2))
-        ctx.stroke(Figure.pocketWelt, with: .color(Palette.ink), style: lineStyle(2.6))
-
-        // Wing Collar
-        ctx.fill(Figure.collar, with: .color(Palette.shirtLit))
-        var col = ctx
-        col.clip(to: Figure.collar)
-        col.fill(Figure.collarShadow, with: .color(Palette.shirtShadow))
-        ctx.stroke(Figure.collar, with: .color(Palette.ink), style: lineStyle(3.0))
-
-        for (i, wing) in Figure.collarWings.enumerated() {
-            ctx.fill(wing, with: .color(i == 0 ? Palette.shirtLit : Palette.shirtShadow))
-            ctx.stroke(wing, with: .color(Palette.ink), style: lineStyle(2.2))
-        }
-
-        // Black Bow Tie with graphic angular knot
-        ctx.fill(Figure.bowTie, with: .color(Palette.bowTie))
-        ctx.stroke(Figure.bowTieHighlight, with: .color(Palette.bowTieHighlight), style: lineStyle(1.8))
-        ctx.stroke(Figure.bowTie, with: .color(Palette.ink), style: lineStyle(2.6))
-        ctx.fill(Figure.bowTieKnot, with: .color(Palette.bowTie))
-        ctx.stroke(Figure.bowTieKnot, with: .color(Palette.ink), style: lineStyle(2.0))
-
-        drawLapelPin(ctx)
-    }
-
-    private func drawLapelPin(_ ctx: GraphicsContext) {
-        let c = Figure.pin
-        ctx.fill(Path(ellipseIn: Figure.circle(c, 3.8)), with: .color(Palette.ink))
-        ctx.fill(Path(ellipseIn: Figure.circle(c, 3.0)), with: .color(Theme.accent))
-        ctx.fill(Path(ellipseIn: Figure.circle(CGPoint(x: c.x - 0.8, y: c.y - 0.8), 1.0)), with: .color(Palette.shine))
-
-        let g = glint
-        guard g > 0.01 else { return }
-        var star = ctx
-        star.opacity = g
-        star.translateBy(x: c.x, y: c.y)
-        star.scaleBy(x: 4 + 7 * g, y: 4 + 7 * g)
-        star.fill(Figure.sparkle, with: .color(Palette.shine))
-        star.stroke(Figure.sparkle, with: .color(Theme.accent), style: lineStyle(0.3))
-    }
-
-    // MARK: - Head & Facial Features
 
     private func drawHead(_ ctx: GraphicsContext) {
         // Back hair silhouette
@@ -480,10 +594,6 @@ private struct CreaturePainter {
         face.fill(Figure.faceShadow, with: .color(Palette.skinShadow))
         face.fill(Figure.faceCoreShadow, with: .color(Palette.skinCore))
 
-        // Halftone dots on cheek transition
-        var dots = face
-        dots.clip(to: Figure.faceShadow)
-        dots.fill(Figure.faceDots, with: .color(Palette.skinCore.opacity(0.22)))
 
         // Angular noir cheekbone & brow character lines
         let browEnergy = min(4, pose.browLift + pose.browRaise * 0.5)
@@ -627,21 +737,22 @@ private struct CreaturePainter {
         ctx.fill(Figure.underLipShadow, with: .color(Palette.skinShadow))
 
         if open > 0.03 {
-            let h = 2 + open * 11
+            let h = 4 + open * 22
             var mouth = Path()
-            mouth.move(to: CGPoint(x: 128, y: 168))
-            mouth.addLine(to: CGPoint(x: 152, y: 168))
-            mouth.addLine(to: CGPoint(x: 140, y: 168 + h * 2))
+            mouth.move(to: CGPoint(x: 124, y: 168))
+            mouth.addQuadCurve(to: CGPoint(x: 156, y: 168), control: CGPoint(x: 140, y: 164))
+            mouth.addQuadCurve(to: CGPoint(x: 140, y: 168 + h), control: CGPoint(x: 160, y: 168 + h * 0.9))
+            mouth.addQuadCurve(to: CGPoint(x: 124, y: 168), control: CGPoint(x: 120, y: 168 + h * 0.9))
             mouth.closeSubpath()
 
             ctx.fill(mouth, with: .color(Palette.mouthInside))
 
             var teeth = ctx
             teeth.clip(to: mouth)
-            teeth.fill(Path(CGRect(x: 128, y: 165, width: 24, height: 4 + open * 1.5)), with: .color(Palette.shirtLit))
-            teeth.fill(Path(CGRect(x: 139, y: 165, width: 13, height: 4 + open * 1.5)), with: .color(Palette.shirtShadow))
+            teeth.fill(Path(CGRect(x: 124, y: 166, width: 32, height: 4 + open * 3)), with: .color(Palette.shirtLit))
+            teeth.fill(Path(ellipseIn: CGRect(x: 126, y: 168 + h * 0.6, width: 28, height: h * 0.4)), with: .color(Palette.lipWarm.opacity(0.4)))
 
-            ctx.stroke(mouth, with: .color(Palette.ink), style: lineStyle(2.6))
+            ctx.stroke(mouth, with: .color(Palette.ink), style: lineStyle(2.8))
         } else {
             // Firm, stern mouth line
             ctx.stroke(Figure.mouthClosed, with: .color(Palette.ink), style: lineStyle(3.0))
@@ -650,10 +761,10 @@ private struct CreaturePainter {
 
         ctx.stroke(Figure.chin, with: .color(Palette.ink.opacity(0.65)), style: lineStyle(2.0))
 
-        // Moustache rides up subtly during speech
+        // Moustache lifts clearly with speech level
         var stache = ctx
-        stache.translateBy(x: 140, y: 160 - open * 1.8)
-        stache.scaleBy(x: 1 + open * 0.05, y: 1)
+        stache.translateBy(x: 140, y: 160 - open * 6.0)
+        stache.scaleBy(x: 1 + open * 0.08, y: 1)
         stache.translateBy(x: -140, y: -160)
 
         // Base lit & shadow wings
@@ -669,49 +780,47 @@ private struct CreaturePainter {
         var g = ctx
         g.opacity = pose.spectacles
         g.fill(Figure.lenses, with: .color(Palette.coldRim.opacity(0.25)))
-        g.stroke(Figure.lenses, with: .color(Palette.ink), style: lineStyle(3.4))
-        g.stroke(Figure.lenses, with: .color(Theme.accent), style: lineStyle(1.5))
-        g.stroke(Figure.spectacleWire, with: .color(Palette.ink), style: lineStyle(2.4))
-        g.stroke(Figure.spectacleWire, with: .color(Theme.accent), style: lineStyle(1.2))
+        g.stroke(Figure.lenses, with: .color(Palette.ink), style: lineStyle(5.4))
+        g.stroke(Figure.lenses, with: .color(Theme.accent), style: lineStyle(2.4))
+        g.stroke(Figure.spectacleWire, with: .color(Palette.ink), style: lineStyle(4))
+        g.stroke(Figure.spectacleWire, with: .color(Theme.accent), style: lineStyle(1.8))
         g.stroke(Figure.lensGleam, with: .color(Palette.shine), style: lineStyle(1.8))
     }
-
-    private func drawSleepyZ(_ ctx: GraphicsContext) {
-        for i in 0..<2 {
-            let p = fract(time * 0.16 + Double(i) / 2.0)
-            var z = ctx
-            z.opacity = sin(p * .pi) * 0.95
-            z.translateBy(x: 206 + CGFloat(p) * 14, y: 74 - CGFloat(p) * 34)
-            z.scaleBy(x: 8 + CGFloat(p) * 5, y: 8 + CGFloat(p) * 5)
-            z.stroke(Figure.zGlyph, with: .color(Palette.coldRim), style: lineStyle(0.38))
-            z.stroke(Figure.zGlyph, with: .color(Palette.ink), style: lineStyle(0.22))
-        }
-    }
-
-    private func fract(_ x: Double) -> Double { x - floor(x) }
 }
 
 // MARK: - Palette Constants
 
 private enum Palette {
+    static let ground = Color(rgb: 0x03050A)
+    static let grain = Color(rgb: 0xC6D3F2).opacity(0.07)
+    static let trouser = Color(rgb: 0x0D1118)
+    static let trouserShadow = Color(rgb: 0x060910)
+    static let shoe = Color(rgb: 0x0A0D14)
+    static let plinthTop = Color(rgb: 0x7C828E)
+    static let plinthLit = Color(rgb: 0xA7ADB8)
+    static let plinthRing = Color(rgb: 0x6E747C)
+    static let plinthGrain = Color(rgb: 0xD2D6DA).opacity(0.22)
+    static let plinthSide = Color(rgb: 0x4A5060)
+    static let plinthSideShade = Color(rgb: 0x20242E)
     static let ink = Color(rgb: 0x07090F)
     static let panelEdge = Color(rgb: 0x05070D)
     static let panelLight = Color(rgb: 0x1C2A44)
     static let coldRim = Color(rgb: 0x8FB3D9)
 
     // Night city behind him: deep blue sky, a pale moon, art-deco towers with lit windows
-    static let skyTop = Color(rgb: 0x060A16)
-    static let skyMid = Color(rgb: 0x172B5E)
-    static let skyLow = Color(rgb: 0x3B60B6)
+    static let skyTop = Color(rgb: 0x060D26)
+    static let skyMid = Color(rgb: 0x1E44A0)
+    static let skyLow = Color(rgb: 0x3A62C0)
     static let moon = Color(rgb: 0xEAF0FA)
     static let moonGlow = Color(rgb: 0xB7CAF0)
-    static let towerFar = Color(rgb: 0x2D4889)
-    static let towerNear = Color(rgb: 0x0D1631)
-    static let windowFar = Color(rgb: 0x6A8BD0)
-    static let windowNear = Color(rgb: 0xA8C0EF)
+    static let towerFar = Color(rgb: 0x4668BA)
+    static let towerNear = Color(rgb: 0x06080E)
+    static let towerDeep = Color(rgb: 0x2C4580)
+    static let windowFar = Color(rgb: 0x9AB8F0).opacity(0.7)
+    static let windowNear = Color(rgb: 0x9AB8F0).opacity(0.75)
 
     // Skin tones: lit, mid, shadow, darkest core
-    static let skinLit = Color(rgb: 0xE3BC9A)
+    static let skinLit = Color(rgb: 0xDDAA86)
     static let skinMid = Color(rgb: 0xB98868)
     static let skinShadow = Color(rgb: 0x9A6A52)
     static let skinCore = Color(rgb: 0x5E3D31)
@@ -725,10 +834,18 @@ private enum Palette {
     static let moustacheShadow = Color(rgb: 0x5E6670)
 
     // Tailcoat & Suit
-    static let coat = Color(rgb: 0x0E1117)
-    static let coatHighlight = Color(rgb: 0x2A3A5A)
+    static let coat = Color(rgb: 0x0B0E16)
+    static let cuff = Color(rgb: 0xF4F6FA)
+    static let creaseLine = Color(rgb: 0x1D2433)
+    static let shoeShine = Color(rgb: 0x5A6478)
+    static let studGlint = Color(rgb: 0x9AA3B8)
+    static let contactShadow = Color(rgb: 0x0A0F1E)
+    static let lipWarm = Color(rgb: 0xB8704A)
+    static let button = Color(rgb: 0x2A2F3C)
+    static let bowTieKnot = Color(rgb: 0x1A1D26)
+    static let coatHighlight = Color(rgb: 0x2F4270)
     static let clothShadow = Color(rgb: 0x05070D)
-    static let waistcoat = Color(rgb: 0x242D3C)
+    static let waistcoat = Color(rgb: 0x12151D)
     static let waistcoatShadow = Color(rgb: 0x0D121B)
 
     // White wing collar, shirt front & pocket square
@@ -738,7 +855,7 @@ private enum Palette {
     static let bowTieHighlight = Color(rgb: 0x1D2636)
 
     // Mouth interior
-    static let mouthInside = Color(rgb: 0x361317)
+    static let mouthInside = Color(rgb: 0x2A0F0F)
     static let shine = Color(rgb: 0xFFFFFF)
 }
 
@@ -758,9 +875,8 @@ private extension Color {
 
 private enum Figure {
     static let eyes = [CGPoint(x: 118, y: 114), CGPoint(x: 162, y: 114)]
-    static let pin = CGPoint(x: 186, y: 228)
 
-    private static let auras: [Gradient] = [Theme.accent, Theme.accent, Theme.thinking, Theme.speaking]
+    private static let auras: [Gradient] = [Palette.coldRim, Palette.coldRim, Theme.thinking, Palette.coldRim]
         .map { Gradient(colors: [$0, $0.opacity(0)]) }
 
     static func aura(_ phase: Assistant.Phase) -> Gradient {
@@ -790,98 +906,297 @@ private enum Figure {
         return p
     }
 
-    // MARK: - Comic Panel & Lighting
-
-    static let panelBottom: CGFloat = 262
-    static let panel = Path(roundedRect: CGRect(x: 12, y: 12, width: 256, height: panelBottom - 12), cornerRadius: 16)
-    static let panelInner = Path(roundedRect: CGRect(x: 14.5, y: 14.5, width: 251, height: panelBottom - 17), cornerRadius: 13.5)
-
-    /// A pale moon over the city, upper left and clear of his head.
-    static let moon = pt(60, 40)
-
-    /// Art-deco towers as (left edge, width, roof height, spire). The far row is lighter and taller,
-    /// the near row dark. His head and coat hide the middle of the skyline.
-    private static let farSpecs: [(CGFloat, CGFloat, CGFloat, Bool)] = [
-        (12, 24, 78, false), (34, 22, 96, false), (52, 28, 66, true), (78, 22, 104, false),
-        (182, 24, 88, false), (204, 30, 58, true), (232, 20, 98, false), (250, 22, 76, false),
-    ]
-    private static let nearSpecs: [(CGFloat, CGFloat, CGFloat, Bool)] = [
-        (10, 30, 132, false), (38, 24, 152, true), (60, 32, 118, false), (90, 20, 164, false),
-        (172, 22, 150, false), (192, 30, 122, true), (220, 24, 142, false), (242, 30, 112, false),
-    ]
-
-    /// Stepped deco silhouettes: a body, a narrower set-back crown and, on some, a spire.
-    private static func towers(_ specs: [(CGFloat, CGFloat, CGFloat, Bool)]) -> Path {
+    /// Rounded outline through the given points (x, y pairs): each point is a soft corner.
+    static func smooth(_ v: [CGFloat]) -> Path {
         var p = Path()
-        for (x, w, top, spire) in specs {
-            p.addRect(CGRect(x: x, y: top + 9, width: w, height: panelBottom - top - 9))
-            p.addRect(CGRect(x: x + w * 0.18, y: top, width: w * 0.64, height: 10))
-            if spire { p.addRect(CGRect(x: x + w / 2 - 1.5, y: top - 16, width: 3, height: 16)) }
+        let n = v.count / 2
+        guard n > 2 else { return p }
+        func at(_ i: Int) -> CGPoint { CGPoint(x: v[(i % n) * 2], y: v[(i % n) * 2 + 1]) }
+        func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+        p.move(to: mid(at(n - 1), at(0)))
+        for i in 0..<n { p.addQuadCurve(to: mid(at(i), at(i + 1)), control: at(i)) }
+        p.closeSubpath()
+        return p
+    }
+
+    /// Straight-edged outline through the given points (x, y pairs).
+    static func poly(_ v: [CGFloat]) -> Path {
+        var p = Path()
+        for i in 0..<(v.count / 2) {
+            let q = CGPoint(x: v[i * 2], y: v[i * 2 + 1])
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        p.closeSubpath()
+        return p
+    }
+
+    /// A tube from `a` to `b`, `w0` and `w1` the half-widths at each end.
+    static func limb(_ a: CGPoint, _ b: CGPoint, _ w0: CGFloat, _ w1: CGFloat) -> Path {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let len = max(1, (dx * dx + dy * dy).squareRoot())
+        let nx = -dy / len, ny = dx / len
+        return smooth([a.x + nx * w0, a.y + ny * w0, b.x + nx * w1, b.y + ny * w1,
+                       b.x - nx * w1, b.y - ny * w1, a.x - nx * w0, a.y - ny * w0])
+    }
+
+    // MARK: - Night city
+
+    static let panelBottom: CGFloat = 704
+    static let figureTop: CGFloat = 69
+    static let figureScale: CGFloat = 0.95
+    static let legStretch: CGFloat = 1.12
+    static let turnShift: CGFloat = -8
+    static let panel = Path(roundedRect: CGRect(x: 8, y: 8, width: 402, height: panelBottom - 8), cornerRadius: 30)
+
+    /// Near-black at the top, deep royal blue through the middle.
+    static let sky = Gradient(stops: [
+        .init(color: Palette.skyTop, location: 0),
+        .init(color: Palette.skyMid, location: 0.5),
+        .init(color: Palette.skyLow, location: 0.82),
+    ])
+
+    /// A pale moon in the upper left, where the signal was.
+    static let moon = pt(100, 124)
+
+    private static let baseline: CGFloat = 560
+    private typealias Tower = (x: CGFloat, w: CGFloat, top: CGFloat, spire: Bool)
+
+    /// Far towers: lighter steel-blue, taller. The figure hides the middle.
+    private static let farSpecs: [Tower] = [
+        (22, 38, 300, false), (62, 30, 262, true), (98, 36, 318, false), (126, 26, 280, false),
+        (296, 30, 252, false), (322, 44, 188, true), (368, 34, 292, false), (394, 28, 322, false),
+    ]
+    /// Near towers: dark navy, shorter, stepped tops and a few spires.
+    private static let nearSpecs: [Tower] = [
+        (-4, 44, 292, false), (40, 34, 348, true), (78, 42, 318, false), (118, 30, 392, false),
+        (304, 38, 346, true), (326, 46, 312, false), (370, 54, 378, false),
+    ]
+
+    /// Stepped deco silhouettes: a body, a set-back crown, a top step and, on some, a spire.
+    private static func towers(_ specs: [Tower]) -> Path {
+        var p = Path()
+        for t in specs {
+            p.addRect(CGRect(x: t.x, y: t.top + 26, width: t.w, height: baseline - t.top - 26))
+            p.addRect(CGRect(x: t.x + t.w * 0.14, y: t.top + 10, width: t.w * 0.72, height: 18))
+            p.addRect(CGRect(x: t.x + t.w * 0.3, y: t.top, width: t.w * 0.4, height: 12))
+            if t.spire { p.addRect(CGRect(x: t.x + t.w / 2 - 2, y: t.top - 36, width: 4, height: 38)) }
         }
         return p
     }
 
-    /// Each tower's window grid, with a fixed, scattered few lit (one in `lit`).
-    private static func windows(_ specs: [(CGFloat, CGFloat, CGFloat, Bool)], size: CGSize, lit: Int) -> Path {
-        var p = Path()
-        for (i, (x, w, top, _)) in specs.enumerated() {
+    /// Each tower's window grid: a fixed, scattered few lit (one in `lit`). The second path holds the
+    /// ones that go dark while he stands by.
+    private static func windows(_ specs: [Tower], size: CGSize, lit: Int) -> (steady: Path, dim: Path) {
+        var steady = Path(), dim = Path()
+        for (i, t) in specs.enumerated() {
             var row = 0
-            var y = top + 16
-            while y < panelBottom - 6 {
+            var y = t.top + 36
+            while y < baseline - 40 {
                 var col = 0
-                var wx = x + 4
-                while wx + size.width < x + w - 3 {
+                var wx = t.x + 6
+                while wx + size.width < t.x + t.w - 5 {
                     if (i &* 7 &+ row &* 13 &+ col &* 5 &+ row &* col) % lit == 0 {
-                        p.addRect(CGRect(x: wx, y: y, width: size.width, height: size.height))
+                        let r = CGRect(x: wx, y: y, width: size.width, height: size.height)
+                        if (row + col + i) % 3 == 0 { dim.addRect(r) } else { steady.addRect(r) }
                     }
-                    wx += size.width + 3
+                    wx += size.width + 5
                     col += 1
                 }
-                y += size.height + 4
+                y += size.height + 8
                 row += 1
             }
         }
-        return p
+        return (steady, dim)
     }
 
+    private static let deepSpecs: [Tower] = [
+        (0, 30, 340, false), (84, 28, 286, true), (112, 30, 332, false),
+        (272, 28, 296, true), (300, 26, 270, false), (352, 30, 310, false), (384, 34, 350, false),
+    ]
+    static let deepTowers = towers(deepSpecs)
     static let farTowers = towers(farSpecs)
     static let nearTowers = towers(nearSpecs)
-    static let farWindows = windows(farSpecs, size: CGSize(width: 1.6, height: 2.4), lit: 6)
-    static let nearWindows = windows(nearSpecs, size: CGSize(width: 2.2, height: 3.2), lit: 4)
+    private static let farWin = windows(farSpecs, size: CGSize(width: 3, height: 4.5), lit: 14)
+    private static let nearWin = windows(nearSpecs, size: CGSize(width: 4, height: 6), lit: 9)
+    static let farWindows = farWin.steady
+    static let farWindowsDim = farWin.dim
+    static let nearWindows = nearWin.steady
+    static let nearWindowsDim = nearWin.dim
 
-    /// Fine film grain over the night scene, fixed so frames don't flicker.
-    static let grain: Path = {
+    /// Near-black ground and low rooftops behind the plinth.
+    static let ground: Path = {
         var p = Path()
-        var seed: UInt32 = 0x2F6B_1D35
-        for _ in 0..<1400 {
-            seed = seed &* 1_664_525 &+ 1_013_904_223
-            let x = 12 + CGFloat(seed >> 8 & 0xFFF) / 4096 * 256
-            seed = seed &* 1_664_525 &+ 1_013_904_223
-            let y = 12 + CGFloat(seed >> 8 & 0xFFF) / 4096 * (panelBottom - 12)
-            p.addRect(CGRect(x: x, y: y, width: 0.9, height: 0.9))
-        }
+        p.addRect(CGRect(x: 0, y: 462, width: 118, height: 300))
+        p.addRect(CGRect(x: 0, y: 436, width: 52, height: 40))
+        p.addRect(CGRect(x: 0, y: 520, width: 418, height: 220))
+        p.addRect(CGRect(x: 118, y: 470, width: 40, height: 60))
+        p.addRect(CGRect(x: 290, y: 486, width: 128, height: 40))
+        p.addRect(CGRect(x: 350, y: 452, width: 68, height: 40))
+        p.addRect(CGRect(x: 150, y: 494, width: 150, height: 40))
         return p
     }()
 
-    static func dots(_ rect: CGRect, pitch: CGFloat = 5, radius: CGFloat = 1.25) -> Path {
+    /// Fine film grain over the night scene, fixed so frames don't flicker.
+    private static func grainPath(count: Int, in rect: CGRect, seed s0: UInt32, size: CGFloat) -> Path {
         var p = Path()
-        var row = 0
-        var y = rect.minY
-        while y <= rect.maxY {
-            var x = rect.minX + (row % 2 == 0 ? 0 : pitch / 2)
-            while x <= rect.maxX {
-                p.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-                x += pitch
-            }
-            y += pitch * 0.866
-            row += 1
+        var seed = s0
+        for _ in 0..<count {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let x = rect.minX + CGFloat(seed >> 8 & 0xFFF) / 4096 * rect.width
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let y = rect.minY + CGFloat(seed >> 8 & 0xFFF) / 4096 * rect.height
+            p.addRect(CGRect(x: x, y: y, width: size, height: size))
         }
         return p
     }
 
-    static let faceDots = dots(CGRect(x: 128, y: 80, width: 62, height: 105), pitch: 5.5, radius: 1.2)
-    static let neckDots = dots(CGRect(x: 135, y: 160, width: 25, height: 42), pitch: 5.0, radius: 1.1)
-    static let coatDots = dots(CGRect(x: 140, y: 220, width: 140, height: 60), pitch: 7.0, radius: 1.5)
+    static let grain = grainPath(count: 8000, in: CGRect(x: 8, y: 8, width: 402, height: 696), seed: 0x2F6B_1D35, size: 1.1)
+
+    // MARK: - Plinth
+
+    private static let plinthRx: CGFloat = 146
+    private static let plinthRy: CGFloat = 34
+    private static let plinthDepth: CGFloat = 28
+    private static let plinthY: CGFloat = 662
+    static let plinthCentre = pt(208, 662)
+    static let plinthTop = Path(ellipseIn: CGRect(x: 208 - plinthRx, y: plinthY - plinthRy, width: plinthRx * 2, height: plinthRy * 2))
+    static let plinthSide: Path = {
+        // the side band: two straight sides and the lower half of the foot ellipse, one outline
+        var p = Path()
+        let l = 208 - plinthRx, r = 208 + plinthRx, b = plinthY + plinthDepth, k: CGFloat = 0.5523
+        p.move(to: pt(l, plinthY))
+        p.addLine(to: pt(l, b))
+        p.addCurve(to: pt(208, b + plinthRy), control1: pt(l, b + plinthRy * k), control2: pt(208 - plinthRx * k, b + plinthRy))
+        p.addCurve(to: pt(r, b), control1: pt(208 + plinthRx * k, b + plinthRy), control2: pt(r, b + plinthRy * k))
+        p.addLine(to: pt(r, plinthY))
+        p.closeSubpath()
+        return p
+    }()
+    static let plinthGrain = grainPath(count: 1100, in: CGRect(x: 62, y: 630, width: 292, height: 68), seed: 0x51F1_7A0B, size: 1.5)
+    static let shoeShadows = [CGRect(x: 152, y: 636, width: 92, height: 15), CGRect(x: 180, y: 660, width: 92, height: 15)]
+
+    // MARK: - Lower body (a tall, slim figure: crotch at about 57% of his height)
+
+    /// The split coat tails, behind the legs, down to mid-thigh.
+    static let tails = poly([236, 326, 272, 322, 292, 366, 306, 440, 302, 466, 288, 460, 278, 476, 262, 464, 250, 446, 240, 384])
+    static let tailEdge: Path = {
+        var p = Path()
+        p.move(to: pt(278, 328)); p.addLine(to: pt(294, 368)); p.addLine(to: pt(304, 440)); p.addLine(to: pt(301, 464))
+        p.move(to: pt(268, 440)); p.addLine(to: pt(278, 474))
+        return p
+    }()
+    static let legLeft = smooth([176, 300, 216, 300, 226, 360, 224, 440, 222, 520, 223, 598, 190, 598, 189, 520, 186, 440, 172, 366])
+    static let legRight = smooth([206, 300, 258, 300, 268, 364, 262, 440, 252, 520, 250, 620, 216, 620, 216, 520, 219, 440, 204, 380])
+    static let legCrease: Path = {
+        var p = Path()
+        p.move(to: pt(240, 392)); p.addLine(to: pt(236, 500)); p.addLine(to: pt(234, 608))
+        return p
+    }()
+    /// Narrow, long black oxfords, the toes angled out to the viewer's left.
+    static let shoes = [oxford(heelX: 224, soleY: 643, length: 62), oxford(heelX: 252, soleY: 667, length: 62)]
+    static let shoeShines: [Path] = {
+        var a = Path(); a.move(to: pt(224 - 40, 643 - 9)); a.addQuadCurve(to: pt(224 - 20, 643 - 14), control: pt(224 - 30, 643 - 14))
+        var b = Path(); b.move(to: pt(252 - 40, 667 - 9)); b.addQuadCurve(to: pt(252 - 20, 667 - 14), control: pt(252 - 30, 667 - 14))
+        return [a, b]
+    }()
+
+    /// A slim dress shoe in profile: a pointed toe to the left, a low heel, the top tucked under the trouser hem.
+    static func oxford(heelX x: CGFloat, soleY y: CGFloat, length L: CGFloat) -> Path {
+        var p = Path()
+        p.move(to: pt(x + 3, y - 22))
+        p.addLine(to: pt(x + 4, y - 6))
+        p.addQuadCurve(to: pt(x - 4, y), control: pt(x + 4, y))
+        p.addLine(to: pt(x - L * 0.72, y))
+        p.addQuadCurve(to: pt(x - L, y - 4), control: pt(x - L * 0.94, y))
+        p.addQuadCurve(to: pt(x - L * 0.62, y - 12), control: pt(x - L * 0.92, y - 9))
+        p.addQuadCurve(to: pt(x - L * 0.36, y - 22), control: pt(x - L * 0.5, y - 14))
+        p.closeSubpath()
+        return p
+    }
+
+    // MARK: - Torso
+
+    /// The coat body, shoulders to the hem, cut away in front over the waistcoat.
+    static let coat = smooth([194, 160, 174, 170, 163, 192, 160, 232, 160, 284, 162, 332, 165, 372, 174, 380, 186, 380,
+                              192, 352, 200, 326, 214, 314, 228, 326, 238, 352, 244, 380, 256, 380, 262, 340,
+                              264, 290, 264, 232, 260, 196, 246, 170, 232, 160])
+    static let coatShade = poly([246, 160, 310, 160, 310, 400, 238, 400, 240, 346, 232, 326, 252, 290, 252, 230])
+    static let coatLitEdge: Path = {
+        var p = Path()
+        p.move(to: pt(190, 164)); p.addQuadCurve(to: pt(166, 190), control: pt(174, 170))
+        p.move(to: pt(172, 376)); p.addLine(to: pt(188, 376)); p.addLine(to: pt(194, 352)); p.addLine(to: pt(201, 328)); p.addLine(to: pt(213, 316))
+        return p
+    }()
+    /// His left arm (the viewer's right), hanging straight, white cuff, loosely closed hand.
+    static let armHang = smooth([246, 176, 264, 180, 278, 200, 285, 250, 284, 300, 280, 366, 259, 366, 258, 300, 255, 250, 248, 212])
+    static let armEdge: Path = {
+        var p = Path()
+        p.move(to: pt(272, 190)); p.addQuadCurve(to: pt(283, 250), control: pt(282, 212)); p.addLine(to: pt(278, 360))
+        return p
+    }()
+    static let cuffRight = poly([257, 358, 285, 358, 286, 379, 258, 379])
+    static let fist = smooth([261, 381, 282, 381, 286, 401, 279, 419, 265, 419, 258, 401])
+    static let fistLines: Path = {
+        var p = Path()
+        for y: CGFloat in [393, 402, 411] { p.move(to: pt(265, y)); p.addLine(to: pt(280, y + 1)) }
+        return p
+    }()
+
+    static let shirt = poly([196, 164, 232, 162, 240, 236, 234, 262, 213, 286, 192, 262, 194, 232])
+    static let shirtShade = poly([222, 160, 240, 160, 240, 264, 213, 286, 226, 240])
+    static let studs = [CGPoint(x: 214, y: 198), CGPoint(x: 214, y: 226), CGPoint(x: 214, y: 254)]
+    static let waistcoat = smooth([192, 262, 212, 284, 234, 262, 238, 296, 236, 312, 214, 324, 192, 312, 190, 296])
+    static let waistcoatShade = poly([214, 270, 244, 270, 244, 330, 214, 330])
+    static let waistcoatPlacket: Path = {
+        var p = Path()
+        p.move(to: pt(212, 286)); p.addLine(to: pt(213, 322))
+        return p
+    }()
+    static let lapelLeft = poly([196, 164, 174, 176, 170, 212, 178, 256, 197, 302, 203, 298, 197, 262, 198, 230, 201, 170])
+    static let lapelRight = poly([230, 162, 250, 174, 259, 212, 253, 256, 236, 300, 230, 296, 235, 262, 235, 230, 232, 168])
+    static let lapelLeftEdge: Path = {
+        var p = Path()
+        p.move(to: pt(176, 178)); p.addLine(to: pt(172, 212)); p.addLine(to: pt(180, 254)); p.addLine(to: pt(197, 298))
+        return p
+    }()
+    static let lapelRightEdge: Path = {
+        var p = Path()
+        p.move(to: pt(249, 176)); p.addLine(to: pt(257, 212)); p.addLine(to: pt(251, 254)); p.addLine(to: pt(236, 296))
+        return p
+    }()
+    static let frontEdgeRight: Path = {
+        var p = Path()
+        p.move(to: pt(214, 314)); p.addLine(to: pt(228, 326)); p.addLine(to: pt(238, 352)); p.addLine(to: pt(244, 378))
+        return p
+    }()
+
+    static let collarWings = [
+        poly([205, 158, 193, 150, 188, 166, 208, 171]),
+        poly([221, 158, 233, 150, 239, 166, 219, 171]),
+    ]
+    static let bowTie = poly([213, 172, 190, 162, 186, 173, 190, 185, 213, 175, 236, 185, 240, 173, 236, 162])
+    static let bowTieHighlight: Path = {
+        var p = Path()
+        p.move(to: pt(192, 166)); p.addLine(to: pt(207, 171))
+        return p
+    }()
+    static let bowTieKnot = smooth([207, 168, 219, 168, 220, 180, 206, 180])
+
+    // MARK: - Raised arm (drawn in its own rotated frame, x along the hand)
+
+    static let cuffLocal = poly([-7, -10.5, 10, -11.5, 10, 11.5, -7, 10.5])
+    /// The hand, local to the wrist: fingers curled to the right.
+    static let hand = smooth([0, -11, 18, -14, 38, -8, 44, 4, 34, 13, 14, 14, 0, 10])
+    static let handShade = poly([0, 4, 44, 4, 44, 20, 0, 20])
+    static let handFingers: Path = {
+        var p = Path()
+        for (i, y) in [CGFloat(-6), 1, 8].enumerated() {
+            let x = CGFloat(24 + i * 2)
+            p.move(to: pt(x, y)); p.addQuadCurve(to: pt(x + 14, y + 4), control: pt(x + 12, y - 4))
+        }
+        return p
+    }()
+    static let thumb = smooth([0, 0, 14, -4, 24, -2, 24, 4, 12, 8])
 
     // MARK: - Neck
 
@@ -916,201 +1231,6 @@ private enum Figure {
         return p
     }()
 
-    // MARK: - Coat & Suit
-
-    static let coat: Path = {
-        var p = Path()
-        p.move(to: pt(-4, 284))
-        p.addLine(to: pt(-4, 252))
-        p.addLine(to: pt(56, 210))
-        p.addLine(to: pt(116, 194))
-        p.addLine(to: pt(164, 194))
-        p.addLine(to: pt(224, 210))
-        p.addLine(to: pt(284, 252))
-        p.addLine(to: pt(284, 284))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let coatShadowShape: Path = {
-        var p = Path()
-        p.move(to: pt(140, 194))
-        p.addLine(to: pt(164, 194))
-        p.addLine(to: pt(224, 210))
-        p.addLine(to: pt(284, 252))
-        p.addLine(to: pt(284, 284))
-        p.addLine(to: pt(148, 284))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let coatLitEdge: Path = {
-        var p = Path()
-        p.move(to: pt(-2, 248))
-        p.addLine(to: pt(56, 208))
-        p.addLine(to: pt(114, 193))
-        return p
-    }()
-
-    static let shoulderRim: Path = {
-        var p = Path()
-        p.move(to: pt(168, 194))
-        p.addLine(to: pt(224, 209))
-        p.addLine(to: pt(282, 248))
-        return p
-    }()
-
-    static let waistcoat: Path = {
-        var p = Path()
-        p.move(to: pt(110, 198))
-        p.addLine(to: pt(170, 198))
-        p.addLine(to: pt(178, 284))
-        p.addLine(to: pt(102, 284))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let waistcoatShadowShape: Path = {
-        var p = Path()
-        p.move(to: pt(140, 198))
-        p.addLine(to: pt(170, 198))
-        p.addLine(to: pt(178, 284))
-        p.addLine(to: pt(140, 284))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let shirtFront: Path = {
-        var p = Path()
-        p.move(to: pt(117, 198))
-        p.addLine(to: pt(163, 198))
-        p.addLine(to: pt(140, 254))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let shirtFrontShadow: Path = {
-        var p = Path()
-        p.move(to: pt(140, 198))
-        p.addLine(to: pt(163, 198))
-        p.addLine(to: pt(140, 254))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let lapelLeft: Path = {
-        var p = Path()
-        p.move(to: pt(117, 196))
-        p.addLine(to: pt(103, 208))
-        p.addLine(to: pt(96, 207))
-        p.addLine(to: pt(76, 204))
-        p.addLine(to: pt(86, 222))
-        p.addLine(to: pt(106, 284))
-        p.addLine(to: pt(124, 284))
-        p.addLine(to: pt(117, 196))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let lapelRight: Path = {
-        lapelLeft.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 280, ty: 0))
-    }()
-
-    static let lapelLeftEdge: Path = {
-        var p = Path()
-        p.move(to: pt(103, 208))
-        p.addLine(to: pt(96, 207))
-        p.addLine(to: pt(76, 204))
-        p.addLine(to: pt(86, 222))
-        return p
-    }()
-
-    static let pocketWelt: Path = {
-        var p = Path()
-        p.move(to: pt(195, 254))
-        p.addLine(to: pt(224, 250))
-        return p
-    }()
-
-    static let pocketSquare: Path = {
-        var p = Path()
-        p.move(to: pt(198, 253))
-        p.addLine(to: pt(203, 240))
-        p.addLine(to: pt(209, 246))
-        p.addLine(to: pt(215, 237))
-        p.addLine(to: pt(222, 251))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let pocketSquareShadow: Path = {
-        var p = Path()
-        p.move(to: pt(209, 246))
-        p.addLine(to: pt(215, 237))
-        p.addLine(to: pt(222, 251))
-        p.addLine(to: pt(209, 253))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let pocketSquareEdge: Path = {
-        var p = Path()
-        p.move(to: pt(198, 253))
-        p.addLine(to: pt(203, 240))
-        p.addLine(to: pt(209, 246))
-        p.addLine(to: pt(215, 237))
-        p.addLine(to: pt(222, 251))
-        return p
-    }()
-
-    static let collar: Path = {
-        var p = Path()
-        p.move(to: pt(120, 184))
-        p.addLine(to: pt(123, 204))
-        p.addLine(to: pt(157, 204))
-        p.addLine(to: pt(160, 184))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let collarShadow: Path = {
-        var p = Path()
-        p.move(to: pt(138, 184))
-        p.addLine(to: pt(142, 204))
-        p.addLine(to: pt(157, 204))
-        p.addLine(to: pt(160, 184))
-        p.closeSubpath()
-        return p
-    }()
-
-    static let collarWings: [Path] = {
-        var p = Path()
-        p.move(to: pt(131, 194))
-        p.addLine(to: pt(121, 203))
-        p.addLine(to: pt(133, 205))
-        p.closeSubpath()
-        return both(p)
-    }()
-
-    static let bowTie: Path = {
-        var p = Path()
-        p.move(to: pt(137, 202))
-        p.addLine(to: pt(122, 196))
-        p.addLine(to: pt(123, 214))
-        p.addLine(to: pt(137, 208))
-        p.closeSubpath()
-        return symmetric(p)
-    }()
-
-    static let bowTieHighlight: Path = {
-        var p = Path()
-        p.move(to: pt(136, 203))
-        p.addLine(to: pt(124, 198))
-        p.addLine(to: pt(125, 204))
-        return p
-    }()
-
-    static let bowTieKnot = Path(roundedRect: CGRect(x: 135.5, y: 200.5, width: 9, height: 9.5), cornerRadius: 2.0)
 
     // MARK: - Head & Angular Face
 
@@ -1454,8 +1574,8 @@ private enum Figure {
         return p
     }()
 
-    // MARK: - Comic Furniture & Effects
 
+    // MARK: - Comic Furniture & Effects
     static let sparkle: Path = {
         var p = Path()
         p.move(to: pt(0, -1))
@@ -1479,27 +1599,4 @@ private enum Figure {
         return p
     }()
 
-    static let heardBurst: Path = {
-        var p = Path()
-        let c = CGPoint(x: 140, y: 112)
-        for deg in [-28.0, 0.0, 28.0] {
-            let a = deg * .pi / 180
-            let inner: CGFloat = 104, outer: CGFloat = 124
-            p.move(to: pt(c.x + inner * cos(a), c.y + inner * sin(a)))
-            p.addLine(to: pt(c.x + outer * cos(a), c.y + outer * sin(a)))
-        }
-        return symmetric(p)
-    }()
-
-    static let thinkFlicks: Path = {
-        var p = Path()
-        for (i, deg) in [-62.0, -40.0, -18.0].enumerated() {
-            let a = deg * .pi / 180
-            let c = pt(184, 84)
-            let inner: CGFloat = 40 + CGFloat(i) * 2, outer: CGFloat = 55 + CGFloat(i) * 3
-            p.move(to: pt(c.x + inner * cos(a), c.y + inner * sin(a)))
-            p.addLine(to: pt(c.x + outer * cos(a), c.y + outer * sin(a)))
-        }
-        return p
-    }()
 }
