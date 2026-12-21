@@ -34,8 +34,8 @@
 use crate::clock::{MonotonicClock, WallClock};
 use crate::spend_store::SpendStore;
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
 use std::fmt;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The four hard limits.
