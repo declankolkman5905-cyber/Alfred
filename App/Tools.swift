@@ -146,6 +146,45 @@ private func num(_ d: String) -> [String: Any] { ["type": "number", "description
 private func flag(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
 private func choice(_ d: String, _ opts: [String]) -> [String: Any] { ["type": "string", "description": d, "enum": opts] }
 
+/// Request-origin checks for tools whose model selection alone must not authorize private reads
+/// or contact actions. These checks intentionally use only the current user message.
+enum ToolAuthorization {
+    static func contactActionAllowed(_ request: String) -> Bool {
+        let requested = request.range(
+            of: #"\b(send|text|message|sms|whatsapp|email|e-mail|call|phone|ring|facetime|reply|respond)\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+        let denied = request.range(
+            of: #"\b(don't|do not|never|stop)\b.{0,30}\b(send|text|message|email|call|phone|ring|facetime)\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+        return requested && !denied
+    }
+
+    static func shortcutActionAllowed(_ name: String, request: String, configuredNames: [String]) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              configuredNames.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }),
+              request.range(of: trimmed, options: .caseInsensitive) != nil else { return false }
+        let requested = request.range(
+            of: #"\b(run|execute|launch|start|use)\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+        let denied = request.range(
+            of: #"\b(don't|do not|never|stop)\b.{0,30}\b(run|execute|launch|start|use)\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+        return requested && !denied
+    }
+
+    static func clipboardReadAllowed(_ request: String) -> Bool {
+        request.range(
+            of: #"\b(read|show|check|inspect)\b.{0,40}\b(clipboard|pasteboard)\b|\b(what'?s on|what is on|what did i copy)\b.{0,30}\b(clipboard|pasteboard)\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+}
+
 enum Tools {
     static let specs: [ToolSpec] = [
         ToolSpec(name: "look_at_screen", description: "See the user's screen (live if screen sharing is on, otherwise their latest screenshot). Use when they refer to something on screen.", params: obj()),
@@ -336,12 +375,10 @@ enum Tools {
 
     private static func dispatch(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
         let settings = Settings.shared
-        // Safety: only contact people when the user actually asked to.
-        if ["send_message", "send_email", "call"].contains(name) {
-            let asked = ([env.userText] + MemoryStore.shared.sessionTurns(max: 2).map { $0.u }).joined(separator: " ")
-            if asked.range(of: "\\b(text|message|msg|sms|imessage|whatsapp|email|e-mail|mail|call|phone|ring|facetime|tell|send|reply|respond|know)\\b", options: [.regularExpression, .caseInsensitive]) == nil {
-                return env.fail("not_asked", "Not done: the user didn't ask to contact anyone. Only message, email or call people when the user explicitly asks.")
-            }
+        // Contact tools require an affirmative instruction in this message, not an old turn.
+        if ["send_message", "send_email", "call"].contains(name),
+           !ToolAuthorization.contactActionAllowed(env.userText) {
+            return env.fail("not_asked", "Not done: contact actions require a clear, affirmative request in the user's current message.")
         }
         // Fail closed: with a photo in view, nothing may be written to memory or files, or sent to a web address or search backend.
         if env.photoInView && ["remember", "save_note", "read_webpage", "web_search", "get_news", "deep_research"].contains(name) {
@@ -610,10 +647,13 @@ enum Tools {
             if s(a, "app") == "spotify" { return queue(env, "spotify:search:\(urlEncode(q))", "Spotify opens to results for \(q); the user taps play") }
             return queue(env, "https://music.apple.com/search?term=\(urlEncode(q))", "Apple Music opens to results for \(q); the user taps play", preview: "Search: \(q)")
         case "run_shortcut":
-            let nm = s(a, "name"), low = nm.lowercased()
-            let ok = settings.helpers.contains { $0.name.lowercased() == low } || (nm.count > 2 && env.userText.lowercased().contains(low))
-            return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs",
-                              preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones the user named out loud.")
+            let nm = s(a, "name")
+            let configuredNames = settings.helpers.map { $0.name }
+            guard ToolAuthorization.shortcutActionAllowed(nm, request: env.userText, configuredNames: configuredNames) else {
+                return env.fail("shortcut_not_listed", "Not done: run a configured Shortcut only when the user's current request names it and explicitly asks to run it.")
+            }
+            return queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs",
+                         preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))")
         case "copy_to_clipboard":
             let t = s(a, "text")
             guard await askAction(env, "Copy this to the clipboard?", t, approve: "Copy text", action: "copy text to clipboard") else {
@@ -622,6 +662,9 @@ enum Tools {
             await MainActor.run { UIPasteboard.general.string = t }
             return "Copied."
         case "read_clipboard":
+            guard ToolAuthorization.clipboardReadAllowed(env.userText) else {
+                return env.fail("not_asked", "Not done: only read clipboard contents when the user's current request explicitly asks to inspect the clipboard.")
+            }
             guard await askRead(env, scope: "clipboard", "Read the clipboard?", "The clipboard may contain passwords, one-time codes, private messages, or other sensitive text. Alfred will include its contents in this AI conversation and send them to your configured AI provider.", approve: "Read clipboard") else {
                 return consentDenied(env, "read the clipboard")
             }
