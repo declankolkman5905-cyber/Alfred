@@ -48,7 +48,7 @@ struct PendingAction {
                 return "WhatsApp recipient: \(url.path)\nMessage:\n\(query("text") ?? "")"
             }
             if parts?.host?.lowercased() == "maps.apple.com" {
-                return "Destination: \(query("daddr") ?? "Not specified")\nTravel mode: \(query("dirflg") ?? "Driving")"
+                return "Destination: \(query("daddr") ?? "Not specified")\nTravel mode: \(ActionGate.travelMode(query("dirflg")))"
             }
             return raw
         default:
@@ -454,8 +454,9 @@ enum Tools {
                 return consentDenied(env, "saved that memory")
             }
             let saved = MemoryStore.shared.remember(fact)
+            if settings.shareContextWithAI || saved == "Nothing to save." { return saved }
             // The old wording of a memory is a saved memory: not sent while sharing is off.
-            return settings.shareContextWithAI || !saved.hasPrefix("Updated") ? saved : "Updated memory."
+            return (saved.hasPrefix("Updated") ? "Updated memory." : saved) + " Saved on this iPhone. Sharing saved memories is off, so I won't recall it by myself; you can turn it on in Settings."
         case "forget":
             let about = s(a, "about")
             let hits = MemoryStore.shared.matches(about)
@@ -685,14 +686,14 @@ enum Tools {
             return opened ? "Opening the pilot." : "The pilot is already open."
         case "directions":
             let mode = ["walking": "w", "transit": "r"][s(a, "mode")] ?? "d"
-            return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))", preview: "Destination: \(s(a, "destination"))\nTravel mode: \(s(a, "mode").isEmpty ? "Driving" : s(a, "mode"))")
+            return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))")
         case "play_music":
             let q = s(a, "query")
             if s(a, "app") == "spotify" { return queue(env, "spotify:search:\(urlEncode(q))", "Spotify opens to results for \(q); the user taps play") }
             return queue(env, "https://music.apple.com/search?term=\(urlEncode(q))", "Apple Music opens to results for \(q); the user taps play", preview: "Search: \(q)")
         case "run_shortcut":
             let nm = s(a, "name"), low = nm.lowercased()
-            let ok = settings.helpers.contains { $0.name.lowercased() == low } || (nm.count > 2 && env.userText.lowercased().contains(low))
+            let ok = settings.helpers.contains { $0.name.lowercased() == low } || ActionGate.askedToRun(nm, in: env.userText)
             return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs",
                               preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones the user named out loud.")
         case "copy_to_clipboard":
@@ -709,14 +710,13 @@ enum Tools {
             let t = await MainActor.run { UIPasteboard.general.string ?? "" }
             return t.isEmpty ? "The clipboard is empty or isn't text." : untrusted(env, "clipboard", String(t.prefix(4000)))
         case "flashlight":
-            let on = (a["on"] as? Bool) ?? (s(a, "on") == "true")
+            guard let on = ActionGate.switchState(a["on"]) else { return env.fail("bad_input", "Say whether the flashlight should be on or off.") }
             guard await askAction(env, on ? "Turn on the flashlight?" : "Turn off the flashlight?", "Alfred will \(on ? "turn on" : "turn off") the iPhone flashlight.", approve: "Continue", action: on ? "turn on flashlight" : "turn off flashlight") else {
                 return consentDenied(env, "changed the flashlight")
             }
             return await MainActor.run { Telemetry.torch(on) }
         case "set_brightness":
-            let level = n(a, "level") ?? 0.5
-            guard level.isFinite, (0...1).contains(level) else { return env.fail("bad_input", "Brightness must be between 0 and 1.") }
+            guard let level = ActionGate.brightness(a["level"]) else { return env.fail("bad_input", "Brightness must be between 0 and 1.") }
             guard await askAction(env, "Change screen brightness?", "Alfred will set brightness to \(Int(level * 100)) percent.", approve: "Change brightness", action: "change screen brightness") else {
                 return consentDenied(env, "changed screen brightness")
             }
