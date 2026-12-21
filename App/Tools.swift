@@ -644,7 +644,7 @@ enum Tools {
             return queue(env, "sms:\(addr)&body=\(urlEncode(body))", "Messages opens with the text to \(addr) ready; the user taps Send", preview: "To: \(addr)\nMessage:\n\(body)")
         case "send_email":
             let to = s(a, "to")
-            guard to.contains("@") else { return env.fail("bad_input", "Need an email address. Try find_contact.") }
+            guard ActionGate.isEmail(to) else { return env.fail("bad_input", "Need one plain email address. Try find_contact.") }
             return queue(env, "mailto:\(to)?subject=\(urlEncode(s(a, "subject")))&body=\(urlEncode(s(a, "body")))", "Mail opens with the email to \(to) ready; the user taps Send", preview: "To: \(to)\nSubject: \(s(a, "subject"))\n\n\(s(a, "body"))")
         case "call":
             let number = s(a, "number")
