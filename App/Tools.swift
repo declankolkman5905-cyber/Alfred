@@ -357,7 +357,7 @@ enum Tools {
         case "run_agent":
             let name = s(a, "name")
             let task = s(a, "task")
-            guard await askAction(env, "Run this custom agent?", "Alfred will run \(name) on this task. The agent may use the tools enabled for it:\n\n\(task)", approve: "Run agent", action: "run custom agent \(name)") else {
+            guard await askAction(env, "Run this custom agent?", "Alfred will read the saved instructions and allowed-tools list for \(name), send those instructions and this task to your configured AI provider, then run the agent. It may use the tools enabled for it, and any sensitive reads or changes will still require their own approval. Provider usage may count toward your charges or limits.\n\nTask:\n\(task)", approve: "Run agent", action: "run custom agent \(name)") else {
                 return consentDenied(env, "ran that agent")
             }
             return untrusted(env, "custom agent result", await CustomAgents.run(name, task: task, env: env))
@@ -392,7 +392,7 @@ enum Tools {
             let result = "About \(label) (\(String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)))."
             return untrusted(env, "location result", result)
         case "device_status":
-            guard await askRead(env, scope: "device", "Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone.", approve: "Read status") else {
+            guard await askRead(env, scope: "device", "Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone. The summary will be sent to your configured AI provider to answer this request.", approve: "Read status") else {
                 return consentDenied(env, "read iPhone status")
             }
             return untrusted(env, "device status", await MainActor.run { Telemetry.summary() })
