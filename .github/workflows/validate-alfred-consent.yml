@@ -1,0 +1,91 @@
+name: Validate Alfred consent branch
+
+on:
+  push:
+    branches: [feature/alfred-consent-butler]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: consent-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check the private ULTRON read token
+        env:
+          ULTRON_TOKEN: ${{ secrets.ULTRON_TOKEN }}
+        run: |
+          if [ -z "$ULTRON_TOKEN" ]; then
+            echo "::error title=Missing secret::Configure ULTRON_TOKEN with Contents: Read on jarvis-ultron."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Resolve the pinned ULTRON submodule commit
+        id: ultron
+        run: echo "sha=$(git rev-parse HEAD:ULTRON)" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the pinned private ULTRON source
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/jarvis-ultron
+          ref: ${{ steps.ultron.outputs.sha }}
+          path: ULTRON
+          token: ${{ secrets.ULTRON_TOKEN }}
+          persist-credentials: false
+
+      - name: Build the ULTRON iOS framework
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+          cd ULTRON
+          sh scripts/build_xcframework.sh
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Select an available iPhone simulator
+        id: simulator
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if x.get("isAvailable") and x["name"].startswith("iPhone")))')
+          echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Run consent regression tests
+        run: |
+          set -o pipefail
+          xcodebuild test -project Jarvis.xcodeproj -scheme Jarvis \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build-tests.log | grep -E "error:|warning:|Test Case|Executed |TEST SUCCEEDED|TEST FAILED|BUILD FAILED"
+
+      - name: Build the iPhone app
+        run: |
+          set -o pipefail
+          xcodebuild build -project Jarvis.xcodeproj -scheme Jarvis \
+            -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build-iphone.log | grep -E "error:|warning:|BUILD SUCCEEDED|BUILD FAILED"
+
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: alfred-consent-validation-logs
+          path: |
+            build-tests.log
+            build-iphone.log
+          if-no-files-found: ignore
