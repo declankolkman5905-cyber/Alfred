@@ -562,7 +562,7 @@ mod tests {
             assert_eq!(DenyReason::from_u16(r.to_u16()), Some(r), "{r:?}");
         }
         assert_eq!(DenyReason::from_u16(0), None);
-        assert_eq!(DenyReason::from_u16(0x0100 + 17), None);
+        assert_eq!(DenyReason::from_u16(0x0100 + 18), None);
     }
 
     #[test]
