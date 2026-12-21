@@ -20,7 +20,7 @@ struct FindCheckmateIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         guard Settings.shared.screenMode != "never" else {
             let disabled = "Screen reading is turned off in Alfred's Settings, master."
-            return .result(value: disabled, dialog: disabled)
+            return .result(value: disabled, dialog: "\(disabled)")
         }
         let sentence = await ChessFlow.find(moves: moves) {
             await Assistant.shared.requestConsent(
@@ -31,7 +31,7 @@ struct FindCheckmateIntent: AppIntent {
         }
         guard let sentence else {
             let declined = "I haven't read the board, master. You didn't approve sharing the screen."
-            return .result(value: declined, dialog: declined)
+            return .result(value: declined, dialog: "\(declined)")
         }
         return .result(value: sentence, dialog: "\(sentence)")
     }
