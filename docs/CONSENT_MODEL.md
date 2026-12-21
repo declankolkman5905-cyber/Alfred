@@ -12,7 +12,7 @@ Reading private information is a separate operation from answering a general que
 - Contacts.
 - Current location when requested by a tool.
 - Calendar events and Reminders.
-- Saved memories and custom-agent instructions.
+- Saved memories and custom-agent instructions. Running a custom agent first asks to read its local instructions, then asks separately before execution; its instructions are treated as untrusted context.
 - Clipboard text.
 - Device telemetry.
 - The wake-word agenda read (Calendar events and Reminders), which is composed locally and not sent to the AI provider.
@@ -53,7 +53,7 @@ An action that follows any untrusted tool output is marked as coming from outsid
 
 ## Action logging
 
-The action log records fixed tool labels, outcomes, and fixed reason codes. It must not contain raw message bodies, API keys, arbitrary URLs, image bytes, private contact fields, or user-supplied tool arguments.
+The action log records fixed tool labels, outcomes, and fixed reason codes. It must not contain raw message bodies, API keys, arbitrary URLs, image bytes, private contact fields, or user-supplied tool arguments. Opening a message/email composer, call confirmation, music results, or a navigation route is recorded as **Opened for your review**, not as a completed send, call, playback, or navigation action.
 
 ## Security recommendations and remaining verification
 
@@ -68,5 +68,6 @@ The action log records fixed tool labels, outcomes, and fixed reason codes. It m
 - The approval model is implemented in `App/Assistant.swift`, with the prompt UI in `App/HUDView.swift`.
 - Tool-level read and direct-write gates live in `App/Tools.swift`.
 - Action-origin classification lives in `App/ActionGate.swift`.
+- Custom-agent configuration is treated as untrusted context by `App/Tools.swift` and `App/Brain.swift`; separate consent gates protect reading and running it.
 - Memory/history sharing is controlled by `Settings.shareContextWithAI` in `App/Store.swift` and used by `App/Brain.swift`.
 - Action labels and fixed audit reason codes live in `App/ActionLog.swift`.
