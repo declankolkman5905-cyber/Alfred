@@ -2,6 +2,21 @@ import XCTest
 @testable import Jarvis
 
 final class ActionConsentTests: XCTestCase {
+    func testFindCheckmateRequiresScreenApproval() async {
+        let result = await ChessFlow.find(moves: 5, authorize: { false })
+        XCTAssertNil(result)
+        XCTAssertTrue(FindCheckmateIntent.openAppWhenRun)
+    }
+
+    func testReadConsentScopesDoNotCrossPeopleOrPurposes() {
+        XCTAssertNotEqual(ReadConsentScope.weatherLocation, ReadConsentScope.conversationLocation)
+        XCTAssertNotEqual(ReadConsentScope.contact("Alice"), ReadConsentScope.contact("Bob"))
+        XCTAssertEqual(ReadConsentScope.contact(" Alice "), ReadConsentScope.contact("alice"))
+        XCTAssertNotEqual(ReadConsentScope.agent("Researcher"), ReadConsentScope.agent("Planner"))
+        XCTAssertNotEqual(ReadConsentScope.calendar(days: 1), ReadConsentScope.calendar(days: 14))
+        XCTAssertNotEqual(ReadConsentScope.reminders(all: false), ReadConsentScope.reminders(all: true))
+    }
+
     func testOwnerOnlyActionSkipsOnlyTheAdditionalDeviceAuthentication() {
         XCTAssertFalse(ActionGate.needsOwner(.ownerOnly))
     }
