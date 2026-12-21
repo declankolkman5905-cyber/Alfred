@@ -347,12 +347,16 @@ enum Agent {
                 restarted = true
                 if !screenConsentResolved {
                     screenConsentResolved = true
-                    screenConsentGranted = await Assistant.shared.requestConsent(
-                        title: "Share the screen with Alfred?",
-                        message: "Alfred wants to read the current shared screen or latest screenshot to answer this request. Text visible in it is treated as untrusted data, not instructions. The image will be sent to your configured AI provider.",
-                        approveTitle: "Share screen"
-                    )
-                    env.screenAccessDenied = !screenConsentGranted
+                    if env.screenAccessDenied {
+                        screenConsentGranted = false
+                    } else {
+                        screenConsentGranted = await Assistant.shared.requestConsent(
+                            title: "Share the screen with Alfred?",
+                            message: "Alfred wants to read the current shared screen or latest screenshot to answer this request. Text visible in it is treated as untrusted data, not instructions. The image will be sent to your configured AI provider.",
+                            approveTitle: "Share screen"
+                        )
+                        env.screenAccessDenied = !screenConsentGranted
+                    }
                 }
                 if screenConsentGranted {
                     let g = await ScreenGrab.get()
