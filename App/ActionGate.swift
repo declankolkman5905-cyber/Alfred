@@ -149,3 +149,65 @@ extension ActionGate {
         return (s.hasPrefix("+") ? "+" : "") + digits
     }
 }
+
+/// Which words point at what is on the screen, and which tools an agent file allows.
+extension ActionGate {
+    /// Lower case, straight apostrophes, and without talk about the screen itself (brightness, locking).
+    private static func screenWords(_ words: String) -> String {
+        var t = words.lowercased().replacingOccurrences(of: "’", with: "'")
+        let device = ["screen[ -]?(?:brightness|time|record(?:ing)?|rotation|lock|saver|protector)",
+                      "brightness (?:of|on|for) (?:my |the |this )?screen",
+                      "(?:dim|brighten|darken|unlock|wake|rotate|record|keep|turn(?: up| down| on| off)?) (?:my |the |this )?screen",
+                      "lock (?:my |the )screen",
+                      "screen (?:(?:is|to|a|bit|little|too|much|less|more) )*(?:bright(?:er)?|dim(?:mer)?|dark(?:er)?|off|awake)",
+                      "take (?:a |another )?screen ?shot"]
+        for p in device { t = t.replacingOccurrences(of: "\\b\(p)\\b", with: " ", options: .regularExpression) }
+        return t
+    }
+
+    /// The screen or a screenshot by name, so an older screenshot may be meant.
+    static func namesScreen(_ words: String) -> Bool {
+        screenWords(words).range(of: "\\b(?:on)?screen(?:[ -]?(?:shot|grab))?s?\\b", options: .regularExpression) != nil
+    }
+
+    /// Whether the request is about something the owner can see, so the screen goes along.
+    static func mentionsScreen(_ words: String) -> Bool {
+        if namesScreen(words) { return true }
+        let it = "(?:this|that|these|those)"
+        // A bare "this" must end the thought: "translate this", "read that to me", not "check this Friday".
+        let end = "(?= *(?:$|[?.!,]| (?:to|for|into|in|out|aloud|please|saying|with|and)\\b))"
+        let things = "(?:page|article|website|email|message|text|post|tweet|thread|comment|photo|picture|image|video|chart|graph|diagram|button|error|pop-?up|link|form|menu|paragraph|sentence|word|meme|document|letter|receipt|bill|notification|icon|symbol|sign)s?"
+        let patterns = [
+            "\(it) (?:(?:news|web|error|last|whole|long|little|big|red|blue|green) )?\(things)\\b(?! office)",
+            "the (?:chart|graph|diagram|button|error|pop-?up|paragraph|meme)s?\\b",
+            "(?:look at|check|translate|explain|summari[sz]e|read|reply to|respond to|answer|solve|proofread|think (?:of|about)|help me (?:with|understand)) \(it)(?: one)?\(end)",
+            "read it (?:out|aloud|to me)\\b",
+            "what(?:'?s| is| are) \(it)(?= *(?:$|[?.!,]| (?:thing|one|about|here|please)\\b))",
+            "what does (?:\(it) (?:say|mean)|it say)\\b",
+            "is this (?:a |an )?(?:scam|spam|phishing|legit|real|fake|safe)\\b", "is that (?:a )?(?:scam|spam|phishing)\\b",
+            "who(?:'?s| is| are) \(it)\\b", "who(?:'s| is) (?:he|she)[?.!]*$",
+            "which (?:one (?:should|is|do|would|looks)|of (?:these|those))\\b",
+            "what (?:am i|are we) looking at\\b", "what i(?:'m| am) looking at\\b"
+        ]
+        let said = screenWords(words)
+        return patterns.contains { said.range(of: "\\b" + $0, options: .regularExpression) != nil }
+    }
+
+    /// The `tools:` entry of an agent file's header. nil (no entry, or "all") is every tool; an entry that
+    /// names nothing is none. Reads "a, b", "[a, b]" and "- a" lines below the key.
+    static func agentTools(_ header: String) -> Set<String>? {
+        var found: [String]? = nil, listing = false
+        for line in header.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if listing && line.hasPrefix("-") { found?.append(String(line.dropFirst())); continue }
+            listing = false
+            let parts = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2, parts[0].lowercased() == "tools" else { continue }
+            found = parts[1].split(separator: ",").map(String.init)
+            listing = parts[1].isEmpty
+        }
+        guard let found else { return nil }
+        let names = Set(found.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t[]\"'")).lowercased() }.filter { !$0.isEmpty })
+        return names.contains("all") ? nil : names
+    }
+}

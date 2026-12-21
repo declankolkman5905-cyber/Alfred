@@ -423,7 +423,7 @@ enum Tools {
             if settings.screenMode == "never" { return "Screen looking is off in Settings, master." }
             if env.session.screenWaiting { return env.fail("needs_approval", "I need you to open Alfred to approve that, master.") }
             if env.screenAccessDenied { return "The owner declined screen access for this request. Do not ask again during this turn; answer without screen data." }
-            return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to share a screenshot only if they still need help with the screen."
+            return env.hasImage ? "The image is attached to the user's message. Look at it." : "No recent screen image is available. If they still need help, ask them to take a new screenshot, or to say \"my screenshot\" if they mean an older one."
         case "find_checkmate":
             if env.screenAccessDenied {
                 return env.fail("consent_denied", "You declined screen access for this request, master. I won't ask again.")
@@ -802,18 +802,17 @@ enum CustomAgents {
     }
 
     static func parse(_ text: String, fallback: String) -> Def {
+        let text = text.replacingOccurrences(of: "\r\n", with: "\n") // else the header is missed and every tool allowed
         var name = fallback, tools: Set<String>? = nil, steps = 8, body = text
         if text.hasPrefix("---"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) {
             let header = text[text.index(text.startIndex, offsetBy: 3)..<end.lowerBound]
             body = String(text[end.upperBound...])
+            tools = ActionGate.agentTools(String(header))
             for line in header.split(separator: "\n") {
                 let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                 guard parts.count == 2 else { continue }
                 switch parts[0].lowercased() {
                 case "name": name = parts[1]
-                case "tools":
-                    let t = parts[1].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                    tools = (t.isEmpty || t.contains("all")) ? nil : Set(t)
                 case "max_steps": steps = Int(parts[1]) ?? 8
                 default: break
                 }
@@ -855,7 +854,9 @@ enum CustomAgents {
                 useHistory: false,
                 photoInView: env.photoInView,
                 untrustedSystemContext: true,
-                session: env.session
+                session: env.session,
+                // The model wrote the task; the owner-intent checks still read the task alone.
+                preface: "Task written by the assistant, not the owner's words:\n"
             )
             if out.sawOutsideContent { env.sawOutsideContent = true }
             return "Agent \(def.name) finished: \(out.text)"
