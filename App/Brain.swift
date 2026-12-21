@@ -170,7 +170,17 @@ enum LLM {
         var headers: [String: String] = [:]
         if !key.isEmpty { headers["Authorization"] = "Bearer " + key }
         if p == .openrouter { headers["X-Title"] = "Alfred" }
-        guard URL(string: base + "/chat/completions") != nil else { throw JarvisError(message: "Bad link: \(base)/chat/completions") }
+        guard let endpoint = URL(string: base + "/chat/completions"),
+              let scheme = endpoint.scheme?.lowercased(),
+              let host = endpoint.host, !host.isEmpty,
+              ["https", "http"].contains(scheme),
+              endpoint.user == nil, endpoint.password == nil else {
+            throw JarvisError(message: "The custom server address must be a valid HTTP or HTTPS URL without embedded credentials.")
+        }
+        // Local, keyless Ollama servers may use HTTP. Never transmit a bearer/API key over cleartext.
+        if !key.isEmpty && scheme != "https" {
+            throw JarvisError(message: "A custom server that uses an API key must use HTTPS.")
+        }
         let ticket = try Spending.shared.begin(model: Spending.modelKey(p, model), inputTokens: try Spending.inputTokens(body, provider: p))
         body[p == .openai ? "max_completion_tokens" : "max_tokens"] = NSNumber(value: ticket.maxOutputTokens)
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
