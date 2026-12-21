@@ -94,12 +94,14 @@ When the model asks for an action, keep the three stages separate:
 ```swift
 let prepared = try kernel.prepare(Proposal(tool: call.toolName, action: action))
 
-// Stage 2: show these values in Alfred's native consent sheet.
-// The model cannot approve this step; it only supplied the proposal.
-showConsentPreview(
-    title: prepared.summary,
-    tier: prepared.classification.tier,
-    reasons: prepared.classification.reasons ?? []
+// Stage 2: present UltronKit's native SwiftUI consent sheet.
+// Store prepared in the app's pending-action state and present this view
+// from .sheet(isPresented:). The sheet shows summary, tier and reasons.
+ActionConsentSheet(
+    preparedAction: prepared,
+    onRead: { ownerChoseRead() },
+    onExecute: { ownerChoseExecute() },
+    onCancel: { ownerChoseCancel() }
 )
 
 // Stage 1: a read has its own T0-only API and consent event.
