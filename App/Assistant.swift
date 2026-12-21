@@ -351,8 +351,13 @@ final class Assistant: ObservableObject {
             pendingAction = a
             let name = settings.name
             Task {
-                await Notify.schedule(title: "\(name): tap to review", body: a.label, at: Date().addingTimeInterval(1),
-                                      info: ["url": a.url.absoluteString, "label": a.label])
+                // Never put recipients, message bodies, call details, or destinations in notification payloads.
+                await Notify.schedule(
+                    title: "\(name): action waiting",
+                    body: "Open Alfred to review a prepared action. Nothing has been sent or run.",
+                    at: Date().addingTimeInterval(1),
+                    info: ["action": "review_pending"]
+                )
             }
         }
     }
@@ -413,8 +418,18 @@ final class Assistant: ObservableObject {
         let previousPhase = phase
         phase = promptPhase
         consentPrompt = ConsentPrompt(title: title, message: message, approveTitle: approveTitle)
-        let approved = await withCheckedContinuation { continuation in
-            consentContinuation = continuation
+        let approved = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else {
+                    consentContinuation = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resolveConsent(false)
+            }
         }
         if phase == promptPhase { phase = previousPhase }
         return approved
