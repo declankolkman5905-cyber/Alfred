@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Alfred's face: an elderly English butler in a dark, dramatic comic-book style (heavy ink, hard side
-/// lighting, flat shadow shapes, halftone dots), head and shoulders in his black tailcoat, on a night
-/// panel. His pose shows the state; his mouth and moustache follow your voice. Poses blend over a moment
-/// when the state changes.
+/// Alfred's face: an elderly English butler in a dark, dramatic comic-book style (heavy ink, flat
+/// shadow shapes, a little halftone), head and shoulders in his black tailcoat, against a night city of
+/// deco towers under a pale moon. His pose shows the state; his mouth and moustache follow your voice.
+/// Poses blend over a moment when the state changes.
 struct CreatureView: View {
     var phase: Assistant.Phase
     var level: Float
@@ -204,27 +204,31 @@ private struct CreaturePainter {
     }
 
     func paint(_ ctx: inout GraphicsContext) {
-        // 1. Dark comic panel background with radial night lighting & cold light shaft
+        // 1. Night city panel: deep blue sky, a pale moon, deco towers with lit windows, fine grain
         ctx.fill(Figure.panel, with: .color(Palette.panelEdge))
         var page = ctx
         page.clip(to: Figure.panel)
-
-        // Radial night sky glow behind his head
         page.fill(
             Figure.panel,
-            with: .radialGradient(
-                Gradient(colors: [Palette.panelLight, Palette.panelMid, Palette.panelEdge]),
-                center: CGPoint(x: 132, y: 104),
-                startRadius: 16,
-                endRadius: 165
+            with: .linearGradient(
+                Gradient(colors: [Palette.skyTop, Palette.skyMid, Palette.skyLow]),
+                startPoint: CGPoint(x: 140, y: 12),
+                endPoint: CGPoint(x: 140, y: 210)
             )
         )
-
-        // Subtle halftone dot field in night blue
-        page.fill(Figure.bgDots, with: .color(Palette.panelLight.opacity(0.38)))
-
-        // Hard-edged diagonal shaft of cold light from the upper left
-        page.fill(Figure.lightShaft, with: .color(Palette.coldRim.opacity(0.15)))
+        page.fill(
+            Path(ellipseIn: Figure.circle(Figure.moon, 34)),
+            with: .radialGradient(
+                Gradient(colors: [Palette.moonGlow.opacity(0.4), Palette.moonGlow.opacity(0)]),
+                center: Figure.moon, startRadius: 10, endRadius: 34
+            )
+        )
+        page.fill(Path(ellipseIn: Figure.circle(Figure.moon, 12)), with: .color(Palette.moon))
+        page.fill(Figure.farTowers, with: .color(Palette.towerFar))
+        page.fill(Figure.farWindows, with: .color(Palette.windowFar))
+        page.fill(Figure.nearTowers, with: .color(Palette.towerNear))
+        page.fill(Figure.nearWindows, with: .color(Palette.windowNear))
+        page.fill(Figure.grain, with: .color(Palette.ink.opacity(0.35)))
 
         // State auras & thought effects
         if arrival < 1 { drawAura(page, previous, fade: 1 - arrival) }
@@ -352,7 +356,7 @@ private struct CreaturePainter {
         shade.clip(to: Figure.neck)
         shade.fill(Figure.neckShadow, with: .color(Palette.skinShadow))
         shade.fill(Figure.neckCoreShadow, with: .color(Palette.skinCore))
-        shade.fill(Figure.neckDots, with: .color(Palette.skinCore.opacity(0.4)))
+        shade.fill(Figure.neckDots, with: .color(Palette.skinCore.opacity(0.25)))
 
         ctx.stroke(Figure.neck, with: .color(Palette.ink), style: lineStyle(4.5))
     }
@@ -365,7 +369,7 @@ private struct CreaturePainter {
         var coatShade = ctx
         coatShade.clip(to: Figure.coat)
         coatShade.fill(Figure.coatShadowShape, with: .color(Palette.clothShadow))
-        coatShade.fill(Figure.coatDots, with: .color(Palette.panelLight.opacity(0.2)))
+        coatShade.fill(Figure.coatDots, with: .color(Palette.panelLight.opacity(0.12)))
 
         // Lit edge highlight on left shoulder
         ctx.stroke(Figure.coatLitEdge, with: .color(Palette.coatHighlight), style: lineStyle(2.4))
@@ -479,7 +483,7 @@ private struct CreaturePainter {
         // Halftone dots on cheek transition
         var dots = face
         dots.clip(to: Figure.faceShadow)
-        dots.fill(Figure.faceDots, with: .color(Palette.skinCore.opacity(0.35)))
+        dots.fill(Figure.faceDots, with: .color(Palette.skinCore.opacity(0.22)))
 
         // Angular noir cheekbone & brow character lines
         let browEnergy = min(4, pose.browLift + pose.browRaise * 0.5)
@@ -692,15 +696,25 @@ private struct CreaturePainter {
 private enum Palette {
     static let ink = Color(rgb: 0x07090F)
     static let panelEdge = Color(rgb: 0x05070D)
-    static let panelMid = Color(rgb: 0x0B1222)
     static let panelLight = Color(rgb: 0x1C2A44)
     static let coldRim = Color(rgb: 0x8FB3D9)
+
+    // Night city behind him: deep blue sky, a pale moon, art-deco towers with lit windows
+    static let skyTop = Color(rgb: 0x060A16)
+    static let skyMid = Color(rgb: 0x172B5E)
+    static let skyLow = Color(rgb: 0x3B60B6)
+    static let moon = Color(rgb: 0xEAF0FA)
+    static let moonGlow = Color(rgb: 0xB7CAF0)
+    static let towerFar = Color(rgb: 0x2D4889)
+    static let towerNear = Color(rgb: 0x0D1631)
+    static let windowFar = Color(rgb: 0x6A8BD0)
+    static let windowNear = Color(rgb: 0xA8C0EF)
 
     // Skin tones: lit, mid, shadow, darkest core
     static let skinLit = Color(rgb: 0xE3BC9A)
     static let skinMid = Color(rgb: 0xB98868)
-    static let skinShadow = Color(rgb: 0x2A1E1C)
-    static let skinCore = Color(rgb: 0x140F10)
+    static let skinShadow = Color(rgb: 0x9A6A52)
+    static let skinCore = Color(rgb: 0x5E3D31)
 
     // Receding swept-back grey hair
     static let hairLit = Color(rgb: 0xC3C8CF)
@@ -782,16 +796,70 @@ private enum Figure {
     static let panel = Path(roundedRect: CGRect(x: 12, y: 12, width: 256, height: panelBottom - 12), cornerRadius: 16)
     static let panelInner = Path(roundedRect: CGRect(x: 14.5, y: 14.5, width: 251, height: panelBottom - 17), cornerRadius: 13.5)
 
-    /// Diagonal shaft of cold light piercing down from upper left
-    static let lightShaft: Path = {
+    /// A pale moon over the city, upper left and clear of his head.
+    static let moon = pt(60, 40)
+
+    /// Art-deco towers as (left edge, width, roof height, spire). The far row is lighter and taller,
+    /// the near row dark. His head and coat hide the middle of the skyline.
+    private static let farSpecs: [(CGFloat, CGFloat, CGFloat, Bool)] = [
+        (12, 24, 78, false), (34, 22, 96, false), (52, 28, 66, true), (78, 22, 104, false),
+        (182, 24, 88, false), (204, 30, 58, true), (232, 20, 98, false), (250, 22, 76, false),
+    ]
+    private static let nearSpecs: [(CGFloat, CGFloat, CGFloat, Bool)] = [
+        (10, 30, 132, false), (38, 24, 152, true), (60, 32, 118, false), (90, 20, 164, false),
+        (172, 22, 150, false), (192, 30, 122, true), (220, 24, 142, false), (242, 30, 112, false),
+    ]
+
+    /// Stepped deco silhouettes: a body, a narrower set-back crown and, on some, a spire.
+    private static func towers(_ specs: [(CGFloat, CGFloat, CGFloat, Bool)]) -> Path {
         var p = Path()
-        p.move(to: pt(12, 14))
-        p.addLine(to: pt(124, 12))
-        p.addLine(to: pt(268, 168))
-        p.addLine(to: pt(268, 262))
-        p.addLine(to: pt(188, 262))
-        p.addLine(to: pt(12, 88))
-        p.closeSubpath()
+        for (x, w, top, spire) in specs {
+            p.addRect(CGRect(x: x, y: top + 9, width: w, height: panelBottom - top - 9))
+            p.addRect(CGRect(x: x + w * 0.18, y: top, width: w * 0.64, height: 10))
+            if spire { p.addRect(CGRect(x: x + w / 2 - 1.5, y: top - 16, width: 3, height: 16)) }
+        }
+        return p
+    }
+
+    /// Each tower's window grid, with a fixed, scattered few lit (one in `lit`).
+    private static func windows(_ specs: [(CGFloat, CGFloat, CGFloat, Bool)], size: CGSize, lit: Int) -> Path {
+        var p = Path()
+        for (i, (x, w, top, _)) in specs.enumerated() {
+            var row = 0
+            var y = top + 16
+            while y < panelBottom - 6 {
+                var col = 0
+                var wx = x + 4
+                while wx + size.width < x + w - 3 {
+                    if (i &* 7 &+ row &* 13 &+ col &* 5 &+ row &* col) % lit == 0 {
+                        p.addRect(CGRect(x: wx, y: y, width: size.width, height: size.height))
+                    }
+                    wx += size.width + 3
+                    col += 1
+                }
+                y += size.height + 4
+                row += 1
+            }
+        }
+        return p
+    }
+
+    static let farTowers = towers(farSpecs)
+    static let nearTowers = towers(nearSpecs)
+    static let farWindows = windows(farSpecs, size: CGSize(width: 1.6, height: 2.4), lit: 6)
+    static let nearWindows = windows(nearSpecs, size: CGSize(width: 2.2, height: 3.2), lit: 4)
+
+    /// Fine film grain over the night scene, fixed so frames don't flicker.
+    static let grain: Path = {
+        var p = Path()
+        var seed: UInt32 = 0x2F6B_1D35
+        for _ in 0..<1400 {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let x = 12 + CGFloat(seed >> 8 & 0xFFF) / 4096 * 256
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let y = 12 + CGFloat(seed >> 8 & 0xFFF) / 4096 * (panelBottom - 12)
+            p.addRect(CGRect(x: x, y: y, width: 0.9, height: 0.9))
+        }
         return p
     }()
 
@@ -811,7 +879,6 @@ private enum Figure {
         return p
     }
 
-    static let bgDots = dots(CGRect(x: 12, y: 12, width: 256, height: panelBottom - 12), pitch: 8.5, radius: 1.1)
     static let faceDots = dots(CGRect(x: 128, y: 80, width: 62, height: 105), pitch: 5.5, radius: 1.2)
     static let neckDots = dots(CGRect(x: 135, y: 160, width: 25, height: 42), pitch: 5.0, radius: 1.1)
     static let coatDots = dots(CGRect(x: 140, y: 220, width: 140, height: 60), pitch: 7.0, radius: 1.5)
