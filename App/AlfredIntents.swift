@@ -22,6 +22,13 @@ struct FindCheckmateIntent: AppIntent {
             let disabled = "Screen reading is turned off in Alfred's Settings, master."
             return .result(value: disabled, dialog: "\(disabled)")
         }
+        let assistant = Assistant.shared
+        // Siri can run this before the app is active; a refusal then would not be the owner's.
+        let unasked = "I haven't read the board, master. I need you to open Alfred to approve that, then ask me again."
+        guard await assistant.waitUntilActive(), !assistant.pilotActive, !assistant.pilotOpen, assistant.consentPrompt == nil else {
+            return .result(value: unasked, dialog: "\(unasked)")
+        }
+        let backgrounds = assistant.backgroundCount
         let sentence = await ChessFlow.find(moves: moves) {
             await Assistant.shared.requestConsent(
                 title: "Read the chessboard on your screen?",
@@ -30,6 +37,7 @@ struct FindCheckmateIntent: AppIntent {
             )
         }
         guard let sentence else {
+            if assistant.backgroundCount != backgrounds { return .result(value: unasked, dialog: "\(unasked)") }
             let declined = "I haven't read the board, master. You didn't approve sharing the screen."
             return .result(value: declined, dialog: "\(declined)")
         }

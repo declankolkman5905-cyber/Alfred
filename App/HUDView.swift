@@ -29,8 +29,8 @@ struct RootView: View {
             if newPhase == .active {
                 assistant.appBecameActive()
                 Task { await LiveTimer.endExpired() }
-            } else {
-                assistant.resolveConsent(false)
+            } else if newPhase == .background {
+                assistant.appEnteredBackground()
             }
         }
         .onOpenURL { url in
@@ -47,45 +47,48 @@ struct ConsentApprovalSheet: View {
     let prompt: ConsentPrompt
     let onApprove: () -> Void
     let onDeny: () -> Void
+    @AccessibilityFocusState private var questionFocused: Bool
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Review before Alfred proceeds.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                ScrollView {
+        VStack(spacing: 12) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(prompt.title)
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityFocused($questionFocused)
+                    Text("Review before Alfred proceeds.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     Text(prompt.message)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
-                        .padding(.vertical, 4)
                 }
-                HStack(spacing: 12) {
-                    Button("Don't Allow", role: .cancel, action: onDeny)
-                        .buttonStyle(.bordered)
-                    Spacer(minLength: 8)
-                    Button(prompt.approveTitle, action: onApprove)
-                        .buttonStyle(.borderedProminent)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding()
-            .navigationTitle(prompt.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onDeny)
-                }
-            }
+            Button(action: onApprove) { Text(prompt.approveTitle).frame(maxWidth: .infinity, minHeight: 44) }
+                .buttonStyle(.borderedProminent)
+            Button(role: .cancel, action: onDeny) { Text("Don't Allow").frame(maxWidth: .infinity, minHeight: 44) }
+                .buttonStyle(.bordered)
+        }
+        .padding()
+        .padding(.top, 8)
+        .task {
+            // VoiceOver moves to the sheet's first control as it lands; move it to the question after that.
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            questionFocused = true
         }
     }
 }
 
 extension Assistant {
-    /// What tapping Alfred's face does: stop a busy turn, otherwise listen. The widget URL uses it too.
+    /// What tapping Alfred's face does: stop a busy turn, otherwise listen. The widget URL uses it too,
+    /// sometimes before the app is active, so it never refuses an open sheet or drops a waiting action.
     func faceTap() {
+        guard consentPrompt == nil, pendingAction == nil || UIApplication.shared.applicationState == .active else { return }
         switch phase {
         case .thinking, .speaking, .reading, .preparing, .approving, .executing:
-            cancelCurrent()
+            cancelCurrent(keepWaiting: true)
         default:
             listenNow(greet: false)
         }
@@ -222,7 +225,8 @@ struct HUDView: View {
                 if let img { a.pendingPhoto = img } else { a.addLog("system", "I could not open that photo, master. Might you try another?") }
             }
         }
-        .sheet(isPresented: $showPilot) { PilotView(initialGoal: pilotGoal) }
+        // What waited for the pilot to close is presented once its sheet is gone.
+        .sheet(isPresented: $showPilot, onDismiss: { a.pilotOpen = false; a.runWaiting() }) { PilotView(initialGoal: pilotGoal) }
         .onAppear { openPilotRequest() }
         .onChange(of: a.pilotRequest) { _, _ in openPilotRequest() }
         .onChange(of: showPilot) { _, open in a.pilotOpen = open }

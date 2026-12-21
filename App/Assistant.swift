@@ -69,6 +69,12 @@ final class Assistant: ObservableObject {
     private var greetNext = false
     /// Bumped whenever a turn is cancelled or replaced, so a finished greeting doesn't resume a stale one.
     private var turn = 0
+    /// The arrival brief's agenda, kept until it can be asked about.
+    private var agendaPending = false
+    /// Trips to the background so far: a refusal that spans one was nobody's choice.
+    private(set) var backgroundCount = 0
+    /// The prompt Alfred has asked aloud: what is heard next answers it.
+    private var voiceAnswer: (id: UUID, spokenYes: Bool, again: Bool)?
 
     init() {
         voice.onWake = { [weak self] in
@@ -106,13 +112,9 @@ final class Assistant: ObservableObject {
 
     func appBecameActive() {
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
-        if let action = pendingAction {
-            pendingAction = nil
-            phase = .preparing
-            open(action)
-            // Do not restart listening or begin a briefing while the action awaits approval.
-        } else {
-            if consentPrompt == nil && settings.alwaysListen && micReady && !voice.isRunning {
+        // Do not restart listening or begin a briefing while something is waiting for, or asking, the owner.
+        if !runWaiting() && consentPrompt == nil && phase != .approving {
+            if settings.alwaysListen && micReady && !voice.isRunning {
                 voice.start()
                 phase = .listening
             }
@@ -121,16 +123,67 @@ final class Assistant: ObservableObject {
         Task { await ButlerReminders.refreshSigningReminder() }
     }
 
+    /// Only a real trip to the background ends a prompt; Control Center or Face ID (.inactive) leaves it up.
+    func appEnteredBackground() {
+        backgroundCount += 1
+        resolveConsent(false)
+    }
+
+    /// Siri, a notification or a cold launch can arrive just before the app is active: waits up to about 3 s.
+    func waitUntilActive() async -> Bool {
+        for _ in 0..<30 {
+            if UIApplication.shared.applicationState == .active { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return UIApplication.shared.applicationState == .active
+    }
+
+    /// Whether a new prompt could be shown right now.
+    private var canAsk: Bool {
+        UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil
+    }
+
+    /// Presents what was kept for a better moment, the action first. True if something started.
+    @discardableResult
+    func runWaiting() -> Bool {
+        if let a = pendingAction, canAsk, a.preapproved || !pilotOpen {
+            pendingAction = nil
+            open(a)
+            return true
+        }
+        if agendaPending && canAsk && !pilotOpen {
+            agendaPending = false
+            giveAgenda()
+            return true
+        }
+        return false
+    }
+
+    /// The way out of an action or a turn: run what waits, else listen again or stand by.
+    private func standDown() {
+        guard consentPrompt == nil, !runWaiting() else { return }
+        if !pilotActive {
+            if voice.mode == .busy {
+                voice.resume()
+            } else if settings.alwaysListen && micReady && !voice.isRunning {
+                voice.start()
+            }
+        }
+        phase = !pilotActive && voice.isRunning && (settings.alwaysListen || voice.mode == .command) ? .listening : .sleeping
+    }
+
     // MARK: input
     /// Called by "Talk to Jarvis" (Siri, Action button, Vocal Shortcuts) and the talk button.
     func listenNow(greet: Bool = true) {
         guard !pilotActive else { return }
         turn += 1
+        let t = turn
+        voiceAnswer = nil
         voice.stopSpeaking()
         current?.cancel()
         promptedOnce = true
         let go = { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.turn == t else { return }
             self.phase = .listening
             self.voice.listenForCommand()
         }
@@ -148,6 +201,7 @@ final class Assistant: ObservableObject {
 
     private func heardCommand(_ text: String) {
         guard !pilotActive else { return }
+        if let ask = voiceAnswer { heardAnswer(text, ask); return }
         promptedOnce = false
         addLog("you", text)
         let photo = takePendingPhoto()
@@ -178,30 +232,47 @@ final class Assistant: ObservableObject {
         }
     }
 
-    /// Offers today's agenda. Calendar and Reminders are read on-device only after a fresh approval.
+    /// The owner's "always ask" setting; anything else is "smart".
+    private var alwaysAsks: Bool { UserDefaults.standard.string(forKey: "approvalMode") == "always" }
+
+    /// Today's agenda, at the wake word or an arrival notification. Both are the owner's own word or tap, so
+    /// smart mode reads it at once, locked or not. It is composed on-device either way.
     private func giveAgenda() {
+        guard consentContinuation == nil, consentPrompt == nil else { agendaPending = true; return }
+        turn += 1
+        current?.cancel()
+        voice.stopSpeaking()
         let t = turn
+        let backgrounds = backgroundCount
         phase = .thinking
         Task { [weak self] in
             guard let self = self, self.turn == t else { return }
-            let allowed = await self.requestConsent(
-                title: "Shall I read today's agenda?",
-                message: "Alfred will read Calendar events for the next 24 hours and reminders due today from this iPhone, then speak a short briefing. The agenda is composed locally and is not sent to your AI provider.",
-                approveTitle: "Read my agenda",
-                phase: .reading
-            )
-            guard self.turn == t else { return }
-            guard allowed else {
-                ActionLogStore.shared.record(tool: "list_events", outcome: .declined, code: "consent_denied")
-                ActionLogStore.shared.record(tool: "list_reminders", outcome: .declined, code: "consent_denied")
-                self.addLog(self.settings.name, "Of course, master. I'll leave your diary private for now.")
-                self.phase = .speaking
-                self.voice.speak("Of course, master. I'll leave your diary private for now.") { [weak self] in
-                    guard let self = self, self.turn == t else { return }
-                    self.phase = .listening
-                    self.voice.listenForCommand(timeout: 6)
+            if self.alwaysAsks {
+                let active = await self.waitUntilActive()
+                guard self.turn == t else { return }
+                guard active, self.canAsk, !self.pilotOpen else { self.agendaWaits(); return }
+                let allowed = await self.requestConsent(
+                    title: "Shall I read today's agenda?",
+                    message: "Alfred will read Calendar events for the next 24 hours and reminders due today from this iPhone, then speak a short briefing. The agenda is composed locally and is not sent to your AI provider.",
+                    approveTitle: "Read my agenda",
+                    phase: .reading,
+                    spokenYes: true
+                )
+                guard self.turn == t else { return }
+                guard allowed else {
+                    let left = await self.leftScreen(since: backgrounds)
+                    guard self.turn == t else { return }
+                    if left { self.agendaWaits(); return }
+                    ActionLogStore.shared.record(tool: "list_events", outcome: .declined, code: "consent_denied")
+                    ActionLogStore.shared.record(tool: "list_reminders", outcome: .declined, code: "consent_denied")
+                    self.addLog(self.settings.name, "Of course, master. I'll leave your diary private for now.")
+                    self.phase = .speaking
+                    self.voice.speak("Of course, master. I'll leave your diary private for now.") { [weak self] in
+                        guard let self = self, self.turn == t else { return }
+                        self.afterAgenda()
+                    }
+                    return
                 }
-                return
             }
 
             let text = await CalendarService.agenda()
@@ -213,15 +284,30 @@ final class Assistant: ObservableObject {
             self.phase = .speaking
             self.voice.speak(text) { [weak self] in
                 guard let self = self, self.turn == t else { return }
-                self.phase = .listening
-                self.voice.listenForCommand(timeout: 6)
+                self.afterAgenda()
             }
         }
+    }
+
+    private func agendaWaits() {
+        agendaPending = true
+        guard UIApplication.shared.applicationState != .active else { standDown(); return }
+        let line = "Open Alfred and I'll ask about your agenda, master."
+        addLog(settings.name, line)
+        phase = .speaking
+        voice.speak(line) { [weak self] in self?.standDown() }
+    }
+
+    private func afterAgenda() {
+        guard pendingAction == nil, consentPrompt == nil else { standDown(); return }
+        voice.listenForCommand(timeout: 6)
+        phase = voice.isRunning ? .listening : .sleeping
     }
 
     /// Wake word with nothing after it: answer once, then go back to standing by.
     private func heardNothing() {
         guard !pilotActive else { return }
+        if let ask = voiceAnswer { heardAnswer("", ask); return }
         if takeGreeting() {
             promptedOnce = true  // a second silence ends the turn instead of asking again
             speakTea { [weak self] in self?.giveAgenda() }
@@ -229,15 +315,16 @@ final class Assistant: ObservableObject {
         }
         if promptedOnce {
             promptedOnce = false
-            phase = settings.alwaysListen ? .listening : .sleeping
-            voice.resume()
+            standDown()
             return
         }
         promptedOnce = true
         phase = .speaking
+        let t = turn
         voice.speak(["Yes?", "At your service.", "I'm listening."].randomElement() ?? "Yes?") { [weak self] in
-            self?.phase = .listening
-            self?.voice.listenForCommand(timeout: 6)
+            guard let self = self, self.turn == t else { return }
+            self.phase = .listening
+            self.voice.listenForCommand(timeout: 6)
         }
     }
 
@@ -272,11 +359,15 @@ final class Assistant: ObservableObject {
         }
     }
 
-    func cancelCurrent() {
+    /// Stop. `keepWaiting` is for a face tap or the widget, which must not drop what waits.
+    func cancelCurrent(keepWaiting: Bool = false) {
         turn += 1
         current?.cancel()
         resolveConsent(false)
-        pendingAction = nil
+        if !keepWaiting {
+            pendingAction = nil
+            agendaPending = false
+        }
         voice.stopSpeaking()
         phase = settings.alwaysListen ? .listening : .sleeping
         voice.resume()
@@ -353,76 +444,104 @@ final class Assistant: ObservableObject {
         guard !pilotActive else { finish(out, spoken: false); return }
         guard !spoken.isEmpty else { finish(out, spoken: true); return }
         phase = .speaking
-        voice.speak(String(spoken.prefix(1500))) { [weak self] in self?.finish(out, spoken: true) }
-    }
-
-    private func finish(_ out: AgentOutcome, spoken: Bool) {
-        if pilotActive {
-            if let action = out.actions.first { perform(action) }
-            return
-        }
-        if let action = out.actions.first {
-            phase = .preparing
-            perform(action)
-            return
-        }
-        let asked = out.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
-        if spoken && settings.followUp && asked {
-            promptedOnce = true
-            phase = .listening
-            voice.listenForCommand(timeout: 6)
-        } else {
-            phase = settings.alwaysListen && voice.isRunning ? .listening : .sleeping
-            if spoken || voice.mode == .busy { voice.resume() }
-        }
-    }
-
-    /// Presents a native, explicit approval before any queued action is executed.
-    /// If the app is backgrounded, retain the action until the owner returns.
-    func perform(_ a: PendingAction) {
-        if UIApplication.shared.applicationState == .active {
-            phase = .preparing
-            open(a)
-        } else {
-            pendingAction = a
-            phase = .preparing
-            let name = settings.name
-            Task {
-                // Never put recipients, message bodies, call details, or destinations in notification payloads.
-                await Notify.schedule(
-                    title: "\(name): action waiting",
-                    body: "Open Alfred to review a prepared action. Nothing has been sent or run.",
-                    at: Date().addingTimeInterval(1),
-                    info: ["action": "review_pending"]
-                )
+        let t = turn
+        voice.speak(String(spoken.prefix(1500))) { [weak self] in
+            guard let self = self else { return }
+            if self.turn == t {
+                self.finish(out, spoken: true)
+            } else if let action = out.actions.first {
+                self.keepDraft(action)   // something else took over mid-reply; its action is still wanted
             }
         }
     }
 
-    /// Every queued action requires an explicit in-app approval. Actions derived from outside
-    /// content or reconstructed after a restart also require device-owner authentication.
-    private func open(_ a: PendingAction) {
-        guard UIApplication.shared.applicationState == .active else {
-            pendingAction = a
-            ActionLogStore.shared.record(tool: a.tool, outcome: .waited, code: "needs_approval")
+    private func finish(_ out: AgentOutcome, spoken: Bool) {
+        if let action = out.actions.first {
+            perform(action)
             return
         }
+        guard !pilotActive else { return }
+        let asked = out.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
+        if spoken && settings.followUp && asked && pendingAction == nil && consentPrompt == nil {
+            promptedOnce = true
+            phase = .listening
+            voice.listenForCommand(timeout: 6)
+        } else {
+            standDown()
+        }
+    }
+
+    /// Opens a preapproved action at once, or presents the approval sheet for any other. One that cannot
+    /// be shown now (app not on screen, pilot open, another prompt up) waits.
+    func perform(_ a: PendingAction) {
+        open(a)
+    }
+
+    /// An action nobody is waiting on (a background job's, an interrupted reply's): shown if Alfred is idle,
+    /// else kept for the end of the turn. False if another already waits, so this one was not kept.
+    @discardableResult
+    func keepDraft(_ a: PendingAction) -> Bool {
+        guard pendingAction == nil else { return false }
+        if (phase == .listening || phase == .sleeping) && voice.mode != .command {
+            perform(a)
+        } else {
+            keep(a)
+        }
+        return true
+    }
+
+    /// Stores a waiting action: not lost, and not counted as refused.
+    private func keep(_ a: PendingAction) {
+        if pendingAction != nil { addLog("system", "A newer action has replaced the one that was waiting.") }
+        pendingAction = a
+        ActionLogStore.shared.record(tool: a.tool, outcome: .waited, code: "needs_approval")
+        guard UIApplication.shared.applicationState != .active else { return }
+        let name = settings.name
         Task {
+            // Never put recipients, message bodies, call details, or destinations in notification payloads.
+            await Notify.schedule(
+                title: "\(name): action waiting",
+                body: "Open Alfred to review a prepared action. Nothing has been sent or run.",
+                at: Date().addingTimeInterval(1),
+                info: ["action": "review_pending"]
+            )
+        }
+    }
+
+    private func hold(_ a: PendingAction) {
+        keep(a)
+        if UIApplication.shared.applicationState != .active && !a.preapproved && !pilotActive && voice.mode == .busy {
+            let line = "I need you to open Alfred to approve that, master."
+            addLog(settings.name, line)
+            phase = .speaking
+            voice.speak(line) { [weak self] in self?.standDown() }
+        } else {
+            standDown()
+        }
+    }
+
+    /// A preapproved (owner-direct, reversible) action needs no sheet. Every other one needs an in-app
+    /// approval, and outside or unmarked origins also device-owner authentication.
+    private func open(_ a: PendingAction) {
+        guard UIApplication.shared.applicationState == .active, !pilotActive, consentContinuation == nil,
+              consentPrompt == nil, a.preapproved || !pilotOpen else { hold(a); return }
+        phase = .preparing
+        if a.preapproved { openAndLog(a); return }
+        let backgrounds = backgroundCount
+        Task {
+            // Checked again with nothing suspending before the prompt: another may have got in first.
+            guard canAsk, !pilotOpen else { hold(a); return }
+            let what = a.label.components(separatedBy: "; ")[0]
             let approved = await requestConsent(
                 title: "Approve this action?",
                 message: a.approvalMessage,
                 approveTitle: "Approve & open",
-                phase: .approving
+                phase: .approving,
+                spokenYes: !ActionGate.needsOwner(a.origin),
+                spoken: "Shall I go ahead? \(what)."
             )
             guard approved else {
-                ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "consent_denied")
-                addLog(settings.name, ActionGate.declined)
-                if !pilotActive {
-                    phase = .speaking
-                    voice.speak(ActionGate.declined) { self.phase = self.settings.alwaysListen ? .listening : .sleeping; self.voice.resume() }
-                } else {
-                    phase = .sleeping
-                }
+                if await leftScreen(since: backgrounds) { hold(a) } else { refuse(a, code: "consent_denied") }
                 return
             }
 
@@ -430,14 +549,7 @@ final class Assistant: ObservableObject {
                 phase = .approving
                 let reason = ActionGate.reason(assistant: settings.name, label: a.label)
                 guard await ownerConfirms(reason) else {
-                    ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "not_confirmed")
-                    addLog(settings.name, ActionGate.declined)
-                    if !pilotActive {
-                        phase = .speaking
-                        voice.speak(ActionGate.declined) { self.phase = self.settings.alwaysListen ? .listening : .sleeping; self.voice.resume() }
-                    } else {
-                        phase = .sleeping
-                    }
+                    if await leftScreen(since: backgrounds) { hold(a) } else { refuse(a, code: "not_confirmed") }
                     return
                 }
             }
@@ -446,13 +558,27 @@ final class Assistant: ObservableObject {
         }
     }
 
+    /// After a "no": whether the app left the screen meanwhile, so nobody actually refused.
+    private func leftScreen(since backgrounds: Int) async -> Bool {
+        let active = await waitUntilActive()
+        return !active || backgroundCount != backgrounds
+    }
+
+    private func refuse(_ a: PendingAction, code: String) {
+        ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: code)
+        addLog(settings.name, ActionGate.declined)
+        guard !pilotActive else { standDown(); return }
+        phase = .speaking
+        voice.speak(ActionGate.declined) { [weak self] in self?.standDown() }
+    }
+
     /// Shows an approval dialog and suspends the tool until the owner makes a choice.
     /// A missing UI, a backgrounded app, a second request, or cancellation fails closed.
-    func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading) async -> Bool {
-        guard UIApplication.shared.applicationState == .active,
-              !pilotActive, !pilotOpen,
-              consentContinuation == nil,
-              consentPrompt == nil else { return false }
+    /// In a voice turn the question is also asked aloud. A spoken "no" always declines; a spoken "yes"
+    /// approves only with `spokenYes`, which is for requests that need no Face ID.
+    func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading,
+                        spokenYes: Bool = false, spoken: String? = nil) async -> Bool {
+        guard canAsk, !pilotOpen else { return false }
 
         let requestID = UUID()
         let previousPhase = phase
@@ -468,6 +594,10 @@ final class Assistant: ObservableObject {
                 }
                 consentRequestID = requestID
                 consentContinuation = continuation
+                if voice.mode == .busy {
+                    let how = spokenYes ? "Yes or no?" : "That needs your approval on screen, master."
+                    askAloud("\(spoken ?? title) \(how)", id: requestID, spokenYes: spokenYes, again: true)
+                }
             }
         } onCancel: {
             Task { @MainActor [weak self] in
@@ -498,7 +628,47 @@ final class Assistant: ObservableObject {
         if requestID == nil || consentPrompt?.id == requestID {
             consentPrompt = nil
         }
+        // Answered by tap or cancelled while Alfred was still asking or listening.
+        if let ask = voiceAnswer, requestID == nil || ask.id == requestID {
+            voiceAnswer = nil
+            voice.hush()
+        }
         continuation?.resume(returning: approved)
+    }
+
+    // MARK: the spoken answer
+    /// The mic is closed while he speaks and opens only afterwards, so he never answers himself.
+    private func askAloud(_ line: String, id: UUID, spokenYes: Bool, again: Bool) {
+        voiceAnswer = (id, spokenYes, again)
+        voice.speak(line) { [weak self] in
+            guard let self = self, self.consentPrompt?.id == id else { return }
+            self.voice.listenForCommand(timeout: 6)
+        }
+    }
+
+    private func heardAnswer(_ text: String, _ ask: (id: UUID, spokenYes: Bool, again: Bool)) {
+        voiceAnswer = nil
+        guard consentPrompt?.id == ask.id else { return }
+        let answer = Self.spokenAnswer(text)
+        if answer == false || (answer == true && ask.spokenYes) {
+            addLog("you", text)
+            resolveConsent(answer == true, requestID: ask.id)
+        } else if ask.again {
+            let line = ask.spokenYes ? "Forgive me, master: yes or no?" : "That one needs your approval on screen, master."
+            askAloud(line, id: ask.id, spokenYes: ask.spokenYes, again: false)
+        }
+        // Still unclear: the sheet waits for a tap.
+    }
+
+    /// True or false only when the whole utterance is a clear yes or no; anything else is nil.
+    static func spokenAnswer(_ text: String) -> Bool? {
+        let words = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            .split { !$0.isLetter && $0 != "'" }
+            .filter { !["alfred", "please", "master"].contains($0) }
+            .joined(separator: " ")
+        if ["yes", "approve", "approved", "yes approve", "go ahead", "yes go ahead", "do it", "yes do it"].contains(words) { return true }
+        if ["no", "stop", "cancel", "no thanks", "no thank you", "don't", "no don't", "do not", "never mind", "nevermind", "decline", "deny"].contains(words) { return false }
+        return nil
     }
 
     /// Opens the action and logs how it ended: one line per queued action.
@@ -512,8 +682,7 @@ final class Assistant: ObservableObject {
             let code = !ok ? "open_failed" : (leavesFinalStepToOwner ? "opened_for_review" : "ok")
             ActionLogStore.shared.record(tool: tool, outcome: outcome, code: code)
             Task { @MainActor in
-                guard let self else { return }
-                self.phase = self.settings.alwaysListen && self.voice.isRunning ? .listening : .sleeping
+                self?.standDown()
             }
         }
     }
@@ -577,10 +746,21 @@ final class Assistant: ObservableObject {
         jobs.insert(BackgroundJob(id: id, title: String(prompt.prefix(70)), status: "Working…", task: nil), at: 0)
         let name = settings.name
         let t = Task { [weak self] in
-            let result: String
-            do { result = try await Agent.run(prompt, maxSteps: 12, useHistory: false).text }
+            var result: String
+            var draft: PendingAction?
+            do {
+                let out = try await Agent.run(prompt, maxSteps: 12, useHistory: false)
+                result = out.text
+                draft = out.actions.first
+            }
             catch is CancellationError { result = "Cancelled." }
             catch { result = (error as? JarvisError)?.message ?? error.localizedDescription }
+            if var action = draft, !Task.isCancelled, let self {
+                // A job is not the owner asking now: its action always gets the sheet and Face ID.
+                action.preapproved = false
+                action.origin = .outsideContent
+                if !self.keepDraft(action) { result += " I could not keep the prepared action, master; please ask me again." }
+            }
             self?.updateJob(id, status: result)
             self?.addLog("\(name) (task)", result)
             await Notify.schedule(title: "\(name) finished a task", body: String(result.prefix(180)), at: Date().addingTimeInterval(1), info: ["job": result])

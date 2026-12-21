@@ -16,6 +16,7 @@ struct PendingAction {
     var origin: ActionOrigin? = nil
     /// The tool that queued it; its outcome is logged when it opens or is declined.
     var tool = "open_url"
+    var preapproved = false
 
     /// Rebuild a useful preview if iOS reopened this action from a notification after Alfred restarted.
     /// The content is decoded from the already-queued URL; it is not copied into notification text.

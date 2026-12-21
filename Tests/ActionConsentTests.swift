@@ -115,3 +115,133 @@ final class ActionConsentTests: XCTestCase {
         XCTAssertLessThanOrEqual(reason.count, 180)
     }
 }
+
+/// The real gate on the shared Assistant, in the hosted app. The links use a scheme nothing opens.
+@MainActor
+final class ConsentGateTests: XCTestCase {
+    private let a = Assistant.shared
+
+    override func setUp() async throws {
+        let active = await a.waitUntilActive()
+        try XCTSkipUnless(active, "the gate only asks while the app is on screen")
+        await reset()
+    }
+
+    override func tearDown() async throws {
+        await reset()
+    }
+
+    private func reset() async {
+        a.pilotOpen = false
+        a.cancelCurrent()
+        // Let a cancelled action's task finish before the next test counts prompts.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+
+    private func until(_ condition: () -> Bool) async {
+        var tries = 0
+        while !condition() && tries < 200 {
+            tries += 1
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    private func ask() async -> (Task<Bool, Never>, UUID?) {
+        let task = Task { await a.requestConsent(title: "Test?", message: "Test") }
+        await until { a.consentPrompt != nil }
+        return (task, a.consentPrompt?.id)
+    }
+
+    private func action(preapproved: Bool) -> PendingAction {
+        var action = PendingAction(url: URL(string: "alfred-test-nothing://x")!, label: "the test link opens")
+        action.origin = .ownerOnly
+        action.preapproved = preapproved
+        return action
+    }
+
+    func testApproveAndDenyAnswerTheRequest() async {
+        for answer in [true, false] {
+            let (task, id) = await ask()
+            a.resolveConsent(answer, requestID: id)
+            let result = await task.value
+            XCTAssertEqual(result, answer)
+            XCTAssertNil(a.consentPrompt)
+        }
+    }
+
+    func testCancellingTheTaskFailsClosed() async {
+        let (task, _) = await ask()
+        task.cancel()
+        let result = await task.value
+        XCTAssertFalse(result)
+        XCTAssertNil(a.consentPrompt)
+    }
+
+    func testSecondRequestIsRefusedAndAStaleIDIsIgnored() async {
+        let (task, id) = await ask()
+        let second = await a.requestConsent(title: "Second?", message: "Second")
+        XCTAssertFalse(second)
+        a.resolveConsent(true, requestID: UUID())
+        XCTAssertEqual(a.consentPrompt?.id, id)
+        a.resolveConsent(false, requestID: id)
+        let result = await task.value
+        XCTAssertFalse(result)
+    }
+
+    func testOnlyAPreapprovedActionOpensWithoutASheet() async {
+        a.perform(action(preapproved: true))
+        await until { a.phase != .preparing }
+        XCTAssertNil(a.consentPrompt)
+        XCTAssertNil(a.pendingAction)
+        XCTAssertTrue(a.phase == .listening || a.phase == .sleeping, "a failed open must still stand down")
+
+        a.perform(action(preapproved: false))
+        await until { a.consentPrompt != nil }
+        XCTAssertNotNil(a.consentPrompt)
+    }
+
+    func testAnActionWaitsForThePilotSheetInsteadOfBeingRefused() async {
+        a.pilotOpen = true
+        a.perform(action(preapproved: false))
+        XCTAssertNotNil(a.pendingAction)
+        XCTAssertNil(a.consentPrompt)
+        a.pilotOpen = false
+        a.runWaiting()
+        await until { a.consentPrompt != nil }
+        XCTAssertNotNil(a.consentPrompt)
+        XCTAssertNil(a.pendingAction)
+    }
+
+    func testGoingToTheBackgroundKeepsTheActionAndAsksAgain() async {
+        a.perform(action(preapproved: false))
+        await until { a.consentPrompt != nil }
+        let first = a.consentPrompt?.id
+        a.appEnteredBackground()   // the app is in fact still active, so it is asked again at once
+        await until { a.consentPrompt != nil && a.consentPrompt?.id != first }
+        XCTAssertNotNil(a.consentPrompt)
+        XCTAssertNotEqual(a.consentPrompt?.id, first)
+    }
+
+    func testADraftDoesNotDisturbAnOpenSheetAndFaceTapDoesNotRefuseIt() async {
+        let (task, id) = await ask()
+        XCTAssertTrue(a.keepDraft(action(preapproved: false)))
+        XCTAssertFalse(a.keepDraft(action(preapproved: false)), "the one slot is taken")
+        a.faceTap()
+        XCTAssertEqual(a.consentPrompt?.id, id)
+        XCTAssertNotNil(a.pendingAction)
+        a.resolveConsent(false, requestID: id)
+        _ = await task.value
+    }
+
+    func testOnlyAWholeClearUtteranceAnswersTheSheet() {
+        for yes in ["Yes.", "Approve", "Go ahead, please", "yes, Alfred"] {
+            XCTAssertEqual(Assistant.spokenAnswer(yes), true, yes)
+        }
+        for no in ["No.", "Stop", "cancel", "Don\u{2019}t"] {
+            XCTAssertEqual(Assistant.spokenAnswer(no), false, no)
+        }
+        for unclear in ["", "yes or no", "what is it", "I did not say yes", "no, go ahead"] {
+            XCTAssertNil(Assistant.spokenAnswer(unclear), unclear)
+        }
+    }
+}

@@ -470,6 +470,17 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         return active
     }
 
+    /// Drops a spoken question or the wait for its answer: no completion runs and the mic stays closed.
+    func hush() {
+        guard mode == .speaking || mode == .command else { return }
+        speakDone = nil
+        current = nil
+        synth.stopSpeaking(at: .immediate)
+        stopCloud()
+        stopTask()
+        mode = .busy
+    }
+
     func stopSpeaking() {
         synth.stopSpeaking(at: .immediate)
         // A stopped AVAudioPlayer sends no delegate call; finish the turn the way a cancelled utterance does.
