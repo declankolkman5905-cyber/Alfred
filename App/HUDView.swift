@@ -84,8 +84,10 @@ extension Assistant {
     /// What tapping Alfred's face does: stop a busy turn, otherwise listen. The widget URL uses it too.
     func faceTap() {
         switch phase {
-        case .thinking, .speaking: cancelCurrent()
-        default: listenNow(greet: false)
+        case .thinking, .speaking, .reading, .preparing, .approving, .executing:
+            cancelCurrent()
+        default:
+            listenNow(greet: false)
         }
     }
 }
