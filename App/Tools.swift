@@ -157,10 +157,11 @@ enum Tools {
     /// A queued phone action is logged later, where it opens or is declined (Assistant.open), so
     /// each one gets a single line with its real outcome.
     private static let loggedTools: Set<String> = [
-        "remember", "forget", "save_note", "read_clipboard", "copy_to_clipboard",
-        "send_message", "send_email", "call", "open_app", "open_url", "directions", "play_music",
-        "run_shortcut", "set_timer", "set_alarm", "start_pilot", "create_reminder", "create_event",
-        "flashlight", "set_brightness"
+        "remember", "forget", "search_memory", "save_note", "read_clipboard", "copy_to_clipboard",
+        "get_weather", "get_location", "device_status", "find_contact", "list_reminders", "list_events",
+        "deep_research", "run_agent", "send_message", "send_email", "call", "open_app", "open_url",
+        "directions", "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot",
+        "create_reminder", "create_event", "flashlight", "set_brightness"
     ]
 
     static func run(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
@@ -172,7 +173,8 @@ enum Tools {
             env.actions[env.actions.count - 1].tool = name
         } else if loggedTools.contains(name) {
             let failed = env.failureCode ?? (isServiceFailure(result) ? "save_failed" : nil)
-            ActionLogStore.shared.record(tool: name, outcome: failed == nil ? .done : .failed, code: failed ?? "ok")
+            let outcome: ActionOutcome = failed == "consent_denied" ? .declined : (failed == nil ? .done : .failed)
+            ActionLogStore.shared.record(tool: name, outcome: outcome, code: failed ?? "ok")
         }
         return result
     }
@@ -202,16 +204,16 @@ enum Tools {
         }
         // Fail closed: with a photo in view, nothing may be written to memory or files, or sent to a web address or search backend.
         if env.photoInView && ["remember", "save_note", "read_webpage", "web_search", "get_news", "deep_research"].contains(name) {
-            return "Not done: a photo is in view, and its contents are untrusted. Ask again without the photo, master."
+            return env.fail("untrusted_context", "Not done: a photo is in view, and its contents are untrusted. Ask again without the photo, master.")
         }
         // Memory and notes change only on the owner's own words: never after web, screen or other outside content.
         if ["remember", "forget", "save_note"].contains(name) && (env.sawOutsideContent || env.hasImage) {
             if env.hasImage && settings.screenMode == "always" {
-                return "Not done: I don't change memory or notes while I'm looking at your screen, master. Set Looking at the screen to When you mention it in Settings, then ask me again."
+                return env.fail("untrusted_context", "Not done: I don't change memory or notes while I'm looking at your screen, master. Set Looking at the screen to When you mention it in Settings, then ask me again.")
             }
-            return "Not done: I won't change memory or notes in a turn that read outside content. Ask me again in your own words."
+            return env.fail("untrusted_context", "Not done: I won't change memory or notes in a turn that read outside content. Ask me again in your own words.")
         }
-        if name == "remember", let why = memoryRefusal(s(a, "fact")) { return why }
+        if name == "remember", let why = memoryRefusal(s(a, "fact")) { return env.fail("bad_input", why) }
         switch name {
         case "look_at_screen":
             if settings.screenMode == "never" { return "Screen looking is off in Settings, master." }
@@ -249,6 +251,9 @@ enum Tools {
             }
             return untrusted(env, "research report", await Research.run(s(a, "question")))
         case "list_agents":
+            guard await askOwner("Read custom agent instructions?", "Alfred will read the instructions saved for your custom agents and include them in this AI conversation.", approve: "Read agents") else {
+                return consentDenied(env, "read your custom agent instructions")
+            }
             let agents = CustomAgents.all().map { "- \($0.name): \($0.instructions.prefix(120))" }.joined(separator: "\n")
             return untrusted(env, "custom agent instructions", agents)
         case "run_agent":
@@ -283,7 +288,11 @@ enum Tools {
             guard let loc = await LocationService.shared.current() else { return "Location unavailable (permission off or no signal)." }
             let label = await LocationService.shared.label(for: loc)
             return "About \(label) (\(String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)))."
-        case "device_status": return await MainActor.run { Telemetry.summary() }
+        case "device_status":
+            guard await askOwner("Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone.", approve: "Read status") else {
+                return consentDenied(env, "read iPhone status")
+            }
+            return await MainActor.run { Telemetry.summary() }
         case "find_contact":
             let name = s(a, "name")
             guard await askOwner("Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to your configured AI provider.", approve: "Look up contact") else {
