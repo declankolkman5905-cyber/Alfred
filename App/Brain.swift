@@ -284,8 +284,7 @@ struct AgentOutcome {
     var actions: [PendingAction]
     /// An untrusted tool result reached the model during the run.
     var sawOutsideContent = false
-    /// Outside content, an image, or calendar, reminder or saved-memory text reached the model:
-    /// the answer may repeat other people's words.
+    /// The answer may repeat other people's words (ConsentPolicy.carriesOthersWords).
     var carriesOthersWords = false
 }
 
@@ -338,6 +337,7 @@ enum Agent {
             }
         }
         var restarted = false
+        var usedTools = false
         var final = ""
 
         func build() async -> Conversation {
@@ -350,6 +350,7 @@ enum Agent {
             // The current conversation always goes along, so follow-up questions work.
             if useHistory {
                 let recent = MemoryStore.shared.sessionTurns()
+                if !recent.isEmpty { requestSession.memoryAttached = true }
                 if recent.last?.carriesOthersWords == true { requestSession.followsOutside = true }
                 if recent.contains(where: { $0.carriesOthersWords }) { requestSession.outsideInHistory = true }
                 for t in recent {
@@ -382,6 +383,7 @@ enum Agent {
             if !r.text.isEmpty { final = r.text }
             var results: [ToolResult] = []
             for call in r.calls {
+                usedTools = true
                 let out = await Tools.run(call.name, call.args, env: env)
                 results.append(ToolResult(id: call.id, name: call.name, output: String(out.prefix(9000))))
             }
@@ -392,7 +394,7 @@ enum Agent {
         let facts = await env.facts()
         return AgentOutcome(text: final, actions: env.actions.map { ConsentPolicy.stamp($0, facts, mode: s.approvalMode) },
                             sawOutsideContent: env.sawOutsideContent || env.hasImage,
-                            carriesOthersWords: facts.outsideContent || facts.image || facts.personalText)
+                            carriesOthersWords: ConsentPolicy.carriesOthersWords(facts, usedTools: usedTools))
     }
 
     static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession) async -> String {

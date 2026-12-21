@@ -247,7 +247,12 @@ enum TextTools {
 }
 
 struct Fact: Codable, Identifiable, Hashable { var id = UUID(); var text: String; var date: Date }
-struct Diary: Codable, Identifiable, Hashable { var id = UUID(); var text: String; var period: String }
+struct Diary: Codable, Identifiable, Hashable {
+    var id = UUID(); var text: String; var period: String
+    /// As in Turn, for the exchanges summed up here.
+    var outside: Bool? = nil
+    var carriesOthersWords: Bool { outside != false }
+}
 struct Turn: Codable, Hashable {
     var u: String; var a: String; var date: Date
     /// The answer was built on other people's words. History files from before this was saved have no value.
@@ -334,13 +339,13 @@ final class MemoryStore: ObservableObject {
         }
         return out.reversed()
     }
-    /// `outside`: one of the exchanges quoted here was built on other people's words.
+    /// `outside`: something quoted or summed up here was built on other people's words.
     func earlierNote() -> (text: String, outside: Bool) {
         var out: [String] = []
-        var outside = false
+        var outside = diary.suffix(3).contains { $0.carriesOthersWords }
         if !diary.isEmpty { out.append("Summaries of older conversations:\n" + diary.suffix(3).map { "- (\($0.period)) \($0.text)" }.joined(separator: "\n")) }
         if !turns.isEmpty && sessionTurns().isEmpty {
-            outside = turns.suffix(4).contains { $0.carriesOthersWords }
+            outside = outside || turns.suffix(4).contains { $0.carriesOthersWords }
             out.append("Last exchanges from an earlier session (use only if relevant):\n" + turns.suffix(4).map { "- user: \"\($0.u.prefix(120))\" / you: \"\($0.a.prefix(160))\"" }.joined(separator: "\n"))
         }
         return (out.joined(separator: "\n\n"), outside)
@@ -351,10 +356,11 @@ final class MemoryStore: ObservableObject {
         let old = Array(turns.prefix(25))
         // With sharing off nothing is sent to the AI; the local topic line below stands in.
         var sum = Settings.shared.shareContextWithAI ? await summarize(old.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n")) : ""
+        let outside = !sum.isEmpty && old.contains { $0.carriesOthersWords } // the topic line is the owner's words only
         if sum.isEmpty { sum = "Topics: " + old.map { String($0.u.prefix(60)) }.joined(separator: " | ") }
         let period = "\(old[0].date.formatted(date: .abbreviated, time: .omitted)) – \(old[old.count - 1].date.formatted(date: .abbreviated, time: .omitted))"
         onMain {
-            diary.append(Diary(text: String(sum.prefix(900)), period: period))
+            diary.append(Diary(text: String(sum.prefix(900)), period: period, outside: outside))
             if diary.count > 60 { diary.removeFirst(diary.count - 60) }
             save()
         }

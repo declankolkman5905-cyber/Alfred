@@ -429,7 +429,7 @@ enum Tools {
             facts.knownText = ActionGate.knownText(sent, in: facts.agent ? "" : env.userText)
                 || (name == "read_webpage" && env.session.seenLinks.contains(sent))
             let why = facts.privateData ? "This request read private information."
-                : "Alfred has read text from outside, and your saved memories are part of this conversation."
+                : "Alfred has read text from outside, and your saved memories or earlier chats are part of this conversation."
             if ConsentPolicy.decide(name, facts, mode: settings.approvalMode) != .run,
                !(await askOwner(env, "Send this to the web?", "\(why) Alfred wants to send this \(name == "read_webpage" ? "address" : "search"):\n\n\(sent.isEmpty ? "Top news" : sent)", approve: "Send")) {
                 return consentDenied(env, "sent anything to the web")

@@ -122,13 +122,19 @@ enum ConsentPolicy {
         var tainted = !f.ownerDirect
         // Messages, calls, links and shortcuts can carry data out, so private text taints them too.
         if contactTools.contains(tool) { tainted = tainted || f.personalText }
-        if tool == "open_url" || tool == "run_shortcut" { tainted = tainted || f.personalText || f.contacts }
+        if tool == "open_url" || tool == "run_shortcut" { tainted = tainted || f.personalText || f.contacts || f.followsOutside }
         if tainted { return .askWithOwnerCheck }
         if tool == "deep_research" && f.privateData { return .ask }
         if contactTools.contains(tool) && f.followsOutside { return .ask }
         if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents"].contains(tool) { return .ask }
         return .askWithOwnerCheck
+    }
+
+    /// Whether an answer may repeat other people's words. One given without any tool can only re-tell the
+    /// conversation, so it keeps the mark of the answer before it.
+    static func carriesOthersWords(_ f: OriginFacts, usedTools: Bool) -> Bool {
+        f.outsideContent || f.image || f.personalText || (f.followsOutside && !usedTools)
     }
 
     /// Marks a queued phone action. `preapproved` (open with no sheet) is only ever set for a `.run`.
@@ -158,16 +164,27 @@ extension ActionGate {
 
     /// Whether what goes to the web is empty or stands in the owner's words as whole words. Case, repeated
     /// spaces and outer punctuation don't count; nor do a link's http(s)://, leading www. and trailing slash.
+    /// Anything else in a link reaches its server, so there punctuation and the case after the host do count.
     static func knownText(_ sent: String, in words: String) -> Bool {
         func spaced(_ s: String) -> String { s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
         let outer = CharacterSet.punctuationCharacters.union(.symbols).union(.whitespaces)
         let text = spaced(sent)
         if text.isEmpty { return true }
+        let before = "(?<!\\S)[\\p{P}\\p{S}]*", after = "[\\p{P}\\p{S}]*(?!\\S)"
+        if text.lowercased().hasPrefix("http") {
+            var link = text.replacingOccurrences(of: "^https?://(?:www\\.)?", with: "", options: [.regularExpression, .caseInsensitive])
+            if link.hasSuffix("/") { link.removeLast() }
+            guard !link.isEmpty, !link.contains(" ") else { return false }
+            let host = link.prefix { !"/?#".contains($0) }
+            let exact = "(?i:(?:https?://)?(?:www\\.)?\(NSRegularExpression.escapedPattern(for: String(host))))"
+                + NSRegularExpression.escapedPattern(for: String(link.dropFirst(host.count)))
+            return spaced(words).range(of: before + exact + after, options: .regularExpression) != nil
+        }
         let core = text.trimmingCharacters(in: outer)
             .replacingOccurrences(of: "^(?:https?://)?(?:www\\.)?", with: "", options: [.regularExpression, .caseInsensitive])
             .trimmingCharacters(in: outer)
         guard !core.isEmpty else { return false }
-        let pattern = "(?<!\\S)[\\p{P}\\p{S}]*(?:https?://)?(?:www\\.)?\(NSRegularExpression.escapedPattern(for: core))[\\p{P}\\p{S}]*(?!\\S)"
+        let pattern = before + "(?:https?://)?(?:www\\.)?" + NSRegularExpression.escapedPattern(for: core) + after
         return spaced(words).range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
