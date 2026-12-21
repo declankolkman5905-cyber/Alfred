@@ -56,6 +56,11 @@ final class ActionConsentTests: XCTestCase {
         XCTAssertTrue(action.approvalMessage.contains("Please confirm"))
     }
 
+    func testOpenedActionOutcomeDoesNotClaimMessageWasSent() {
+        XCTAssertEqual(ActionOutcome.opened.rawValue, "Opened for your review")
+        XCTAssertEqual(ActionLog.reason("opened_for_review"), "The destination opened; any final step remains for you.")
+    }
+
     func testOnlyOnePhoneActionCanBePreparedPerTurn() {
         let env = ToolEnv(userText: "Open the calendar link.")
         let first = Tools.queue(env, "https://example.com/first", "Open the first link")
