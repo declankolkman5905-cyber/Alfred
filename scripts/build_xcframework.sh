@@ -13,7 +13,9 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/ios/UltronKit/UltronFFI.xcframework"
 STAGE="$ROOT/build/xcframework"
-. "$HOME/.cargo/env" 2>/dev/null || true
+# Load rustup's environment only if it exists: sh exits when "." cannot find the file,
+# even with "|| true" (GitHub's macOS runners have no ~/.cargo/env).
+if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
 
 TARGETS="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
 for t in $TARGETS; do
