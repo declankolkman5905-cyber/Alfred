@@ -51,6 +51,30 @@ struct Helper: Codable, Identifiable, Hashable {
     var about: String
 }
 
+/// Alfred's manner: one optional style sentence for the butler prompt. The stored value is only
+/// a key; the sentences live here, and anything unknown falls back to Formal (adds nothing).
+enum Manner: String, CaseIterable, Identifiable {
+    case formal, dry, warm
+    static let key = "manner"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .formal: return "Formal"
+        case .dry: return "Dry wit"
+        case .warm: return "Warm"
+        }
+    }
+    var sentence: String {
+        switch self {
+        case .formal: return ""
+        case .dry: return "Allow yourself a dry, understated British wit, never at the master's expense."
+        case .warm: return "Be warm and gently encouraging."
+        }
+    }
+    /// Unknown, empty or malformed stored values give Formal.
+    static func from(_ raw: String?) -> Manner { raw.flatMap(Manner.init(rawValue:)) ?? .formal }
+}
+
 final class Settings: ObservableObject {
     static let shared = Settings()
     private static let d = UserDefaults.standard
@@ -62,6 +86,7 @@ final class Settings: ObservableObject {
     @Published var model: String { didSet { Self.d.set(model, forKey: "model") } }
     @Published var baseURL: String { didSet { Self.d.set(baseURL, forKey: "baseURL") } }
     @Published var personality: String { didSet { Self.d.set(personality, forKey: "personality") } }
+    @Published var mannerRaw: String { didSet { Self.d.set(mannerRaw, forKey: Manner.key) } }
     @Published var voiceID: String { didSet { Self.d.set(voiceID, forKey: "voiceID") } }
     @Published var speechRate: Double { didSet { Self.d.set(speechRate, forKey: "speechRate") } }
     /// "system", "personal", or a CloudProvider raw value (openai, gemini, elevenlabs, bland).
@@ -94,6 +119,7 @@ final class Settings: ObservableObject {
         model = d.string(forKey: "model") ?? ""
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."
+        mannerRaw = Manner.from(d.string(forKey: Manner.key)).rawValue
         voiceID = d.string(forKey: "voiceID") ?? ""
         speechRate = d.object(forKey: "speechRate") as? Double ?? 0.52
         voiceEngine = d.string(forKey: "voiceEngine") ?? "system"
@@ -116,6 +142,7 @@ final class Settings: ObservableObject {
         if let data = d.data(forKey: "helpers"), let h = try? JSONDecoder().decode([Helper].self, from: data) { helpers = h } else { helpers = [] }
     }
 
+    var manner: Manner { Manner.from(mannerRaw) }
     var provider: Provider { Provider(rawValue: providerRaw) ?? .gemini }
     var wakeList: [String] {
         wakeWords.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }

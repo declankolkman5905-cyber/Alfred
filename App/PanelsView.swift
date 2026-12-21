@@ -128,12 +128,20 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Identity") {
+                Section {
                     TextField("Assistant name", text: $s.name)
                     TextField("Wake words, comma separated", text: $s.wakeWords)
                         .textInputAutocapitalization(.never)
                     TextField("What it calls you (e.g. your name, or sir)", text: $s.callMe)
                     TextField("Personality", text: $s.personality, axis: .vertical).lineLimit(2...6)
+                    Picker("Manner", selection: $s.mannerRaw) {
+                        ForEach(Manner.allCases) { m in Text(m.label).tag(m.rawValue) }
+                    }
+                    .accessibilityLabel("Alfred's manner")
+                } header: {
+                    Text("Identity")
+                } footer: {
+                    Text("Master, this only changes my tone. Formal is as I am now; Dry wit and Warm add a touch of humour or kindness.")
                 }
 
                 Section {
