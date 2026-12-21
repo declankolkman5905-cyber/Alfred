@@ -19,9 +19,9 @@ enum ActionGate {
     /// What Alfred says when the owner declines, or authentication is unavailable or fails.
     static let declined = "Very good. I've left that for you to do yourself."
 
-    /// Whether the owner must confirm before the action opens. Fails closed: only an action marked
-    /// as coming from a turn with no outside content opens without asking. An unmarked action (nil),
-    /// such as one rebuilt from a notification after the app restarted, needs confirmation.
+    /// Whether an already user-approved action needs device-owner authentication as a second check.
+    /// Every queued action still requires a native on-screen approval. Outside or unmarked origins
+    /// additionally require Face ID or the device passcode; this fails closed after a restart.
     static func needsOwner(_ origin: ActionOrigin?) -> Bool {
         switch origin {
         case .ownerOnly?: return false
