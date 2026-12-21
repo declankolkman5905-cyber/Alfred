@@ -32,7 +32,15 @@ final class Assistant: ObservableObject {
     static let shared = Assistant()
 
     enum Phase: String {
-        case sleeping = "Standing by", listening = "Listening", heard = "Yes?", thinking = "Thinking", speaking = "Speaking"
+        case sleeping = "Standing by"
+        case listening = "Listening"
+        case heard = "Yes?"
+        case reading = "Reviewing information"
+        case thinking = "Thinking"
+        case preparing = "Preparing action"
+        case approving = "Awaiting approval"
+        case executing = "Executing action"
+        case speaking = "Speaking"
     }
 
     @Published var phase: Phase = .sleeping
@@ -330,6 +338,7 @@ final class Assistant: ObservableObject {
     /// If the app is backgrounded, retain the action until the owner returns.
     func perform(_ a: PendingAction) {
         if UIApplication.shared.applicationState == .active {
+            phase = .preparing
             open(a)
         } else {
             pendingAction = a
@@ -353,12 +362,18 @@ final class Assistant: ObservableObject {
             let approved = await requestConsent(
                 title: "Approve this action?",
                 message: a.approvalMessage,
-                approveTitle: "Approve & open"
+                approveTitle: "Approve & open",
+                phase: .approving
             )
             guard approved else {
                 ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "consent_denied")
                 addLog(settings.name, ActionGate.declined)
-                if !pilotActive { voice.speak(ActionGate.declined) { self.voice.resume() } }
+                if !pilotActive {
+                    phase = .speaking
+                    voice.speak(ActionGate.declined) { self.phase = self.settings.alwaysListen ? .listening : .sleeping; self.voice.resume() }
+                } else {
+                    phase = .sleeping
+                }
                 return
             }
 
@@ -367,24 +382,34 @@ final class Assistant: ObservableObject {
                 guard await ownerConfirms(reason) else {
                     ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "not_confirmed")
                     addLog(settings.name, ActionGate.declined)
-                    if !pilotActive { voice.speak(ActionGate.declined) { self.voice.resume() } }
+                    if !pilotActive {
+                        phase = .speaking
+                        voice.speak(ActionGate.declined) { self.phase = self.settings.alwaysListen ? .listening : .sleeping; self.voice.resume() }
+                    } else {
+                        phase = .sleeping
+                    }
                     return
                 }
             }
+            phase = .executing
             openAndLog(a)
         }
     }
 
     /// Shows an approval dialog and suspends the tool until the owner makes a choice.
     /// A missing UI, a backgrounded app, or a second simultaneous request fails closed.
-    func requestConsent(title: String, message: String, approveTitle: String = "Allow") async -> Bool {
+    func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading) async -> Bool {
         guard UIApplication.shared.applicationState == .active,
               consentContinuation == nil,
               consentPrompt == nil else { return false }
+        let previousPhase = phase
+        phase = promptPhase
         consentPrompt = ConsentPrompt(title: title, message: message, approveTitle: approveTitle)
-        return await withCheckedContinuation { continuation in
+        let approved = await withCheckedContinuation { continuation in
             consentContinuation = continuation
         }
+        if phase == promptPhase { phase = previousPhase }
+        return approved
     }
 
     /// Resolves the current native prompt. Repeated dismiss/press callbacks are harmless.
@@ -398,8 +423,12 @@ final class Assistant: ObservableObject {
     /// Opens the action and logs how it ended: one line per queued action.
     private func openAndLog(_ a: PendingAction) {
         let tool = a.tool
-        UIApplication.shared.open(a.url, options: [:]) { ok in
+        UIApplication.shared.open(a.url, options: [:]) { [weak self] ok in
             ActionLogStore.shared.record(tool: tool, outcome: ok ? .done : .failed, code: ok ? "ok" : "open_failed")
+            Task { @MainActor in
+                guard let self else { return }
+                self.phase = self.settings.alwaysListen && self.voice.isRunning ? .listening : .sleeping
+            }
         }
     }
 
