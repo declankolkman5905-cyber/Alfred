@@ -200,14 +200,25 @@ let response: ModelResponse
 do {
     response = try await model.send(request)
 } catch {
-    // Release only when the provider call itself failed before a response.
-    try? throttle.release(lease: lease, reservation: reservation)
+    if providerDefinitelyDidNotSubmit(error) {
+        // Safe refund only when the transport can prove the request never left.
+        try? throttle.release(lease: lease, reservation: reservation)
+    } else {
+        // A timeout or lost response is ambiguous: the provider may have billed.
+        // Reserve at a conservative upper bound, not a likely average.
+        _ = try? throttle.settle(
+            lease: lease,
+            reservation: reservation,
+            actualSpendMicros: estimatedCostMicros
+        )
+    }
     throw error
 }
 
 // Do not release on a settle/storage error: the provider may already have
-// billed the request. Durable pending state is retained and the breaker
-// closes further spend until the owner reconciles the provider usage.
+// billed the request. The reservation is marked uncertain, stays on disk and
+// cannot be refunded by release(); the breaker closes further spend until
+// the owner reconciles the provider usage.
 do {
     let opened = try throttle.settle(
         lease: lease,
