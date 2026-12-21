@@ -33,6 +33,8 @@ jobs:
         run: cargo test --workspace
       - name: cargo test (release)
         run: cargo test --workspace --release
+      - name: Build C ABI static library
+        run: cargo build -p ultron-ffi
       - name: C ABI test
         run: |
           mkdir -p build
