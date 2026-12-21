@@ -363,10 +363,15 @@ struct ChessRequest {
 /// Like `chess_solve`, from a JSON request, with a wall-clock limit.
 pub fn chess_solve_json(request: &[u8]) -> Reply {
     let started = Instant::now();
-    // A derived struct would also accept a JSON array; insist on an object.
-    let req = parse::<serde_json::Value>(request)
-        .filter(serde_json::Value::is_object)
-        .and_then(|v| serde_json::from_value::<ChessRequest>(v).ok());
+    // Parsed straight into the struct so serde refuses a repeated field (a
+    // `serde_json::Value` would keep only the last copy). A derived struct
+    // would also accept a JSON array, so insist on an object first.
+    let is_object = request.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{');
+    let req = if is_object {
+        parse::<ChessRequest>(request)
+    } else {
+        None
+    };
     let Some(req) = req else {
         return text(
             ULTRON_INVALID_ARGUMENT,

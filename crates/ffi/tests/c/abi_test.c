@@ -138,6 +138,24 @@ int main(void) {
     CHECK(memmem(out, out_len, "\"moves\":2", 9) != NULL);
     CHECK(memmem(out, out_len, "\"time_limit_ms\":20000", 21) != NULL);
     ultron_bytes_free(out, out_len);
+    /* A repeated field and a non-object are refused, not silently resolved. */
+    const char *bad_reqs[] = {
+        "{\"fen\":\"k7/8/2K5/8/8/8/8/7R w - - 0 1\",\"fen\":\"k7/8/2K5/8/8/8/8/6R1 w - - 0 1\",\"max_moves\":3}",
+        "{\"fen\":\"k7/8/2K5/8/8/8/8/7R w - - 0 1\",\"max_moves\":3,\"max_moves\":3}",
+        "[]",
+        "\"x\"",
+        "  []",
+    };
+    for (size_t i = 0; i < sizeof bad_reqs / sizeof bad_reqs[0]; i++) {
+        CHECK(ultron_chess_solve_json((const uint8_t *)bad_reqs[i], strlen(bad_reqs[i]), &out, &out_len) ==
+              ULTRON_INVALID_ARGUMENT);
+        ultron_bytes_free(out, out_len);
+    }
+    /* Null pointers are an error, not a crash. */
+    CHECK(ultron_chess_solve_json((const uint8_t *)chess_req, strlen(chess_req), NULL, NULL) ==
+          ULTRON_INVALID_ARGUMENT);
+    CHECK(ultron_chess_solve_json(NULL, 5, &out, &out_len) == ULTRON_INVALID_ARGUMENT);
+    ultron_bytes_free(out, out_len);
 
     /* Throttle: a hard spend cap with an all-or-nothing reservation. */
     const char *limits = "{\"max_context_tokens\":1000,\"max_vram_mb\":0,\"max_agent_slots\":1,"

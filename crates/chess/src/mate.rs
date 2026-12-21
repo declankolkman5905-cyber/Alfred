@@ -400,7 +400,7 @@ mod tests {
             r.outcome
         );
         assert!(r.notes.iter().any(|n| n == "stopped at the time limit"));
-        assert!(r.nodes <= 2048, "{}", r.nodes);
+        assert!(r.nodes <= 2, "{}", r.nodes);
     }
 
     #[test]
