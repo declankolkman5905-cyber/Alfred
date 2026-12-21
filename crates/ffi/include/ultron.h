@@ -125,14 +125,22 @@ int32_t ultron_chess_solve_json(const uint8_t *request_json, size_t request_len,
                                 uint8_t **out, size_t *out_len);
 
 /* ---- Throttle: hard limits for model calls ----------------------------
- * State is in memory: the spend window starts empty when the process
- * starts. Limit refusals return ULTRON_LIMIT_EXCEEDED with a code in out
- * ("spend_exhausted", "circuit_open", ...); misuse (unknown or stale lease,
- * double release) returns ULTRON_DENIED with a code. */
+ * By default spend state is in memory. Set optional "spend_state_path" in
+ * limits JSON for a durable rolling spend journal; its parent must be a
+ * canonical, symlink-free private directory (mode 0700). The spend file and
+ * lock are owner-only (0600), and one Throttle instance holds the exclusive
+ * lock for the lifetime of the instance. Existing spend is conservatively
+ * held for a full window after restart; interrupted spend reservations are
+ * charged and open the circuit breaker until owner review. Corrupt or
+ * unavailable state fails closed. Limit refusals return ULTRON_LIMIT_EXCEEDED
+ * with a code in out ("spend_exhausted", "circuit_open", ...); misuse
+ * (unknown or stale lease, double release) returns ULTRON_DENIED with a code. */
 typedef struct UltronThrottle UltronThrottle;
 
 /* limits JSON: {"max_context_tokens","max_vram_mb","max_agent_slots",
- *               "max_spend_micros","spend_window_secs"} (all required) */
+ *               "max_spend_micros","spend_window_secs",
+ *               "spend_state_path":"/canonical/private/ULTRON/spend-state.bin"}
+ * The spend_state_path field is optional; all other fields are required. */
 UltronThrottle *ultron_throttle_new(const uint8_t *limits_json, size_t limits_len,
                                     uint8_t **error_out, size_t *error_len);
 void ultron_throttle_free(UltronThrottle *throttle);
