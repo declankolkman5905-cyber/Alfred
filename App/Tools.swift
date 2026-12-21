@@ -237,10 +237,15 @@ enum Tools {
     /// influenced the request, require device-owner authentication as a second, independent check.
     private static func askAction(_ env: ToolEnv, _ title: String, _ message: String,
                                   approve: String = "Confirm", action: String) async -> Bool {
+        await MainActor.run { Assistant.shared.phase = .preparing }
         guard await askOwner(title, message, approve: approve, phase: .approving) else { return false }
-        guard env.sawOutsideContent || env.hasImage else { return true }
-        let reason = ActionGate.reason(assistant: Settings.shared.name, label: action)
-        return await Assistant.shared.ownerConfirms(reason)
+        if env.sawOutsideContent || env.hasImage {
+            await MainActor.run { Assistant.shared.phase = .approving }
+            let reason = ActionGate.reason(assistant: Settings.shared.name, label: action)
+            guard await Assistant.shared.ownerConfirms(reason) else { return false }
+        }
+        await MainActor.run { Assistant.shared.phase = .executing }
+        return true
     }
 
     private static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
