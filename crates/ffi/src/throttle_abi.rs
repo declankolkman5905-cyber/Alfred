@@ -81,7 +81,9 @@ fn refusal(e: ThrottleError) -> Reply {
         | ThrottleError::AgentSlotsExhausted
         | ThrottleError::SpendExhausted
         | ThrottleError::CircuitOpen => ULTRON_LIMIT_EXCEEDED,
-        ThrottleError::StateUnavailable | ThrottleError::SettlementUncertain => ULTRON_INTERNAL_ERROR,
+        ThrottleError::StateUnavailable | ThrottleError::SettlementUncertain => {
+            ULTRON_INTERNAL_ERROR
+        },
         _ => ULTRON_DENIED,
     };
     text(code, e.code())
@@ -120,13 +122,12 @@ impl UltronThrottle {
         };
         let clock = Arc::new(SystemClock::new());
         let throttle = match l.spend_state_path.as_deref() {
-            Some(path) => Throttle::with_spend_state(
-                limits,
-                clock.clone(),
-                clock.clone(),
-                Path::new(path),
-            )
-            .map_err(|_| "persistent spend state could not be opened or validated".to_string())?,
+            Some(path) => {
+                Throttle::with_spend_state(limits, clock.clone(), clock.clone(), Path::new(path))
+                    .map_err(|_| {
+                        "persistent spend state could not be opened or validated".to_string()
+                    })?
+            }
             None => Throttle::new(limits, clock),
         };
         Ok(Self {
