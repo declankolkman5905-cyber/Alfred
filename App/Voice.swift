@@ -174,6 +174,13 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         }
     }
 
+    /// Stops the current recognition task without tearing down the audio engine.
+    /// Used while Alfred is processing a request so wake-word callbacks cannot start a second turn.
+    func pauseListening() {
+        stopTask()
+        if mode != .speaking { mode = .busy }
+    }
+
     /// Goes back to waiting for a wake word (or stops the mic if always-listen is off).
     func resume() {
         guard isRunning else { mode = .off; return }
