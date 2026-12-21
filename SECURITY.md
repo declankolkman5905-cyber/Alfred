@@ -91,16 +91,26 @@ These are real and you should weigh them before relying on ULTRON.
    (this device only, biometry required) and is copied into Swift arrays while
    signing. Swift cannot guarantee those copies are wiped; the Rust copy is.
    Python's `generate_seed`/`issue_token` are for development and tests only.
-5. **Throttle state is still in memory.** The rolling spend window
-   and circuit-breaker state start empty when the app launches. This is a
-   remaining budget-control gap: a restart can reset the in-process spend cap.
-   A durable spend ledger with explicit wall-clock rollback handling is a
-   recommended follow-up; it is not part of this token-state change.
+5. **Throttle durability is opt-in.** If `spend_state_path` is omitted,
+   the rolling spend window and circuit breaker reset on app launch. With the
+   optional journal configured, settled spend, reservation IDs, pending
+   reservations and breaker state survive restarts. It uses a canonical,
+   mode-0700 parent directory, owner-only mode-0600 files, a process-local and
+   OS-level exclusive lock, atomic replacement and corruption checks. Existing
+   spend is conservatively held for a full window after restart; interrupted
+   billable reservations are charged at their reserved amount and open the
+   breaker for owner review. A failed settlement marks the reservation
+   uncertain and prevents release from refunding it. This remains device-local
+   state: reinstalling the app, erasing app data or changing the state path can
+   reset the local ledger. Configure provider-side spending limits as the
+   authoritative billing cap.
 6. **Time comes from the device clock.** In persistent token-state mode,
-   the highest wall-clock value observed is stored with the replay journal and
-   survives a restart. Without persistence, the high-water mark is in memory.
-   A device clock set far into the future can still expire tokens early; the
-   kernel fails closed rather than accepting time-invalid capabilities.
+   the highest wall-clock value observed is stored with the replay journal;
+   the spend journal also retains its high-water mark. Without persistence,
+   the token high-water mark is in memory. A clock set far into the future can
+   still expire capability tokens early. For spend accounting, restarts
+   conservatively rebase existing events rather than trusting a wall-clock
+   jump to clear the budget.
 7. **Aether-Bus is not zero-copy.** It copies frames word by word into a
    shared memory ring, and it is not used on iPhone.
 8. **Tokens do not bind write modes or process arguments.** The token scope
@@ -118,10 +128,24 @@ These are real and you should weigh them before relying on ULTRON.
 
 ## Operational recommendations
 
-* Configure `token_state_path` for every production iPhone kernel instance.
-  Follow [JARVIS_INTEGRATION.md](docs/JARVIS_INTEGRATION.md) for the private,
-  backup-excluded Application Support directory. Do not silently fall back to
-  volatile state if initialization fails.
+* Configure both `token_state_path` and `spend_state_path` under the
+  same private, backup-excluded Application Support/ULTRON directory. Do not
+  silently fall back to volatile state if either initialization fails.
+  Keep one `UltronThrottle` instance alive; a second live instance using the
+  same journal is rejected.
+* Use UltronKit's `PreparedAction` and `ActionConsentSheet` for app-facing
+  consent. Preparation is preview-only; T0 file reads use a separate read
+  consent path; writes, deletes, network and process actions need an explicit
+  Execute choice followed by Keychain owner authentication. Show the exact
+  target, operation, tier and policy reasons. Never expose owner seeds, raw
+  token issuance, or low-level `UltronKernel.execute` to the model.
+* Release a spend reservation only when the app can prove the provider never
+  received the request. For timeouts or lost responses, settle at a conservative
+  upper-bound estimate. Never release after a settlement-storage failure;
+  the reservation is marked uncertain and the breaker fails closed.
+* Apply provider-side spend caps as well. Local files cannot enforce an
+  authoritative billing ceiling after reinstall, data erasure or a state-path
+  change.
 * Keep the ULTRON state directory separate from documents, App Group screen
   frames and agent workspaces. The kernel forbids it automatically, but the
   app should also avoid granting direct file access to that directory.
