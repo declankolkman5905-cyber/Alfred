@@ -137,8 +137,8 @@ enum Tools {
         case "get_news": return untrusted("news", await Web.news(s(a, "topic")))
         case "read_webpage": return untrusted("web page", await Web.readPage(s(a, "url")))
         case "deep_research": return untrusted("research report", await Research.run(s(a, "question")))
-        case "list_agents": return CustomAgents.all().map { "- \($0.name): \($0.instructions.prefix(120))" }.joined(separator: "\n")
-        case "run_agent": return await CustomAgents.run(s(a, "name"), task: s(a, "task"))
+        case "list_agents": return untrusted("custom agent definitions", CustomAgents.all().map { "- \($0.name): \($0.instructions.prefix(120))" }.joined(separator: "\n"))
+        case "run_agent": return untrusted("custom agent output", await CustomAgents.run(s(a, "name"), task: s(a, "task")))
         case "get_weather":
             var here: (lat: Double, lon: Double, label: String)? = nil
             if s(a, "place").isEmpty, let loc = await LocationService.shared.current() {
@@ -218,13 +218,26 @@ enum Tools {
             return queue(env, "https://music.apple.com/search?term=\(urlEncode(q))", "Apple Music opens to results for \(q); the user taps play")
         case "run_shortcut":
             let nm = s(a, "name"), low = nm.lowercased()
-            let ok = settings.helpers.contains { $0.name.lowercased() == low } || (nm.count > 2 && env.userText.lowercased().contains(low))
-            return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs") : "For safety I only run shortcuts listed as helpers, or ones the user named out loud."
+            let userText = env.userText
+            let explicitlyAsked = userText.localizedCaseInsensitiveContains(nm) &&
+                userText.range(of: #"(run|execute|launch|start|use)"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let isConfigured = settings.helpers.contains { $0.name.lowercased() == low }
+            guard !nm.isEmpty, isConfigured, explicitlyAsked else {
+                return "Not done: run a configured shortcut only when the user's own request names it and explicitly asks to run it."
+            }
+            return queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs")
         case "copy_to_clipboard":
             let t = s(a, "text")
             await MainActor.run { UIPasteboard.general.string = t }
             return "Copied."
         case "read_clipboard":
+            let explicitlyAsked = env.userText.range(
+                of: #"(read|show|check|inspect).{0,40}(clipboard|pasteboard)|(what's on|what is on|what did i copy).{0,30}(clipboard|pasteboard)"#,
+                options: [.regularExpression, .caseInsensitive]
+            ) != nil
+            guard explicitlyAsked else {
+                return "Not done: only read clipboard contents when the user's own request explicitly asks to inspect the clipboard."
+            }
             let t = await MainActor.run { UIPasteboard.general.string ?? "" }
             return t.isEmpty ? "The clipboard is empty or isn't text." : untrusted("clipboard", String(t.prefix(4000)))
         case "flashlight":
