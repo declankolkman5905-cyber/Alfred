@@ -37,14 +37,39 @@ if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdent
    let groupPath = canonicalFilePath(group) {
     roots.append(groupPath)                    // screen frames live here
 }
+
+// Durable replay/revocation state must live outside agent workspaces.
+let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                          appropriateFor: nil, create: true)
+let stateDirectoryURL = support.appendingPathComponent("ULTRON", isDirectory: true)
+try FileManager.default.createDirectory(at: stateDirectoryURL, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+try FileManager.default.setAttributes(
+    [.posixPermissions: 0o700,
+     .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+    ofItemAtPath: stateDirectoryURL.path)
+try stateDirectoryURL.setResourceValue(true, forKey: .isExcludedFromBackupKey)
+let stateDirectory = canonicalFilePath(stateDirectoryURL)!
+let tokenStatePath = stateDirectory + "/token-state.bin"
+
 let kernel = try UltronKernel(configuration: KernelConfiguration(
     workspaceRoots: roots,
     trustedOwnerKeys: [UserDefaults.standard.string(forKey: "ultron.ownerKey")!],
-    builtinFileTools: true))                   // files.read / files.write / files.delete
+    forbiddenPrefixes: [stateDirectory],       // defence in depth; ULTRON adds it too
+    builtinFileTools: true,
+    tokenStatePath: tokenStatePath))            // durable single-use and revocation
 ```
 
 Always build paths with `canonicalFilePath`: on iOS the containers sit under
 `/private/var`, and `/var` is a symlink the kernel refuses.
+
+The state directory must be a real, canonical directory with mode `0700`.
+The journal and its lock file are created with mode `0600`. ULTRON also
+automatically adds the state directory to mandatory forbidden paths, so an
+agent tool cannot read, overwrite or delete its own authorization history.
+The directory is excluded from device backups to avoid restoring an older
+replay journal. Do not delete or replace this journal while unexpired tokens
+may still exist; doing so discards replay and revocation history.
 
 ## 3. Route Jarvis's tools through the kernel
 
