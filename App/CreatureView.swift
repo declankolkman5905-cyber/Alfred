@@ -940,8 +940,8 @@ private enum Figure {
     static func aura(_ phase: Assistant.Phase) -> Gradient {
         switch phase {
         case .sleeping, .listening: return auras[0]
-        case .heard: return auras[1]
-        case .thinking: return auras[2]
+        case .heard, .reading, .approving: return auras[1]
+        case .thinking, .preparing, .executing: return auras[2]
         case .speaking: return auras[3]
         }
     }
