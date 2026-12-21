@@ -49,7 +49,14 @@ private struct ConsentCountingSeeds: SeedProvider {
     ))
     let promptCounter = Counter()
     let owner = OwnerApproval(seeds: ConsentCountingSeeds(seed: seed, prompts: promptCounter))
+    let unavailableOwner = OwnerApproval(seeds: NoOwner())
 
+    #expect(calls.value == 0)
+    #expect(promptCounter.value == 0)
+    #expect(throws: UltronError.denied(reason: "owner_not_authenticated")) {
+        try prepared.confirmExecution(using: unavailableOwner, reason: "Create this note")
+    }
+    #expect(prepared.state == .prepared)
     #expect(calls.value == 0)
     #expect(promptCounter.value == 0)
     #expect(try prepared.confirmExecution(using: owner, reason: "Create this note", input: Data("hello".utf8))
