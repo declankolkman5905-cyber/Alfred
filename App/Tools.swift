@@ -285,23 +285,28 @@ enum Tools {
                     "Use your current location for weather?",
                     "Alfred can use the iPhone's current location to find nearby weather. The coordinates and request will be sent to the weather service. Choose Don't Allow to use your saved home city instead."
                 )
-                if allowed, let loc = await LocationService.shared.current() {
-                    let label = await LocationService.shared.label(for: loc)
-                    here = (loc.coordinate.latitude, loc.coordinate.longitude, label)
-                } else if !allowed && !hasHomeCity {
+                if allowed {
+                    if let loc = await LocationService.shared.current() {
+                        let label = await LocationService.shared.label(for: loc)
+                        here = (loc.coordinate.latitude, loc.coordinate.longitude, label)
+                    } else if !hasHomeCity {
+                        return env.fail("no_access", "Location is unavailable and no saved home city is set, master.")
+                    }
+                } else if !hasHomeCity {
                     return consentDenied(env, "checked local weather without a saved home city")
                 }
             }
             let place = s(a, "place").isEmpty && here == nil ? settings.homeCity : s(a, "place")
             let imperial = settings.units == "imperial" || (settings.units == "auto" && Locale.current.measurementSystem == .us)
-            return await Web.weather(place: place, here: here, imperial: imperial)
+            return untrusted(env, "weather forecast", await Web.weather(place: place, here: here, imperial: imperial))
         case "get_location":
             guard await askRead("Read your current location?", "Alfred wants to read the iPhone's approximate location for this request. The result will be included in your AI conversation.") else {
                 return consentDenied(env, "read your location")
             }
-            guard let loc = await LocationService.shared.current() else { return "Location unavailable (permission off or no signal)." }
+            guard let loc = await LocationService.shared.current() else { return env.fail("no_access", "Location unavailable (permission off or no signal).") }
             let label = await LocationService.shared.label(for: loc)
-            return "About \(label) (\(String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)))."
+            let result = "About \(label) (\(String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)))."
+            return untrusted(env, "location result", result)
         case "device_status":
             guard await askRead("Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone.", approve: "Read status") else {
                 return consentDenied(env, "read iPhone status")
