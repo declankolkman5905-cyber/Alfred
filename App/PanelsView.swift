@@ -244,7 +244,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Routines & places")
                 } footer: {
-                    Text(arrival.status.isEmpty ? "The arrival brief is off until you switch it on. Your home point stays on this iPhone. When you ask for the brief, Alfred requests approval before reading Calendar and Reminders; the agenda is composed locally." : arrival.status)
+                    Text(arrival.status.isEmpty ? "The arrival brief is off until you switch it on. Your home point stays on this iPhone. " + (s.approvalMode == "smart" ? "Alfred reads your calendar and reminders for it only when you say yes to the brief; the agenda is put together on this iPhone." : "Alfred asks again before he reads your calendar and reminders; the agenda is put together on this iPhone.") : arrival.status)
                 }
 
                 Section {
