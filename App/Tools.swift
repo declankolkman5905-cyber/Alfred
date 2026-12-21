@@ -254,7 +254,10 @@ enum Tools {
         if env.sawOutsideContent || env.hasImage {
             await MainActor.run { Assistant.shared.phase = .approving }
             let reason = ActionGate.reason(assistant: Settings.shared.name, label: action)
-            guard await Assistant.shared.ownerConfirms(reason) else { return false }
+            guard await Assistant.shared.ownerConfirms(reason) else {
+                env.failureCode = "not_confirmed"
+                return false
+            }
         }
         env.sideEffectCount += 1
         await MainActor.run { Assistant.shared.phase = .executing }
@@ -264,6 +267,9 @@ enum Tools {
     private static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
         if env.failureCode == "one_action_only" {
             return env.fail("one_action_only", "I've already prepared or completed one change in this request, master. We can review the next one afterwards.")
+        }
+        if env.failureCode == "not_confirmed" {
+            return env.fail("not_confirmed", "I couldn't verify the device owner, master. Nothing has been changed.")
         }
         return env.fail("consent_denied", "I haven't \(action), master. You didn't approve it.")
     }
