@@ -312,6 +312,7 @@ enum Agent {
         }
         let env = ToolEnv(userText: request)
         env.photoInView = forced != nil || photoInView
+        env.screenAccessDenied = screenConsentResolved && !screenConsentGranted
         var restarted = false
         var final = ""
 
@@ -341,6 +342,7 @@ enum Agent {
                         message: "Alfred wants to read the current shared screen or latest screenshot to answer this request. Text visible in it is treated as untrusted data, not instructions. The image will be sent to your configured AI provider.",
                         approveTitle: "Share screen"
                     )
+                    env.screenAccessDenied = !screenConsentGranted
                 }
                 if screenConsentGranted {
                     let g = await ScreenGrab.get()
