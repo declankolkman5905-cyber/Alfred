@@ -64,7 +64,10 @@ final class UltronHost: @unchecked Sendable {
                                isCancelled: @escaping @Sendable () -> Bool = { false }) async throws {
         let action = try Self.action(for: url)
         let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-        guard active else { throw JarvisError(message: "Open Alfred to approve this.") }
+        guard active else {
+            ActionLogStore.shared.record(tool: "open_url", outcome: .failed, code: "not_active")
+            throw JarvisError(message: "Open Alfred to approve this.")
+        }
         try await onQueue { try self.approveAndOpen(url, action: action, reason: reason, isCancelled: isCancelled) }
     }
 
@@ -111,8 +114,12 @@ final class UltronHost: @unchecked Sendable {
     private static func action(for url: URL) throws -> Action {
         switch OwnerApprovalRules.check(url) {
         case .approvable(let host, let port): return .networkConnect(host: host, port: port)
-        case .unsupported: throw JarvisError(message: "This kind of link can't be approved through ULTRON yet.")
-        case .invalid: throw JarvisError(message: "That link's address isn't valid.")
+        case .unsupported:
+            ActionLogStore.shared.record(tool: "open_url", outcome: .failed, code: "link_unsupported")
+            throw JarvisError(message: "This kind of link can't be approved through ULTRON yet.")
+        case .invalid:
+            ActionLogStore.shared.record(tool: "open_url", outcome: .failed, code: "link_invalid")
+            throw JarvisError(message: "That link's address isn't valid.")
         }
     }
 
@@ -121,6 +128,7 @@ final class UltronHost: @unchecked Sendable {
     private func approveAndOpen(_ url: URL, action: Action, reason: String,
                                 isCancelled: @escaping @Sendable () -> Bool) throws {
         guard prepare(), let kernel = self.kernel, let pinned = ownerKey else {
+            Self.logOpen(.failed, keyProblem ? "key_problem" : "approval_failed")
             throw JarvisError(message: keyProblem ? Self.resetMessage
                                                   : "Owner approval isn't available on this iPhone.")
         }
@@ -128,12 +136,14 @@ final class UltronHost: @unchecked Sendable {
         do {
             let c = try kernel.classify(action)
             guard c.classified, let t = c.tier else {
+                Self.logOpen(.blockedByUltron, "ultron_unclassified")
                 throw JarvisError(message: "ULTRON couldn't classify that link, so I didn't open it.")
             }
             tier = t
         } catch let e as JarvisError {
             throw e
         } catch {
+            Self.logOpen(.blockedByUltron, "ultron_unclassified")
             throw JarvisError(message: "ULTRON couldn't classify that link, so I didn't open it.")
         }
 
@@ -149,18 +159,23 @@ final class UltronHost: @unchecked Sendable {
             // The seed in the Keychain is not the one whose public key is pinned. Face ID only
             // unlocked it; it says nothing about who wrote it. Refuse; only a reset re-pins.
             keyProblem = true
+            Self.logOpen(.failed, "key_problem")
             Self.log("ULTRON refused an approval: the owner key does not match the pinned key.")
             throw JarvisError(message: Self.resetMessage)
         } catch UltronError.denied(reason: PinnedSeedProvider.unreadable) {
             keyProblem = true
+            Self.logOpen(.failed, "key_problem")
             throw JarvisError(message: Self.resetMessage)
         } catch UltronError.denied {
+            Self.logOpen(.declined, "not_confirmed")
             throw JarvisError(message: "You didn't approve it, so I didn't open the link.")
         } catch {
+            Self.logOpen(.failed, "approval_failed")
             throw JarvisError(message: "Owner approval failed, so I didn't open the link.")
         }
         guard !isCancelled() else {
             try? kernel.revoke(token: token)
+            Self.logOpen(.failed, "stopped")
             throw JarvisError(message: "Stopped.")
         }
 
@@ -172,18 +187,26 @@ final class UltronHost: @unchecked Sendable {
             result = try kernel.execute(ExecuteRequest(subject: Self.subject, tool: Self.openTool,
                                                        action: action, token: token), input: input)
         } catch UltronError.denied {
+            Self.logOpen(.blockedByUltron, "ultron_refused")
             throw JarvisError(message: "ULTRON refused to open that link.")
         } catch UltronError.limitExceeded {
+            Self.logOpen(.blockedByUltron, "ultron_limit")
             throw JarvisError(message: "ULTRON refused to open that link right now.")
         } catch {
+            Self.logOpen(.failed, "open_failed")
             throw JarvisError(message: "I couldn't open that link.")
         }
         switch OpenResult(rawValue: String(decoding: result, as: UTF8.self)) {
-        case .opened: return
-        case .stopped: throw JarvisError(message: "Stopped.")
-        case .refused: throw JarvisError(message: "iOS didn't open that link.")
-        case .unconfirmed, nil: throw JarvisError(message: "iOS didn't confirm the link opened.")
+        case .opened: Self.logOpen(.done, "ok"); return
+        case .stopped: Self.logOpen(.failed, "stopped"); throw JarvisError(message: "Stopped.")
+        case .refused: Self.logOpen(.failed, "open_failed"); throw JarvisError(message: "iOS didn't open that link.")
+        case .unconfirmed, nil: Self.logOpen(.failed, "open_failed"); throw JarvisError(message: "iOS didn't confirm the link opened.")
         }
+    }
+
+    /// One action-log line for a link the pilot asked to open. Only a fixed outcome and code.
+    private static func logOpen(_ outcome: ActionOutcome, _ code: String) {
+        ActionLogStore.shared.record(tool: "open_url", outcome: outcome, code: code)
     }
 
     /// Thrown inside the seed closure, before any token is signed, when the seed's public key
