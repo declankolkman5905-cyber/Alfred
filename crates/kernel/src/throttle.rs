@@ -713,6 +713,203 @@ mod tests {
         }
     }
 
+    fn private_spend_path(dir: &tempfile::TempDir) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        root.join("spend-state.bin")
+    }
+
+    #[test]
+    fn durable_spend_survives_restart_and_forward_clock_jumps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_spend_path(&dir);
+        let clock = ManualClock::new(1_000, 0);
+        {
+            let t = Throttle::with_spend_state(
+                limits(),
+                Arc::new(clock.clone()),
+                Arc::new(clock.clone()),
+                &path,
+            )
+            .unwrap();
+            let lease = t.register_agent("jarvis");
+            let reservation = t
+                .reserve(
+                    &lease,
+                    1,
+                    Resources {
+                        spend_micros: 300_000,
+                        ..Resources::default()
+                    },
+                )
+                .unwrap();
+            t.settle(&lease, reservation, 250_000).unwrap();
+        }
+
+        // A wall-clock jump must not erase the previous spend window.
+        clock.set_wall(9_000_000);
+        let reopened = Throttle::with_spend_state(
+            limits(),
+            Arc::new(clock.clone()),
+            Arc::new(clock.clone()),
+            &path,
+        )
+        .unwrap();
+        assert_eq!(reopened.usage().window_spend_micros, 250_000);
+        let lease = reopened.register_agent("jarvis");
+        assert_eq!(
+            reopened.reserve(
+                &lease,
+                2,
+                Resources {
+                    spend_micros: 800_000,
+                    ..Resources::default()
+                }
+            ),
+            Err(ThrottleError::SpendExhausted)
+        );
+    }
+
+    #[test]
+    fn interrupted_spend_reservation_is_charged_and_opens_breaker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_spend_path(&dir);
+        let clock = ManualClock::new(1_000, 0);
+        {
+            let t = Throttle::with_spend_state(
+                limits(),
+                Arc::new(clock.clone()),
+                Arc::new(clock.clone()),
+                &path,
+            )
+            .unwrap();
+            let lease = t.register_agent("jarvis");
+            t.reserve(
+                &lease,
+                1,
+                Resources {
+                    spend_micros: 400_000,
+                    ..Resources::default()
+                },
+            )
+            .unwrap();
+            // Simulate an app crash before settle or release.
+        }
+
+        let reopened = Throttle::with_spend_state(
+            limits(),
+            Arc::new(clock.clone()),
+            Arc::new(clock.clone()),
+            &path,
+        )
+        .unwrap();
+        let usage = reopened.usage();
+        assert_eq!(usage.window_spend_micros, 400_000);
+        assert!(usage.circuit_open);
+        let lease = reopened.register_agent("jarvis");
+        assert_eq!(
+            reopened.reserve(
+                &lease,
+                2,
+                Resources {
+                    spend_micros: 1,
+                    ..Resources::default()
+                }
+            ),
+            Err(ThrottleError::CircuitOpen)
+        );
+    }
+
+    #[test]
+    fn durable_circuit_reset_survives_restart_after_owner_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_spend_path(&dir);
+        let clock = ManualClock::new(1_000, 0);
+        {
+            let t = Throttle::with_spend_state(
+                limits(),
+                Arc::new(clock.clone()),
+                Arc::new(clock.clone()),
+                &path,
+            )
+            .unwrap();
+            let lease = t.register_agent("jarvis");
+            let reservation = t
+                .reserve(
+                    &lease,
+                    1,
+                    Resources {
+                        spend_micros: 100_000,
+                        ..Resources::default()
+                    },
+                )
+                .unwrap();
+            t.settle(&lease, reservation, 200_000).unwrap();
+            assert!(t.usage().circuit_open);
+            t.reset_circuit().unwrap();
+            assert!(!t.usage().circuit_open);
+        }
+
+        let reopened = Throttle::with_spend_state(
+            limits(),
+            Arc::new(clock.clone()),
+            Arc::new(clock.clone()),
+            &path,
+        )
+        .unwrap();
+        assert!(!reopened.usage().circuit_open);
+        assert_eq!(reopened.usage().window_spend_micros, 200_000);
+    }
+
+    #[test]
+    fn durable_reservation_identifiers_are_not_reused_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = private_spend_path(&dir);
+        let clock = ManualClock::new(1_000, 0);
+        let first_id;
+        {
+            let t = Throttle::with_spend_state(
+                limits(),
+                Arc::new(clock.clone()),
+                Arc::new(clock.clone()),
+                &path,
+            )
+            .unwrap();
+            let lease = t.register_agent("jarvis");
+            first_id = t
+                .reserve(
+                    &lease,
+                    1,
+                    Resources {
+                        context_tokens: 1,
+                        ..Resources::default()
+                    },
+                )
+                .unwrap();
+            t.release(&lease, first_id).unwrap();
+        }
+        let reopened = Throttle::with_spend_state(
+            limits(),
+            Arc::new(clock.clone()),
+            Arc::new(clock.clone()),
+            &path,
+        )
+        .unwrap();
+        let lease = reopened.register_agent("jarvis");
+        let second_id = reopened
+            .reserve(
+                &lease,
+                2,
+                Resources {
+                    context_tokens: 1,
+                    ..Resources::default()
+                },
+            )
+            .unwrap();
+        assert!(second_id.0 > first_id.0);
+    }
+
     #[test]
     fn reserve_and_release_restore_usage() {
         let clock = ManualClock::new(0, 0);
