@@ -221,7 +221,7 @@ enum Tools {
             env.actions[env.actions.count - 1].tool = name
         } else if loggedTools.contains(name) {
             let failed = env.failureCode ?? (isServiceFailure(result) ? "save_failed" : nil)
-            let outcome: ActionOutcome = failed == "consent_denied" ? .declined : (failed == nil ? .done : .failed)
+            let outcome: ActionOutcome = ["consent_denied", "not_confirmed"].contains(failed ?? "") ? .declined : (failed == nil ? .done : .failed)
             ActionLogStore.shared.record(tool: name, outcome: outcome, code: failed ?? "ok")
         }
         return result
