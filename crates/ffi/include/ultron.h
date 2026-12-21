@@ -60,7 +60,13 @@ const char *ultron_version(void);
  * {"workspace_roots": ["/abs/dir"], "trusted_owner_keys": ["<64 hex>"],
  *  "forbidden_prefixes": [], "allow_process_execution": false,
  *  "pdp_timeout_ms": 1000, "max_token_lifetime_secs": 3600,
- *  "builtin_file_tools": false, "max_read_bytes": 16777216}
+ *  "builtin_file_tools": false, "max_read_bytes": 16777216,
+ *  "token_state_path": "/canonical/private/ULTRON/token-state.bin"}
+ * token_state_path is optional. Its parent directory must already exist,
+ * be canonical and symlink-free, and have mode 0700. When set, the whole
+ * parent directory is automatically forbidden to agent file/process tools.
+ * The journal stores token IDs and expiries only, never bearer tokens or keys.
+ * Omit it only when volatile replay/revocation state is acceptable.
  * Returns NULL on failure; if error_out is non-NULL it receives a message. */
 UltronKernel *ultron_kernel_new(const uint8_t *config_json, size_t config_len,
                                 uint8_t **error_out, size_t *error_len);
