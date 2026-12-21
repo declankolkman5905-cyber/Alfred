@@ -316,6 +316,8 @@ enum Agent {
         let env = ToolEnv(userText: request)
         env.photoInView = forced != nil || photoInView
         env.screenAccessDenied = screenConsentResolved && !screenConsentGranted
+        // Memories, notes, and chat excerpts are user data rather than trusted instructions.
+        if includePrivateContext { env.sawOutsideContent = true }
         var restarted = false
         var final = ""
 
@@ -381,7 +383,9 @@ enum Agent {
         let df = DateFormatter(); df.dateStyle = .full; df.timeStyle = .short
         let iso = DateFormatter(); iso.dateFormat = "yyyy-MM-dd'T'HH:mm"
         let others = s.wakeList.filter { $0 != s.name.lowercased() }
-        let helpers = s.helpers.map { "- \"\($0.name)\": \($0.about)" }.joined(separator: "\n")
+        let helpers = includePrivateContext
+            ? s.helpers.map { "- \"\($0.name)\": \($0.about)" }.joined(separator: "\n")
+            : "(custom shortcut descriptions are not shared while private-context sharing is off)"
         let memory = includePrivateContext ? MemoryStore.shared.forPrompt(request) : ""
         let earlier = includePrivateContext ? MemoryStore.shared.earlierNote() : ""
         return """
