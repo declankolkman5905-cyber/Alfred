@@ -532,7 +532,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         current = nil
         speakDone = nil
         mode = .busy
-        let conversation = Settings.shared.alwaysListen && isRunning
+        let conversation = Settings.shared.alwaysListen && isRunning && !Assistant.shared.pilotActive
         MainActor.assumeIsolated { Assistant.shared.phase = conversation ? .listening : .sleeping }
     }
 
@@ -566,10 +566,10 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         DispatchQueue.main.async {
             if type == .began {
-                Task { @MainActor in Assistant.shared.audioInterrupted() }
                 self.stopTask()
                 self.stopCloud()
                 self.abandonSpeech()
+                Task { @MainActor in Assistant.shared.audioInterrupted() }
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     self.restartEngine()
