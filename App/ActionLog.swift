@@ -4,6 +4,7 @@ import SwiftUI
 /// How an action ended. The raw value is what the owner reads.
 enum ActionOutcome: String, Codable, CaseIterable, Sendable {
     case done = "Done"
+    case opened = "Opened for your review"
     case blockedByUltron = "Blocked by ULTRON"
     case waited = "Waited for your approval"
     case declined = "You declined"
@@ -53,7 +54,8 @@ enum ActionLog {
         "shortcut_not_listed": "That shortcut isn't one of my helpers.",
         "no_access": "I don't have permission for that yet.",
         "save_failed": "It wouldn't save.",
-        "needs_approval": "It followed outside content, so I waited for you.",
+        "needs_approval": "I waited for you to review this action.",
+        "opened_for_review": "The destination opened; any final step remains for you.",
         "not_confirmed": "You said no, or I couldn't confirm it was you.",
         "consent_denied": "You did not approve this access or change.",
         "untrusted_context": "That change was blocked because outside content was involved.",
@@ -316,6 +318,7 @@ struct ActionLogView: View {
     private func color(_ o: ActionOutcome) -> Color {
         switch o {
         case .done: return .green
+        case .opened: return .blue
         case .blockedByUltron: return .red
         case .waited: return .orange
         case .declined: return .gray
