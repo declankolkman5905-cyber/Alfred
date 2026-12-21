@@ -55,6 +55,21 @@ public struct AssistantOrb: View {
 
     public var body: some View {
         ZStack {
+            Canvas { context, size in
+                var grid = Path()
+                let spacing = max(14, diameter * 0.30)
+                stride(from: CGFloat.zero, through: size.width, by: spacing).forEach { x in
+                    grid.move(to: CGPoint(x: x, y: 0))
+                    grid.addLine(to: CGPoint(x: x, y: size.height))
+                }
+                stride(from: CGFloat.zero, through: size.height, by: spacing).forEach { y in
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(grid, with: .color(Color.cyan.opacity(0.035)), lineWidth: 0.5)
+            }
+            .frame(width: diameter * 1.55, height: diameter * 1.55)
+
             // Deep navy halo, with a very restrained grid like the reference.
             Circle()
                 .fill(
@@ -157,6 +172,7 @@ public struct AssistantOrb: View {
             }
         }
         .frame(width: diameter * 1.55, height: diameter * 1.55)
+        .background(Color(red: 0.003, green: 0.008, blue: 0.025))
         .accessibilityElement()
         .accessibilityLabel(accessibilityText)
         .onAppear {
