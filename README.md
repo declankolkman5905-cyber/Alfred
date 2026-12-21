@@ -89,6 +89,44 @@ Then wire ULTRON into Jarvis's tools: [docs/JARVIS_INTEGRATION.md](docs/JARVIS_I
 has the code for each piece (owner key, kernel, tools, chess, screen, spend
 cap, push-back).
 
+## Jarvis iPhone app
+
+A patch for the Jarvis app (`jarvis-ultron.patch`) adds ULTRON and several
+features to it. The app is shown on the phone as **Alfred**.
+
+### What the patch adds
+
+* A unicorn-llama creature and a pastel palette.
+* More voices: iPhone voices sorted by quality, Personal Voice, and cloud
+  voices from OpenAI, Gemini, ElevenLabs and Bland AI.
+* "Find checkmate" from what is on the screen.
+* The screen pilot: Jarvis speaks one step at a time. It cannot tap or type in
+  other apps.
+* A spending limit. You enter the prices yourself.
+* Face ID owner approval, checked by the ULTRON kernel.
+* Siri and Shortcuts entry points **[unverified]**.
+
+### How to use it
+
+1. In the Jarvis repository, run `git apply jarvis-ultron.patch`.
+2. Put this repository at `ULTRON/` as a git submodule:
+   `git submodule add <your jarvis-ultron repository URL> ULTRON`
+3. Push. The GitHub workflow builds `UltronFFI.xcframework` with Rust, then
+   builds the IPA.
+
+Step-by-step GitHub instructions, including a private ULTRON repository, are
+in [docs/GITHUB_TRANSFER.md](docs/GITHUB_TRANSFER.md). Details, settings and
+troubleshooting are in [docs/IPHONE_GUIDE.md](docs/IPHONE_GUIDE.md). The code-level wiring is in
+[docs/JARVIS_INTEGRATION.md](docs/JARVIS_INTEGRATION.md).
+
+### Status
+
+* The Swift code was type-checked for Mac Catalyst without Xcode. SwiftUI's
+  `@State` macro was replaced in a throwaway copy to make that possible.
+* The UltronKit unit tests pass on macOS.
+* Nothing has run on an iPhone or in a simulator.
+* No live calls were made to any AI or voice provider.
+
 ## A taste of the Swift API
 
 ```swift

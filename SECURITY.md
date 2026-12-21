@@ -99,6 +99,42 @@ These are real and you should weigh them before relying on ULTRON.
    assistant. CI has not run yet, and nothing has been built with Xcode or run
    on an iPhone.
 
+## iPhone app
+
+This covers the Jarvis iPhone app (shown as "Alfred"). Setup and use are in
+[docs/IPHONE_GUIDE.md](docs/IPHONE_GUIDE.md).
+
+1. **No control of other apps.** iOS lets no app tap or type in another app.
+   The pilot only speaks steps, opens links and runs Shortcuts.
+2. **Screenshots leave the phone.** Each pilot step and each chess request
+   sends a screenshot to the AI provider the owner chose.
+3. **API keys.** They stay in the Keychain and are never logged. The ElevenLabs
+   and Bland AI keys are separate from the AI provider key.
+4. **The owner key.**
+   * It is an Ed25519 seed in the Keychain, on this device only.
+   * Its public key is cached. The public key is not secret.
+   * Each approval is one Face ID prompt for one single-use token that lasts
+     120 seconds.
+5. **What can be approved.** Only `https` links can be owner-approved through
+   the kernel (a NETWORK resource on host and port). Other schemes, including
+   Shortcuts links, cannot be approved through ULTRON yet, so high-risk steps
+   that use them are refused **[unverified, under review]**.
+6. **Spending.**
+   * The owner enters the prices.
+   * Each call reserves its worst-case cost before it is sent.
+   * The ledger holds numbers only.
+   * Reset needs Face ID.
+7. **The pilot log** keeps lengths and decisions. It never keeps text, keys or
+   images.
+
+Known gaps in the iPhone app:
+
+* Not tested on a device.
+* Rust ThreadSanitizer and Miri have not been run (nightly Rust is not
+  installed).
+* The Bland AI voice and model pairing is unverified.
+* Frame liveness on a static screen needs a check on a device.
+
 ## Handling secrets
 
 * No secrets are stored in this repository (`.gitignore` excludes `*.key`,
