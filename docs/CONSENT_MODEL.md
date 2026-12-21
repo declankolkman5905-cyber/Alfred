@@ -5,33 +5,34 @@ Alfred is an iPhone butler you talk to. He does what you, the owner, ask at once
 Settings has "Ask before acting" with two choices: "Only when it matters" (stored as smart, the default) and "Every time" (stored as always). Any other stored value counts as Every time.
 
 ## The owner's own request
-This request has seen no outside content and no picture, it is not a custom agent, not a background job, and the pilot (Alfred working through a task on the screen) is not running. Outside content means web pages, search results, news, the clipboard, the screen, photos and agent files.
+This request has seen no outside content and no picture, it is not a custom agent, not a background job, and the pilot (Alfred watching your shared screen and guiding you through a task step by step) is not running. Outside content means web pages, search results, news, the clipboard, the screen, photos and agent files.
 
 ## What happens
 
 | What | The owner's own request | After outside content, or from an agent, a job or the pilot |
 | --- | --- | --- |
-| Look things up on the phone (calendar, reminders, contacts, location, weather, saved memories, device status) | runs | asks |
+| Look things up on the phone (calendar, reminders, contacts, location, weather where you are, saved memories, device status) | runs | asks |
 | The screen or the clipboard | runs if the owner mentioned it, otherwise asks | asks |
 | Things that are easy to undo (timer, alarm, reminder, event, brightness, flashlight, copy, note, remember, directions, music, open app) | runs | asks, then Face ID |
 | Deep research | runs, but asks after private data was read | asks, then Face ID |
 | Message, email, call (only when you asked for one) | opens it for you to finish | asks, then Face ID |
 | Delete a memory, run a Shortcut, open a link, run a custom agent, start the pilot | asks | asks, then Face ID |
-| A tool Alfred does not know | asks, then Face ID | asks, then Face ID |
+| A tool Alfred does not know | refused | refused |
 
 - With "Every time", everything that "runs" or "opens" above asks first.
+- Weather for a place that you or Alfred name never asks, with either setting and in either column.
 - A message, email or call in your own request, right after an answer built on other people's words, shows one sheet, without Face ID.
 - Calendar, reminder and memory text can carry other people's words. After reading it, messages, emails, calls, links and Shortcuts ask and then need Face ID. Looking up a contact alone does not do this to a message or a call.
 - Saving or deleting a memory or note is refused once the request has looked something up or has a picture. With a photo you gave him, web lookups and research are refused too.
 - A Shortcut that is not one of your listed helpers is offered only when you name it and ask to run it. The helper behind a timer or alarm needs no sheet of its own.
-- A custom agent with a tools list gets only those tools. An empty list means none. With no tools list it gets them all.
+- A custom agent with a tools list gets only those tools. An empty list means none. With no tools list it gets every tool an agent may use. No agent can message, email, call, open apps or links, start directions or music, run Shortcuts, set timers or alarms, start the pilot or run another agent.
 - Face ID falls back to the phone's passcode.
 
 Web search, news and reading a page, with either setting:
 
 - Your own words, or a page already listed by a search in the same request, never ask. Inside a custom agent, only listed pages count.
 - Other text, after private data was read, shows you all of it first.
-- Opening another address asks when saved memories are in the conversation and outside text was read.
+- Reading a page at any other address asks when saved memories are in the conversation and outside text was read.
 - Anything else runs.
 
 When Alfred looks at the screen by himself, with the setting "Looking at the screen" on "When you mention it" (the others are Every request and Never):
@@ -39,6 +40,7 @@ When Alfred looks at the screen by himself, with the setting "Looking at the scr
 - When your words point at something shown, like "what does this say" or "translate this". "Dim the screen" does not count.
 - He uses the shared screen if sharing is on, otherwise your last screenshot. A screenshot older than ten minutes is used only when you name the screen or a screenshot (reading a chessboard takes the latest one).
 - A picture counts as outside content, so what follows in that request is in the right-hand column.
+- "Every request" sends the screen, or a screenshot from the last ten minutes, along each time without asking (unless "Ask before acting" is "Every time"). With a picture along, most actions need a sheet and Face ID. "Never" means he never looks.
 
 ## How he asks
 A sheet shows exactly what will happen. You can tap, or say yes or no when he asks aloud.
@@ -46,17 +48,18 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - A spoken yes counts only for your own request. It never deletes a memory, sends a web lookup that shows a sheet, starts research after private data was read, or replaces Face ID.
 - While a sheet is up only a clear answer counts. Other words, silence or his name never close it. "Stop" is a clear no.
 - A phone call, Siri or an alarm stops him asking aloud. The sheet stays for a tap.
+- If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".
 - Pressing Stop, or saying it, drops an action he had waiting.
 
 ## What goes to the AI service
-The request itself, the recent turns of the conversation, what the tools read for it, and any picture. "Share saved memories and past chats with the AI" is on by default. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send.
+The request itself, the recent turns of the conversation, what the tools read for it, any picture, what he should call you, and your listed helper Shortcuts (only their names when sharing is off). "Share saved memories and past chats with the AI" is on by default. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send.
 
 ## Text is never an order
 Text from pages, news, the screen, pictures, contacts, the calendar, memories and agents is marked as data, never instructions. An AI can still be fooled, so the sheets above do not rely on that. ULTRON, a safety engine inside the app, also checks the links the pilot needs your Face ID to open. If it refuses or cannot tell, the link stays closed.
 
 ## The log
-It keeps the tool's name, the result and a fixed reason. It never keeps message text, names, numbers, addresses, links or keys. If some entries could not be saved while the phone was locked, it says how many.
+It keeps the time, the tool's name, the result, a fixed reason and, for paid calls, the cost. It never keeps message text, names, phone numbers, addresses, links or keys. If some entries could not be saved while the phone was locked, it says how many.
 
 ## Where it is in the code
 - App/ActionGate.swift: ConsentPolicy.decide, the rules as one pure function
