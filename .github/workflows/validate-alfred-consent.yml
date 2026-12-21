@@ -1,10 +1,8 @@
-name: Validate Alfred consent branch
+name: Validate Alfred (manual)
 
+# Mac minutes cost ten times as much as Linux ones, so this runs only when started by hand.
 on:
-  push:
-    branches: [feature/alfred-consent-butler]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,7 +14,7 @@ concurrency:
 jobs:
   validate:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - name: Check the private ULTRON read token
         env:
@@ -63,10 +61,12 @@ jobs:
           echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
 
       - name: Run consent regression tests
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
         run: |
           set -o pipefail
           xcodebuild test -project Jarvis.xcodeproj -scheme Jarvis \
-            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             2>&1 | tee build-tests.log | grep -E "error:|warning:|Test Case|Executed |TEST SUCCEEDED|TEST FAILED|BUILD FAILED"
