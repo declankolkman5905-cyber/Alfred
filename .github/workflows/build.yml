@@ -22,17 +22,33 @@ jobs:
           ULTRON_TOKEN: ${{ secrets.ULTRON_TOKEN }}
         run: |
           if [ -z "$ULTRON_TOKEN" ]; then
-            echo "::error title=Missing secret::Save a fine-grained token with Contents: Read on this repository and on jarvis-ultron as the Actions secret named exactly ULTRON_TOKEN."
+            echo "::error title=Missing secret::Save a fine-grained token with Contents: Read on jarvis-ultron as the Actions secret named exactly ULTRON_TOKEN."
             exit 1
           fi
 
       - uses: actions/checkout@v6
         with:
-          submodules: recursive
-          # The private ULTRON submodule needs a fine-grained token with Contents: Read on both repositories,
-          # saved as the Actions secret ULTRON_TOKEN. It is not kept in git config after checkout.
+          persist-credentials: false
+
+      - name: Find the ULTRON commit this app uses
+        id: ultron
+        run: echo "sha=$(git rev-parse HEAD:ULTRON)" >> "$GITHUB_OUTPUT"
+
+      # ULTRON is a private repository, so it is fetched with the ULTRON_TOKEN secret: a fine-grained token
+      # with Contents: Read on jarvis-ultron. The token is not kept in git config afterwards.
+      - name: Fetch ULTRON
+        id: fetch_ultron
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/jarvis-ultron
+          ref: ${{ steps.ultron.outputs.sha }}
+          path: ULTRON
           token: ${{ secrets.ULTRON_TOKEN }}
           persist-credentials: false
+
+      - name: Explain a failed ULTRON fetch
+        if: failure() && steps.fetch_ultron.outcome == 'failure'
+        run: echo "::error title=ULTRON_TOKEN can't read jarvis-ultron::Edit the token on GitHub (Settings > Developer settings > Fine-grained tokens). Under Repository access include jarvis-ultron, and under Permissions set Contents to Read-only. Then run the build again."
 
       - name: Check the ULTRON package is present
         run: |
