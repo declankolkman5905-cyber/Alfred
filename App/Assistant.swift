@@ -321,10 +321,17 @@ final class Assistant: ObservableObject {
     }
 
     private func finish(_ out: AgentOutcome, spoken: Bool) {
-        if let a = out.actions.first { perform(a) }
-        guard !pilotActive else { return }
+        if pilotActive {
+            if let action = out.actions.first { perform(action) }
+            return
+        }
+        if let action = out.actions.first {
+            phase = .preparing
+            perform(action)
+            return
+        }
         let asked = out.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
-        if spoken && settings.followUp && asked && out.actions.isEmpty {
+        if spoken && settings.followUp && asked {
             promptedOnce = true
             phase = .listening
             voice.listenForCommand(timeout: 6)
