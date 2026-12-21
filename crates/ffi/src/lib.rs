@@ -23,9 +23,9 @@
 use std::ffi::{c_char, c_void, CStr};
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -219,23 +219,21 @@ impl UltronKernel {
         let keystone = Arc::new(match cfg.token_state_path.as_deref() {
             Some(path) => {
                 let state_path = Path::new(path);
-                let state_parent = state_path.parent()
-                    .ok_or_else(|| "token state path must name a file inside a private directory".to_string())?;
-                let canonical_parent = std::fs::canonicalize(state_parent)
-                    .map_err(|_| "token state directory must already exist and be canonical".to_string())?;
+                let state_parent = state_path.parent().ok_or_else(|| {
+                    "token state path must name a file inside a private directory".to_string()
+                })?;
+                let canonical_parent = std::fs::canonicalize(state_parent).map_err(|_| {
+                    "token state directory must already exist and be canonical".to_string()
+                })?;
                 if canonical_parent.as_path() != state_parent {
                     return Err("token state directory must be canonical and symlink-free".into());
                 }
                 // The journal, its lock file and compaction temps are private
                 // kernel state, never resources an agent tool may read/write.
                 forbidden_prefixes.push(canonical_parent.to_string_lossy().into_owned());
-                Keystone::with_state_file(
-                    registry,
-                    keystone_config,
-                    clock,
-                    state_path,
-                )
-                .map_err(|_| "persistent token state could not be opened or validated".to_string())?
+                Keystone::with_state_file(registry, keystone_config, clock, state_path).map_err(
+                    |_| "persistent token state could not be opened or validated".to_string(),
+                )?
             }
             None => Keystone::new(registry, keystone_config, clock),
         });
@@ -327,10 +325,10 @@ impl UltronKernel {
         };
         match CapabilityToken::from_wire(s) {
             Ok(token) => match self.keystone.verify(&token.to_bytes()) {
-                Ok(verified) => match self.keystone.revoke_token(
-                    verified.claims().token_id,
-                    verified.claims().expires_at,
-                ) {
+                Ok(verified) => match self
+                    .keystone
+                    .revoke_token(verified.claims().token_id, verified.claims().expires_at)
+                {
                     Ok(()) => ULTRON_OK,
                     Err(_) => ULTRON_INTERNAL_ERROR,
                 },
