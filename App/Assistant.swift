@@ -420,8 +420,9 @@ final class Assistant: ObservableObject {
             phase = .listening
             voice.listenForCommand(timeout: 6)
         } else {
-            phase = settings.alwaysListen && voice.isRunning ? .listening : .sleeping
-            if spoken || voice.mode == .busy { voice.resume() }
+            // The recognizer may have been stopped by speech or an interrupted turn even while
+            // the audio engine still reports running. Re-arm it from its actual mode.
+            resumeListeningIfNeeded(force: true)
         }
     }
 
