@@ -76,6 +76,8 @@ jobs:
       - name: Publish the download
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest Jarvis.ipa --title "Alfred (latest build)" --notes "Download Jarvis.ipa on the laptop and install it with iloader."
+          gh release create latest Jarvis.ipa --target "$GITHUB_SHA" --title "Alfred (latest build, from $BRANCH)" \
+            --notes "Built from the $BRANCH branch. Download Jarvis.ipa on the laptop and install it with iloader."
