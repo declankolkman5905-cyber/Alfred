@@ -164,15 +164,21 @@ enum ToolAuthorization {
     static func shortcutActionAllowed(_ name: String, request: String, configuredNames: [String]) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              configuredNames.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }),
-              request.range(of: trimmed, options: .caseInsensitive) != nil else { return false }
-        let requested = request.range(
-            of: #"\b(run|execute|launch|start|use)\b"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
+              configuredNames.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+            return false
+        }
+        // The action verb must be near the actual Shortcut name. A general question about
+        // running automations plus an unrelated mention must not authorize this Shortcut.
+        let escapedName = NSRegularExpression.escapedPattern(for: trimmed)
+        let named = #"\b"# + escapedName + #"\b"#
+        let actionBeforeName = #"\b(run|execute|launch|start|use)\b.{0,40}"# + named
+        let actionAfterName = named + #".{0,40}\b(run|execute|launch|start|use)\b"#
+        let options: NSRegularExpression.Options = [.regularExpression, .caseInsensitive, .dotMatchesLineSeparators]
+        let requested = request.range(of: actionBeforeName, options: options) != nil ||
+                        request.range(of: actionAfterName, options: options) != nil
         let denied = request.range(
             of: #"\b(don't|do not|never|stop)\b.{0,30}\b(run|execute|launch|start|use)\b"#,
-            options: [.regularExpression, .caseInsensitive]
+            options: options
         ) != nil
         return requested && !denied
     }
