@@ -36,8 +36,8 @@ use crate::stratosphere::Tier;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
 use rustix::fs::{flock, FlockOperation};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -698,8 +698,6 @@ struct TokenState {
     high_water: u64,
 }
 
-
-
 /// Versioned append-only replay journal. It stores token IDs and expiries only,
 /// never owner seeds or bearer tokens. A separate lock file remains stable
 /// while the journal is atomically compacted.
@@ -719,10 +717,16 @@ const STATE_REVOKED: u8 = 3;
 impl TokenStateJournal {
     fn open(path: &Path) -> std::io::Result<(Self, TokenState)> {
         if !path.is_absolute() {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path must be absolute"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "token state path must be absolute",
+            ));
         }
         let parent = path.parent().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path has no parent")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "token state path has no parent",
+            )
         })?;
         let parent_meta = std::fs::symlink_metadata(parent)?;
         if !parent_meta.is_dir() || parent_meta.mode() & 0o077 != 0 {
@@ -741,16 +745,19 @@ impl TokenStateJournal {
             ));
         }
         let name = path.file_name().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path has no filename")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "token state path has no filename",
+            )
         })?;
         let journal = Self {
             path: path.to_path_buf(),
             lock_path: parent.join(format!(".{}.lock", name.to_string_lossy())),
         };
         let mut state = TokenState::default();
-        journal.transact(&mut state, |_| Ok(())).map_err(|_| {
-            std::io::Error::other("token state journal could not be initialized")
-        })?;
+        journal
+            .transact(&mut state, |_| Ok(()))
+            .map_err(|_| std::io::Error::other("token state journal could not be initialized"))?;
         Ok((journal, state))
     }
 
@@ -790,7 +797,10 @@ impl TokenStateJournal {
             ));
         }
         if meta.len() > TOKEN_STATE_MAX_BYTES {
-            return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, "token state journal exceeds its size limit"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                "token state journal exceeds its size limit",
+            ));
         }
         Ok(file)
     }
@@ -818,8 +828,13 @@ impl TokenStateJournal {
             }
             return Ok(TokenState::default());
         }
-        if bytes.len() < TOKEN_STATE_MAGIC.len() || &bytes[..TOKEN_STATE_MAGIC.len()] != TOKEN_STATE_MAGIC {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token state journal header"));
+        if bytes.len() < TOKEN_STATE_MAGIC.len()
+            || &bytes[..TOKEN_STATE_MAGIC.len()] != TOKEN_STATE_MAGIC
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid token state journal header",
+            ));
         }
 
         let mut state = TokenState::default();
@@ -829,31 +844,48 @@ impl TokenStateJournal {
             let payload_len = match kind {
                 STATE_HIGH_WATER => 9,
                 STATE_CONSUMED | STATE_REVOKED => 25,
-                _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unknown token state journal record")),
+                _ => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "unknown token state journal record",
+                    ))
+                }
             };
-            let end = offset.checked_add(payload_len + 4)
-                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "record length overflow"))?;
+            let end = offset.checked_add(payload_len + 4).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "record length overflow")
+            })?;
             if end > bytes.len() {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "truncated token state journal record"));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "truncated token state journal record",
+                ));
             }
             let payload = &bytes[offset..offset + payload_len];
-            let checksum = u32::from_be_bytes(bytes[offset + payload_len..end].try_into()
-                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid record checksum"))?);
+            let checksum =
+                u32::from_be_bytes(bytes[offset + payload_len..end].try_into().map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid record checksum")
+                })?);
             if crc32fast::hash(payload) != checksum {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "token state journal checksum mismatch"));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "token state journal checksum mismatch",
+                ));
             }
 
             match kind {
                 STATE_HIGH_WATER => {
-                    let value = u64::from_be_bytes(payload[1..9].try_into()
-                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid clock record"))?);
+                    let value = u64::from_be_bytes(payload[1..9].try_into().map_err(|_| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid clock record")
+                    })?);
                     state.high_water = state.high_water.max(value);
                 }
                 STATE_CONSUMED | STATE_REVOKED => {
-                    let id: [u8; 16] = payload[1..17].try_into()
-                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token id"))?;
-                    let expiry = u64::from_be_bytes(payload[17..25].try_into()
-                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token expiry"))?);
+                    let id: [u8; 16] = payload[1..17].try_into().map_err(|_| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token id")
+                    })?;
+                    let expiry = u64::from_be_bytes(payload[17..25].try_into().map_err(|_| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid token expiry")
+                    })?);
                     if kind == STATE_CONSUMED {
                         state.consumed.insert(id, expiry);
                     } else {
@@ -865,15 +897,25 @@ impl TokenStateJournal {
             offset = end;
         }
 
-        state.consumed.retain(|_, expiry| *expiry > state.high_water);
+        state
+            .consumed
+            .retain(|_, expiry| *expiry > state.high_water);
         state.revoked.retain(|_, expiry| *expiry > state.high_water);
         Ok(state)
     }
 
-    fn persist_changes(&self, file: &mut File, before: &TokenState, after: &TokenState) -> std::io::Result<()> {
+    fn persist_changes(
+        &self,
+        file: &mut File,
+        before: &TokenState,
+        after: &TokenState,
+    ) -> std::io::Result<()> {
         let mut records = Vec::new();
         if after.high_water > before.high_water {
-            records.push(Self::record(STATE_HIGH_WATER, &after.high_water.to_be_bytes()));
+            records.push(Self::record(
+                STATE_HIGH_WATER,
+                &after.high_water.to_be_bytes(),
+            ));
         }
         for (id, expiry) in &after.consumed {
             if before.consumed.get(id) != Some(expiry) {
@@ -895,11 +937,16 @@ impl TokenStateJournal {
             return Ok(());
         }
 
-        let extra = records.iter().try_fold(0u64, |sum, record| sum.checked_add(record.len() as u64))
+        let extra = records
+            .iter()
+            .try_fold(0u64, |sum, record| sum.checked_add(record.len() as u64))
             .ok_or_else(|| std::io::Error::other("token state record size overflow"))?;
         let current = file.metadata()?.len();
         if current.saturating_add(extra) > TOKEN_STATE_MAX_BYTES {
-            return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, "token state journal is full"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                "token state journal is full",
+            ));
         }
         file.seek(SeekFrom::End(0))?;
         for record in records {
@@ -915,7 +962,10 @@ impl TokenStateJournal {
     fn compact(&self, state: &TokenState) -> std::io::Result<()> {
         let mut snapshot = TOKEN_STATE_MAGIC.to_vec();
         if state.high_water > 0 {
-            snapshot.extend_from_slice(&Self::record(STATE_HIGH_WATER, &state.high_water.to_be_bytes()));
+            snapshot.extend_from_slice(&Self::record(
+                STATE_HIGH_WATER,
+                &state.high_water.to_be_bytes(),
+            ));
         }
         for (id, expiry) in &state.consumed {
             if *expiry > state.high_water {
@@ -934,13 +984,20 @@ impl TokenStateJournal {
             }
         }
         if snapshot.len() as u64 > TOKEN_STATE_MAX_BYTES {
-            return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, "token state snapshot exceeds its size limit"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                "token state snapshot exceeds its size limit",
+            ));
         }
 
         let mut suffix = [0u8; 8];
-        random_bytes(&mut suffix).map_err(|_| std::io::Error::other("randomness unavailable for token state compaction"))?;
+        random_bytes(&mut suffix).map_err(|_| {
+            std::io::Error::other("randomness unavailable for token state compaction")
+        })?;
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-        let temp_path = self.path.with_file_name(format!(".{name}.{}.tmp", crate::hex::encode(&suffix)));
+        let temp_path = self
+            .path
+            .with_file_name(format!(".{name}.{}.tmp", crate::hex::encode(&suffix)));
         let mut temp = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -957,7 +1014,10 @@ impl TokenStateJournal {
             return Err(error);
         }
         let parent = self.path.parent().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "token state path has no parent")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "token state path has no parent",
+            )
         })?;
         File::open(parent)?.sync_all()?;
         Ok(())
@@ -1148,7 +1208,8 @@ impl Keystone {
             state.consumed.retain(|_, expiry| *expiry > now);
             state.revoked.retain(|_, expiry| *expiry > now);
             Ok(before - state.consumed.len() - state.revoked.len())
-        }).unwrap_or(0)
+        })
+        .unwrap_or(0)
     }
 }
 
@@ -1284,18 +1345,23 @@ mod tests {
         let config = KeystoneConfig::default();
 
         let first = Keystone::with_state_file(
-            registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
-        ).unwrap();
+            registry.clone(),
+            config.clone(),
+            Arc::new(clock.clone()),
+            &path,
+        )
+        .unwrap();
         let token = owner.issue(&request()).unwrap();
         let verified = first.verify(&token.to_bytes()).unwrap();
         first.consume(&verified).unwrap();
         drop(first);
 
-        let reopened = Keystone::with_state_file(
-            registry, config, Arc::new(clock), &path,
-        ).unwrap();
+        let reopened = Keystone::with_state_file(registry, config, Arc::new(clock), &path).unwrap();
         let verified_again = reopened.verify(&token.to_bytes()).unwrap();
-        assert_eq!(reopened.consume(&verified_again), Err(TokenError::AlreadyUsed));
+        assert_eq!(
+            reopened.consume(&verified_again),
+            Err(TokenError::AlreadyUsed)
+        );
     }
 
     #[test]
@@ -1311,8 +1377,11 @@ mod tests {
 
         let first = Keystone::with_state_file(
             registry.clone(), config.clone(), Arc::new(clock.clone()), &path,
-        ).unwrap();
-        first.revoke_token(token.claims().token_id, token.claims().expires_at).unwrap();
+        )
+        .unwrap();
+        first
+            .revoke_token(token.claims().token_id, token.claims().expires_at)
+            .unwrap();
         assert_eq!(first.is_revoked(&token.claims().token_id), Ok(true));
         drop(first);
 
@@ -1368,7 +1437,10 @@ mod tests {
         let second_verified = second.verify(&token.to_bytes()).unwrap();
 
         first.consume(&first_verified).unwrap();
-        assert_eq!(second.consume(&second_verified), Err(TokenError::AlreadyUsed));
+        assert_eq!(
+            second.consume(&second_verified),
+            Err(TokenError::AlreadyUsed)
+        );
     }
 
     #[test]
@@ -1376,15 +1448,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("token-state.bin");
         std::fs::write(&path, b"not-a-valid-journal").unwrap();
-        std::fs::set_permissions(
-            &path,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        ).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         let owner = OwnerSigningKey::generate().unwrap();
         let mut registry = KeyRegistry::new();
         registry.trust(&owner.public_key()).unwrap();
         let result = Keystone::with_state_file(
-            registry, KeystoneConfig::default(), Arc::new(ManualClock::new(1_000, 0)), &path,
+            registry,
+            KeystoneConfig::default(),
+            Arc::new(ManualClock::new(1_000, 0)),
+            &path,
         );
         assert!(matches!(result, Err(KeystoneError::StateStore(_))));
     }
