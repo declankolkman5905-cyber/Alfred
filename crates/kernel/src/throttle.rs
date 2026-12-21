@@ -702,6 +702,7 @@ impl Throttle {
 mod tests {
     use super::*;
     use crate::clock::ManualClock;
+    use std::path::PathBuf;
 
     fn limits() -> ThrottleLimits {
         ThrottleLimits {
