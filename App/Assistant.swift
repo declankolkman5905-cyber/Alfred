@@ -140,11 +140,15 @@ final class Assistant: ObservableObject {
     func listenNow(greet: Bool = true) {
         guard !pilotActive else { return }
         turn += 1
-        voice.stopSpeaking()
+        let listenTurn = turn
         current?.cancel()
+        resolveConsent(false)
+        discardPendingAction()
+        voice.stopSpeaking()
+        voice.pauseListening()
         promptedOnce = true
         let go = { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.turn == listenTurn else { return }
             self.phase = .listening
             self.voice.listenForCommand()
         }
@@ -278,7 +282,10 @@ final class Assistant: ObservableObject {
         current?.cancel()
         resolveConsent(false)
         discardPendingAction()
-        if !pilotActive && voice.mode == .speaking { voice.stopSpeaking() }
+        if !pilotActive {
+            if voice.mode == .speaking { voice.stopSpeaking() }
+            voice.pauseListening()
+        }
         promptedOnce = false
         phase = .thinking
         current = Task { [weak self] in
