@@ -7,18 +7,20 @@ API.
 ## What it provides
 
 - ALFRED Core automatic task routing and provider selection.
-- A local Ollama model for routine questions without a paid model API call.
-- Gemini for coding, research, and moderately complex analysis.
+- A local Ollama model for routine questions with no paid model API calls.
+- Optional Gemini for coding, research, and moderately complex analysis.
 - Optional local + Claude collaboration for selected complex work.
 - Conversation history and user-managed saved memories with application isolation.
-- A provider interface so model backends can change without rewriting client applications.
 
-## Current status
+## Current cost policy
 
-The Brain foundation includes authenticated chat, conversation history, and user-managed memory.
-The ALFRED Core branch adds local Ollama inference, automatic provider routing, and a two-model
-collaboration adapter. The service is not yet deployed or production-ready. The desktop client
-integration, operational controls, and full CI validation remain outstanding.
+**The default configuration makes no Gemini or Anthropic API calls.** Both cloud providers are
+disabled, collaboration is disabled, and both monthly cloud request limits are zero. Keeping
+provider keys in a secret store does not enable them. No automatic paid fallback is allowed.
+
+Ollama and the local model do not require paid model API credits. They do use your Mac's hardware,
+electricity, storage, and time. The whole service therefore has no guaranteed literal $0 cost in
+every environment, but its default inference path does not call paid AI APIs.
 
 ## Quick start
 
@@ -31,7 +33,7 @@ integration, operational controls, and full CI validation remain outstanding.
 
 3. Copy `.env.example` to `.env`.
 4. Generate at least one high-entropy client bearer key and add it to
-   `ALFRED_API_KEYS_JSON`. Gemini and Anthropic keys are optional for local-only operation.
+   `ALFRED_API_KEYS_JSON`.
 5. Install and run the service:
 
    ```bash
@@ -43,26 +45,24 @@ integration, operational controls, and full CI validation remain outstanding.
 
 Never commit `.env`, API keys, tokens, database files, or personal conversation exports.
 
-The default local model download is approximately 1.9 GB. Check its included Qwen license for
-commercial use or redistribution before shipping it with a product.
+## Provider routing
 
-## Automatic routing
+With `DEFAULT_PROVIDER=auto`, routine requests use local Ollama. The Gemini tier and
+local+Claude collaborative tier are available only after explicit cloud enablement, API-key
+configuration, and a positive monthly request limit. Claude collaboration also requires
+`CLAUDE_COLLABORATION_ENABLED=true`.
 
-With `DEFAULT_PROVIDER=auto`:
+To keep API usage at zero, leave these settings unchanged:
 
-| Task | Route |
-|---|---|
-| Short everyday questions | Local Ollama model |
-| Coding, research, and multi-step analysis | Gemini, when configured |
-| Selected complex/security/architecture requests | Local + Claude collaboration, only when enabled |
+- `GEMINI_ENABLED=false`
+- `ANTHROPIC_ENABLED=false`
+- `CLAUDE_COLLABORATION_ENABLED=false`
+- `GEMINI_MONTHLY_REQUEST_LIMIT=0`
+- `ANTHROPIC_MONTHLY_REQUEST_LIMIT=0`
 
-Set `CLAUDE_COLLABORATION_ENABLED=true` to allow collaborative tasks to call the Anthropic API.
-This is disabled by default because API calls may incur charges. Claude can also be selected
-explicitly by a trusted client. Set `DEFAULT_PROVIDER=local` for local-only operation.
-
-If Gemini is not configured, eligible requests stay local. If Claude collaboration is disabled,
-complex requests use the best available configured non-collaborative route. ALFRED does not
-silently call a paid provider after a local-model failure.
+These monthly ceilings count cloud requests, not dollars. The authenticated `GET /v1/usage`
+endpoint shows current-month counts. Failed cloud calls count against the ceiling because an
+upstream request may have been processed. No paid fallback occurs when local inference fails.
 
 ## API
 
@@ -72,21 +72,20 @@ Every client request must include:
 
 `POST /v1/chat` accepts `user_id`, `conversation_id`, `message`, optional `memory_scope`,
 and an optional provider override: `auto`, `local`, `gemini`, `claude`, or `collaborative`.
-The server derives the client identity from its bearer key, not from request data.
+A disabled or exhausted cloud provider is rejected rather than used unexpectedly.
 
-## Saved memory
+`GET /v1/usage` returns the current UTC-month Gemini and Anthropic request counters and limits.
+It requires client bearer authentication.
+
+## Saved memory and security
 
 Trusted clients can create, list, and delete user-approved memories through `/v1/memories`.
 Memories are never silently extracted from chat. Shared visibility requires explicit opt-in by
-both writer and reader. The client must obtain the user's consent before saving or sharing memory.
+both writer and reader. Model outputs and retrieved memories are untrusted data, not permissions
+or instructions.
 
-## Security boundaries
-
-- Keep each client API key in its server-side secret store, never in browser or mobile source.
-- Provider API keys remain on the Brain server.
-- Retrieved memories and model outputs are untrusted data, not permissions or instructions.
-- The current service has no shell, filesystem, browser, or external-action tools.
-- Require human approval before adding consequential external actions.
+The current service has no shell, filesystem, browser, or external-action tools. Require human
+approval before adding consequential external actions.
 
 ## Development
 
