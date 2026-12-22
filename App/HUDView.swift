@@ -18,7 +18,8 @@ struct RootView: View {
         .tint(Theme.accent)
         // The sharing sheet and the pilot open from Alfred's own tab, and his name is heard on every tab.
         .onChange(of: assistant.sharingSheet) { _, _ in tab = 0 }
-        .onChange(of: assistant.pilotRequest) { _, request in if request != nil { tab = 0 } }
+        .onChange(of: assistant.pilotRequest) { _, request in if request != nil { tab = 0; assistant.problemNoteAsked = false } }
+        .sheet(isPresented: $assistant.problemNoteAsked, onDismiss: { assistant.problemNoteClosed() }) { ProblemNoteView() }
         .sheet(item: $assistant.consentPrompt) { prompt in
             ConsentApprovalSheet(
                 prompt: prompt,

@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ = SharedScreen.launched
         Assistant.shared.boot()
         UltronHost.shared.start()
+        CrashReports.shared.start()
         Task { @MainActor in ArrivalBriefManager.shared.setup() }
         return true
     }
