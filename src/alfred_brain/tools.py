@@ -50,8 +50,8 @@ class SafeToolRegistry:
         """Execute an allowlisted operation after strict argument validation."""
         name = call.get("name")
         arguments = call.get("arguments", {})
-        if not isinstance(name, str) or not isinstance(arguments, dict):
-            raise ToolExecutionError("Tool name and arguments must be valid JSON values.")
+        if set(call) != {"name", "arguments"} or not isinstance(name, str) or not isinstance(arguments, dict):
+            raise ToolExecutionError("Tool calls must contain only a name and argument object.")
 
         if name == "calculator":
             if set(arguments) != {"expression"}:
