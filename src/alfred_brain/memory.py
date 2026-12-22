@@ -139,6 +139,13 @@ class MemoryStore:
             if provider_data_json:
                 item["provider_data"] = json.loads(provider_data_json)
             context.append(item)
+        # A context window must begin with a user turn and contain complete turns.
+        # Odd limits can otherwise leave a leading assistant message, which both
+        # provider APIs reject or interpret inconsistently.
+        while context and context[0]["role"] != "user":
+            context.pop(0)
+        while context and context[-1]["role"] != "assistant":
+            context.pop()
         return context
 
     async def append_turn(
