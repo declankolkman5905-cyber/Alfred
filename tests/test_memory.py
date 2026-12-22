@@ -296,3 +296,20 @@ async def test_database_file_permissions_are_private(tmp_path) -> None:
     await store.initialize()
     assert stat.S_IMODE(database.stat().st_mode) == 0o600
     await store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_context_limit_is_bounded(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "bounded-context.db"))
+    await store.initialize()
+    for invalid_limit in (-1, 101):
+        with pytest.raises(ValueError, match="between 0 and 100"):
+            await store.get_context(
+                client_app="alfred",
+                user_id="user-1",
+                conversation_id="conversation-1",
+                memory_scope="app",
+                limit=invalid_limit,
+            )
+    await store.close()
