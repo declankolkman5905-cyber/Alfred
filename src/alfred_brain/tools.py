@@ -5,7 +5,7 @@ account, or external-action tools are exposed to model output.
 """
 import ast
 from datetime import datetime
-from decimal import Decimal, DecimalException, DivisionByZero, InvalidOperation, localcontext
+from decimal import Decimal, DecimalException, InvalidOperation, localcontext
 import json
 import re
 from typing import Any
