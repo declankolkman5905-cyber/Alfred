@@ -1,7 +1,9 @@
 """Environment-backed service settings."""
 from functools import lru_cache
+import ipaddress
 import json
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -89,6 +91,22 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ALFRED_API_KEYS_JSON must configure at least one client key before startup."
             )
+
+        if self.local_provider_backend == "ollama":
+            parsed = urlparse(self.ollama_base_url)
+            hostname = parsed.hostname
+            if parsed.scheme not in {"http", "https"} or not hostname:
+                raise ValueError("OLLAMA_BASE_URL must be a valid local http(s) URL.")
+            try:
+                is_loopback = hostname == "localhost" or ipaddress.ip_address(hostname).is_loopback
+            except ValueError:
+                is_loopback = False
+            if not is_loopback or parsed.username or parsed.password:
+                raise ValueError(
+                    "OLLAMA_BASE_URL must point to localhost or a loopback IP address. "
+                    "Remote Ollama endpoints are disabled by default to prevent unexpected "
+                    "network use or external service costs."
+                )
 
         if self.gemini_enabled and not self.gemini_api_key:
             raise ValueError("GEMINI_API_KEY is required when GEMINI_ENABLED=true.")
