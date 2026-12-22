@@ -16,6 +16,7 @@ from fastapi import (
     status,
 )
 
+from alfred_brain.agent import AgentBudgetExceeded, AgentEngine
 from alfred_brain.auth import require_client
 from alfred_brain.config import Settings, get_settings
 from alfred_brain.memory import MemoryStore
@@ -25,6 +26,7 @@ from alfred_brain.providers.collaboration import CollaborationProvider
 from alfred_brain.providers.gemini import GeminiProvider
 from alfred_brain.providers.llama_cpp import LlamaCppProvider
 from alfred_brain.providers.ollama import OllamaProvider
+from alfred_brain.planner import build_task_plan
 from alfred_brain.routing import classify_task, resolve_available_tier
 from alfred_brain.schemas import (
     ChatRequest,
@@ -154,6 +156,7 @@ async def lifespan(app: FastAPI):
         app.state.settings = settings
         app.state.memory = memory
         app.state.providers = providers
+        app.state.agent_engine = AgentEngine(max_tool_calls=2)
         yield
     finally:
         for provider_name, provider in providers.items():
@@ -453,13 +456,43 @@ async def chat(
         limit=settings.max_context_memories,
     )
     user_message = build_user_message(payload.message, saved_memories)
+    task_plan = build_task_plan(
+        payload.message,
+        provider_tier=provider_name,
+        saved_memory_count=len(saved_memories),
+    )
+    system_instruction = (
+        build_system_instruction(payload.persona)
+        + "\\n\\n"
+        + task_plan.as_prompt()
+    )
+
+    async def reserve_additional_provider_call() -> None:
+        """Count every additional Gemini/Anthropic round trip before it is sent."""
+        if provider_name == "gemini":
+            reserved = await memory.reserve_provider_call(
+                provider="gemini",
+                monthly_limit=settings.gemini_monthly_request_limit,
+            )
+            if not reserved:
+                raise AgentBudgetExceeded("The Gemini monthly request limit has been reached.")
+        elif provider_name in {"claude", "collaborative"}:
+            reserved = await memory.reserve_provider_call(
+                provider="anthropic",
+                monthly_limit=settings.anthropic_monthly_request_limit,
+            )
+            if not reserved:
+                raise AgentBudgetExceeded("The Anthropic monthly request limit has been reached.")
 
     try:
-        generated = await provider.generate_reply(
-            system_instruction=build_system_instruction(payload.persona),
+        generated = await request.app.state.agent_engine.generate_reply(
+            provider,
+            system_instruction=system_instruction,
             history=history,
             user_message=user_message,
             max_output_tokens=settings.max_output_tokens,
+            reserve_extra_call=reserve_additional_provider_call,
+            memory_items=saved_memories,
         )
         if isinstance(generated, ProviderResult):
             reply = generated.text
@@ -471,6 +504,11 @@ async def chat(
             raise TypeError("Provider returned an unsupported result type.")
         if not reply.strip():
             raise RuntimeError("The AI provider returned an empty response.")
+    except AgentBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from None
     except Exception as exc:
         logger.warning(
             "%s provider request failed (%s).",
