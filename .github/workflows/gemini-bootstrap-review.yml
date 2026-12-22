@@ -1,6 +1,7 @@
 name: One-time Gemini review of ALFRED Brain
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feature/gemini-cli-agent
