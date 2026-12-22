@@ -7,7 +7,6 @@ import ast
 from datetime import datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
 import json
-import math
 import re
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -42,7 +41,12 @@ class SafeToolRegistry:
             return None
         return payload
 
-    def execute(\n        self,\n        call: dict[str, Any],\n        *,\n        memory_items: list[dict[str, Any]] | None = None,\n    ) -> dict[str, Any]:
+    def execute(
+        self,
+        call: dict[str, Any],
+        *,
+        memory_items: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Execute an allowlisted operation after strict argument validation."""
         name = call.get("name")
         arguments = call.get("arguments", {})
