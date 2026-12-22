@@ -459,6 +459,92 @@ def test_shared_saved_memories_require_writer_and_reader_opt_in(tmp_path, monkey
 
 
 
+def test_cloud_credentials_alone_do_not_enable_paid_providers(tmp_path, monkeypatch) -> None:
+    api_key = "j" * 64
+    settings = Settings(
+        api_keys_json=json.dumps({"jarvis": api_key}),
+        gemini_api_key="g" * 64,
+        anthropic_api_key="a" * 64,
+        database_path=str(tmp_path / "local-only.db"),
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    with TestClient(main.app) as client:
+        assert "local" in main.app.state.providers
+        assert "gemini" not in main.app.state.providers
+        assert "claude" not in main.app.state.providers
+        response = client.post(
+            "/v1/chat",
+            json=chat_payload(provider="gemini"),
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+        assert response.status_code == 503
+
+
+def test_automatic_cloud_budget_exhaustion_routes_back_to_local(tmp_path, monkeypatch) -> None:
+    api_key = "j" * 64
+    settings = Settings(
+        api_keys_json=json.dumps({"jarvis": api_key}),
+        gemini_api_key="g" * 64,
+        gemini_enabled=True,
+        gemini_monthly_request_limit=1,
+        database_path=str(tmp_path / "budget-fallback.db"),
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    with TestClient(main.app) as client:
+        local = FakeProvider("local")
+        gemini = FakeProvider("gemini")
+        main.app.state.providers["local"] = local
+        main.app.state.providers["gemini"] = gemini
+        headers = {"Authorization": f"Bearer {api_key}"}
+
+        first = client.post(
+            "/v1/chat",
+            json=chat_payload(message="Please debug this Python function"),
+            headers=headers,
+        )
+        second = client.post(
+            "/v1/chat",
+            json=chat_payload(
+                message="Please debug another Python function",
+                conversation_id="second-conversation",
+            ),
+            headers=headers,
+        )
+
+        assert first.status_code == 200
+        assert first.json()["provider"] == "gemini"
+        assert second.status_code == 200
+        assert second.json()["provider"] == "local"
+        assert "budget is exhausted" in second.json()["route_reason"]
+
+
+def test_explicit_cloud_provider_returns_429_when_budget_is_exhausted(tmp_path, monkeypatch) -> None:
+    api_key = "j" * 64
+    settings = Settings(
+        api_keys_json=json.dumps({"jarvis": api_key}),
+        gemini_api_key="g" * 64,
+        gemini_enabled=True,
+        gemini_monthly_request_limit=1,
+        database_path=str(tmp_path / "explicit-budget.db"),
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    with TestClient(main.app) as client:
+        memory = main.app.state.memory
+        import asyncio
+        asyncio.run(memory.reserve_provider_call(provider="gemini", monthly_limit=1))
+        main.app.state.providers["gemini"] = FakeProvider("gemini")
+
+        response = client.post(
+            "/v1/chat",
+            json=chat_payload(provider="gemini"),
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+        assert response.status_code == 429
+
+
 def test_usage_endpoint_requires_auth_and_discloses_only_counters(api_client) -> None:
     client, api_key = api_client
     unauthorized = client.get("/v1/usage")
