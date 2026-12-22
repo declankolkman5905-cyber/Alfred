@@ -41,6 +41,25 @@ jobs:
         with:
           persist-credentials: 'false'
 
+      - name: Resolve target branch for review context
+        id: target
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+        with:
+          script: |
+            const pullRequest = context.payload.issue?.pull_request;
+            if (pullRequest) {
+              const response = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.issue.number
+              });
+              core.setOutput("target_branch", response.data.head.ref);
+              core.setOutput("target_sha", response.data.head.sha);
+            } else {
+              core.setOutput("target_branch", context.payload.repository.default_branch);
+              core.setOutput("target_sha", "");
+            }
+
       - name: 'Prepare prompt context'
         shell: 'bash'
         run: |-
@@ -53,7 +72,9 @@ jobs:
             --arg num "${ISSUE_NUMBER}" \
             --arg repo "${REPOSITORY}" \
             --arg context "${ADDITIONAL_CONTEXT}" \
-            '{title: $title, description: $desc, event_name: $event, is_pull_request: $pr, issue_number: $num, repository: $repo, additional_context: $context}' > .gemini/context.json
+            --arg target_branch "${TARGET_BRANCH}" \
+            --arg target_sha "${TARGET_SHA}" \
+            '{title: $title, description: $desc, event_name: $event, is_pull_request: $pr, issue_number: $num, repository: $repo, target_branch: $target_branch, target_sha: $target_sha, additional_context: $context}' > .gemini/context.json
         env:
           TITLE: '${{ github.event.pull_request.title || github.event.issue.title }}'
           DESCRIPTION: '${{ github.event.pull_request.body || github.event.issue.body }}'
@@ -62,6 +83,8 @@ jobs:
           ISSUE_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
           REPOSITORY: '${{ github.repository }}'
           ADDITIONAL_CONTEXT: '${{ inputs.additional_context }}'
+          TARGET_BRANCH: '${{ steps.target.outputs.target_branch }}'
+          TARGET_SHA: '${{ steps.target.outputs.target_sha }}'
 
       - name: 'Run Gemini CLI'
         id: 'run_gemini'
