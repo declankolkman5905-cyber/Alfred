@@ -145,6 +145,11 @@ The current tool allowlist is deliberately small:
 | `current_time` | `{"timezone":"America/New_York"}` | Returns the host clock in an IANA timezone; timezone defaults to UTC. |
 | `search_memory` | `{"query":"response preferences"}` | Searches only the already-loaded memories authorized for this app/user and requested memory scope. |
 
+Before model generation, `POST /v1/chat` selects up to `MAX_CONTEXT_MEMORIES` saved notes using
+an offline BM25-style lexical ranker over at most 100 authorized memories. It prioritizes terms
+relevant to the current message, preserves the requested app/shared visibility boundary, and
+does not make an embedding or cloud request. The `GET /v1/memories` listing remains chronological.
+
 A model must return the complete `<alfred_tool_call>JSON</alfred_tool_call>` envelope to request a
 tool. Tool names and arguments are validated again by the server. Unknown tools are rejected.
 `AGENT_MAX_TOOL_CALLS` defaults to 2 and is bounded from 0 to 3. If the selected provider is
