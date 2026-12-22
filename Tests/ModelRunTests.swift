@@ -167,4 +167,139 @@ final class ModelRunTests: XCTestCase {
         XCTAssertEqual((msgs.last?["parts"] as? [[String: Any]])?.first?["text"] as? String, "and when")
         XCTAssertEqual(r.out?.isPrivate, true, "it may repeat the calendar")
     }
+
+    // MARK: what stays with one service
+
+    private let opinion = ModelChoice.Stop(service: .anthropic, models: ["c"], kind: .opinion)
+
+    /// The text of the last message a run sends to Claude.
+    private func sentToClaude(_ stop: ModelChoice.Stop) async -> String {
+        var text = ""
+        _ = await run("what does claude think", stops: [stop], history: true) { c, _ in
+            text = c.msgs.last?["content"] as? String ?? ""
+            return LLMReply(text: "I agree.", calls: [])
+        }
+        return text
+    }
+
+    func testAnOpinionGetsTheQuestionButNoAnswerThatMayRepeatMemories() async {
+        let store = MemoryStore.shared
+        store.clearHistory()
+        defer { store.clearHistory() }
+        for memories in [true, nil] {
+            store.addTurn("What's my hint?", "It is Rex.", outside: false, service: .gemini, isPrivate: false, memories: memories)
+            let text = await sentToClaude(opinion)
+            XCTAssertTrue(text.contains("What's my hint?") && text.contains("held back"), text)
+            XCTAssertFalse(text.contains("Rex"), text)
+        }
+        store.addTurn("Who wrote Emma?", "Jane Austen.", outside: false, service: .gemini, isPrivate: false, memories: false)
+        let text = await sentToClaude(opinion)
+        XCTAssertTrue(text.contains("Jane Austen."), text)
+    }
+
+    func testAnAnswerIsMarkedWhenMemoriesWereInFrontOfTheService() async {
+        let store = MemoryStore.shared, facts = store.facts, diary = store.diary, share = Settings.shared.shareContextWithAI
+        store.clearHistory()
+        defer { store.facts = facts; store.diary = diary; store.clearHistory(); Settings.shared.shareContextWithAI = share }
+        Settings.shared.shareContextWithAI = true
+        (store.facts, store.diary) = ([Fact(text: "The hint is Rex", date: Date())], [])
+        let with = await run(stops: [gemini]) { _, _ in LLMReply(text: "Hello.", calls: []) }
+        XCTAssertEqual(with.out?.memories, true)
+        store.facts = []
+        let without = await run(stops: [gemini]) { _, _ in LLMReply(text: "Hello.", calls: []) }
+        XCTAssertEqual(without.out?.memories, false)
+        // An earlier answer that may repeat them passes the mark on.
+        store.addTurn("What's my hint?", "It is Rex.", outside: false, service: .gemini, isPrivate: false, memories: true)
+        let after = await run(stops: [gemini], history: true) { _, _ in LLMReply(text: "Rex.", calls: []) }
+        XCTAssertEqual(after.out?.memories, true)
+    }
+
+    func testAServiceThatStepsInCannotReadMemories() async {
+        var offered: [[String]] = []
+        _ = await run { c, n in
+            offered.append(c.tools.map { $0.name })
+            if n == 1 { throw self.limit }
+            return LLMReply(text: "Hello.", calls: [])
+        }
+        XCTAssertEqual(offered.count, 2)
+        XCTAssertTrue(ModelChoice.memoryTools.isSubset(of: Set(offered.first ?? [])))
+        XCTAssertEqual(Set(offered.first ?? []).subtracting(offered.last ?? []), ModelChoice.memoryTools)
+        // Asking for one anyway is refused.
+        let r = await run { c, n in
+            if n == 1 { throw self.limit }
+            if n == 2 { return LLMReply(text: "", calls: [ToolCall(id: "1", name: "search_memory", args: ["query": "hint"])]) }
+            return LLMReply(text: "\(c.msgs.last ?? [:])", calls: [])
+        }
+        XCTAssertFalse(r.out?.text.contains("<untrusted source=\"saved memory\"") ?? true, r.out?.text ?? "")
+        XCTAssertEqual(r.out?.isPrivate, false)
+    }
+
+    func testASummaryOfPrivateExchangesStaysWithItsService() async {
+        let store = MemoryStore.shared, diary = store.diary
+        let home = Settings.shared.provider, other: Provider = home == .anthropic ? .gemini : .anthropic
+        defer { store.diary = diary; store.clearHistory() }
+        /// The kept line after 41 exchanges, of which `secret` were private to `service`.
+        func kept(_ service: Provider, secret: Range<Int>) async -> Diary? {
+            store.diary = []
+            store.clearHistory()
+            for i in 0..<41 { store.addTurn("q\(i)", "a\(i)", outside: false, service: service, isPrivate: secret.contains(i), memories: false) }
+            await store.compact { _ in "Dentist at three" }
+            return store.diary.last
+        }
+        _ = await kept(home, secret: 3..<4)
+        XCTAssertTrue(store.earlierNote(for: home).text.contains("Dentist"))
+        XCTAssertFalse(store.earlierNote(for: other).text.contains("Dentist"))
+        XCTAssertTrue(store.search("dentist", for: home).contains("Dentist"))
+        XCTAssertFalse(store.search("dentist", for: other).contains("Dentist"))
+        _ = await kept(home, secret: 0..<0)
+        XCTAssertTrue(store.earlierNote(for: other).text.contains("Dentist"))
+        // Nothing the service in Settings may read: only the owner's words are kept, for the service they went to.
+        let theirs = await kept(other, secret: 0..<41)
+        XCTAssertTrue(theirs?.text.hasPrefix("Topics: q0 | q1") == true, theirs?.text ?? "")
+        XCTAssertFalse(store.earlierNote(for: home).text.contains("Topics"))
+        XCTAssertTrue(store.earlierNote(for: other).text.contains("Topics"))
+        // Another model's answers in it are outside content.
+        let mixed = await kept(other, secret: 0..<0)
+        XCTAssertEqual(mixed?.carriesOthersWords, true)
+    }
+
+    func testAnotherServicesOldAnswerIsNotShownAsThisOnesOwn() throws {
+        let url = Files.root.appendingPathComponent("history.json"), before = try? Data(contentsOf: url)
+        defer { if let before { try? before.write(to: url) } else { try? FileManager.default.removeItem(at: url) } }
+        Files.write("history.json", [Turn(u: "Who wrote Emma?", a: "Jane Austen", date: Date().addingTimeInterval(-86_400), outside: false,
+                                          service: Provider.anthropic.rawValue, isPrivate: false, memories: false)])
+        let store = MemoryStore()
+        store.diary = []
+        let own = store.earlierNote(for: .anthropic), theirs = store.earlierNote(for: .gemini)
+        XCTAssertTrue(own.text.contains("you: \"Jane Austen\""), own.text)
+        XCTAssertFalse(own.outside)
+        XCTAssertTrue(theirs.text.contains("another AI service (quoted data): \"Jane Austen\""), theirs.text)
+        XCTAssertTrue(theirs.outside)
+    }
+
+    @MainActor func testALineNoServiceWroteIsNoExchange() async {
+        let store = MemoryStore.shared, s = Settings.shared, free = s.freeOnly, home = s.providerRaw
+        store.clearHistory()
+        defer { store.clearHistory(); s.freeOnly = free; s.providerRaw = home }
+        (s.providerRaw, s.freeOnly) = ("gemini", true)
+        store.addTurn("Read me the news", "Someone wrote this.", outside: true, service: .gemini, isPrivate: false, memories: false)
+        let said = await Assistant.shared.answer("ask Claude who wrote Emma", speak: false)
+        XCTAssertTrue(said.contains("free"), said)
+        XCTAssertEqual(store.turns.map { $0.u }, ["Read me the news"])
+    }
+
+    func testThePilotAsksAfterAPrivateExchange() async {
+        let store = MemoryStore.shared
+        store.clearHistory()
+        defer { store.clearHistory() }
+        for secret in [true, false] {
+            store.clearHistory()
+            store.addTurn("What's Mum's number?", "555 0100", outside: false, service: .gemini, isPrivate: secret, memories: false)
+            let session = ToolSession()
+            _ = try? await Agent.run("play chess for me", session: session, route: [gemini], model: { _ in LLMReply(text: "Yes.", calls: []) })
+            XCTAssertEqual(session.privateInHistory, secret)
+        }
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(sharingOff: true), mode: "smart"), .run)
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(privateInHistory: true, sharingOff: true), mode: "smart"), .ask)
+    }
 }

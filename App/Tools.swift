@@ -87,6 +87,10 @@ final class ToolSession {
     var outsideInHistory = false
     /// Saved memories or earlier chats are in the prompt.
     var memoryAttached = false
+    /// The same without the current conversation.
+    var savedContext = false
+    /// An earlier turn sent along held private data.
+    var privateInHistory = false
     /// Links listed by this turn's searches; never links from the text of a page.
     var seenLinks: Set<String> = []
 }
@@ -156,7 +160,7 @@ final class ToolEnv {
                     screenMentioned: Settings.shared.screenMode == "always" || ScreenGrab.wanted(userText),
                     clipboardMentioned: userText.range(of: "\\b(clipboard|copied|pasted?)\\b", options: [.regularExpression, .caseInsensitive]) != nil,
                     followsOutside: session.followsOutside, outsideInHistory: session.outsideInHistory,
-                    memoryAttached: session.memoryAttached, sharingOff: !SharedScreen.state.isRunning)
+                    memoryAttached: session.memoryAttached, privateInHistory: session.privateInHistory, sharingOff: !SharedScreen.state.isRunning)
     }
     func decide(_ tool: String) async -> ConsentDecision {
         ConsentPolicy.decide(tool, await facts(), mode: Settings.shared.approvalMode)

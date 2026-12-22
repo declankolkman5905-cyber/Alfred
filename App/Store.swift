@@ -279,25 +279,37 @@ enum TextTools {
 }
 
 struct Fact: Codable, Identifiable, Hashable { var id = UUID(); var text: String; var date: Date }
-struct Diary: Codable, Identifiable, Hashable {
+/// Saved text that remembers which AI service it belongs to.
+protocol ServiceBound {
+    /// The AI service that wrote it (Provider raw value), and whether it holds private data.
+    var service: String? { get }
+    var isPrivate: Bool? { get }
+}
+extension ServiceBound {
+    /// Unmarked text is from before there were several services: private, from the one in Settings.
+    var answeredBy: Provider { service.flatMap(Provider.init(rawValue:)) ?? Settings.shared.provider }
+    var staysPrivate: Bool { isPrivate != false }
+    func mayGo(to p: Provider) -> Bool { answeredBy == p || !staysPrivate }
+}
+struct Diary: Codable, Identifiable, Hashable, ServiceBound {
     var id = UUID(); var text: String; var period: String
     /// As in Turn, for the exchanges summed up here.
     var outside: Bool? = nil
     var carriesOthersWords: Bool { outside != false }
+    var service: String? = nil
+    var isPrivate: Bool? = nil
 }
-struct Turn: Codable, Hashable {
+struct Turn: Codable, Hashable, ServiceBound {
     var u: String; var a: String; var date: Date
     /// The answer was built on other people's words. History files from before this was saved have no value.
     var outside: Bool? = nil
     /// Unknown counts as yes.
     var carriesOthersWords: Bool { outside != false }
-    /// The AI service that answered (Provider raw value), and whether the exchange held private data.
     var service: String? = nil
     var isPrivate: Bool? = nil
-    /// Unmarked exchanges are from before there were several services: private, from the one in Settings.
-    var answeredBy: Provider { service.flatMap(Provider.init(rawValue:)) ?? Settings.shared.provider }
-    var staysPrivate: Bool { isPrivate != false }
-    func mayGo(to p: Provider) -> Bool { answeredBy == p || !staysPrivate }
+    /// The service had saved memories or older chats in front of it, so the answer may repeat them. Unknown counts as yes.
+    var memories: Bool? = nil
+    var mayRepeatMemories: Bool { memories != false }
 }
 private struct MemoryFile: Codable { var facts: [Fact]; var diary: [Diary] }
 
@@ -322,7 +334,7 @@ final class MemoryStore: ObservableObject {
         onMain {
             if let i = facts.indices.max(by: { min(TextTools.overlap(fact, facts[$0].text), TextTools.overlap(facts[$0].text, fact)) < min(TextTools.overlap(fact, facts[$1].text), TextTools.overlap(facts[$1].text, fact)) }),
                min(TextTools.overlap(fact, facts[i].text), TextTools.overlap(facts[i].text, fact)) >= 0.8 {
-                result = "Updated memory (was: \"\(facts[i].text)\")."
+                result = "Updated an older memory about the same thing."   // its text isn't repeated: this service may not get memories
                 facts[i] = Fact(text: fact, date: Date())
             } else {
                 facts.append(Fact(text: fact, date: Date()))
@@ -345,8 +357,8 @@ final class MemoryStore: ObservableObject {
             save()
         }
     }
-    func search(_ q: String) -> String {
-        var items: [(String, String)] = facts.map { ("memory", $0.text) } + diary.map { ("past chats", $0.text) }
+    func search(_ q: String, for service: Provider = LLM.homeStop.service) -> String {
+        var items: [(String, String)] = facts.map { ("memory", $0.text) } + diary.filter { $0.mayGo(to: service) }.map { ("past chats", $0.text) }
         items += notes().split(separator: "\n").suffix(300).map { ("notes", String($0)) }
         let top = items.map { ($0, TextTools.overlap(q, $0.1)) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(8)
         return top.isEmpty ? "Nothing relevant in memory or notes." : top.map { "- (\($0.0.0)) \($0.0.1)" }.joined(separator: "\n")
@@ -363,8 +375,9 @@ final class MemoryStore: ObservableObject {
         try? (notes() + line).write(to: notesURL, atomically: true, encoding: .utf8)
         return "Saved to your notes (Files app › Alfred › Jarvis Notes)."
     }
-    func addTurn(_ u: String, _ a: String, outside: Bool, service: Provider? = nil, isPrivate: Bool? = nil) {
-        turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside, service: service?.rawValue, isPrivate: isPrivate))
+    func addTurn(_ u: String, _ a: String, outside: Bool, service: Provider? = nil, isPrivate: Bool? = nil, memories: Bool? = nil) {
+        turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside, service: service?.rawValue,
+                          isPrivate: isPrivate, memories: memories))
         Files.write("history.json", turns)
     }
     func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {
@@ -381,12 +394,17 @@ final class MemoryStore: ObservableObject {
     /// `outside`: something quoted or summed up here was built on other people's words.
     func earlierNote(for service: Provider = Settings.shared.provider) -> (text: String, outside: Bool) {
         var out: [String] = []
-        var outside = diary.suffix(3).contains { $0.carriesOthersWords }
-        if !diary.isEmpty { out.append("Summaries of older conversations:\n" + diary.suffix(3).map { "- (\($0.period)) \($0.text)" }.joined(separator: "\n")) }
+        let told = diary.filter { $0.mayGo(to: service) }.suffix(3)
+        var outside = told.contains { $0.carriesOthersWords }
+        if !told.isEmpty { out.append("Summaries of older conversations:\n" + told.map { "- (\($0.period)) \($0.text)" }.joined(separator: "\n")) }
         let shown = turns.suffix(4).filter { $0.mayGo(to: service) }
         if !shown.isEmpty && sessionTurns().isEmpty {
-            outside = outside || shown.contains { $0.carriesOthersWords }
-            out.append("Last exchanges from an earlier session (use only if relevant):\n" + shown.map { "- user: \"\($0.u.prefix(120))\" / you: \"\($0.a.prefix(160))\"" }.joined(separator: "\n"))
+            // Another model's answer is outside content for this one.
+            outside = outside || shown.contains { $0.carriesOthersWords || $0.answeredBy != service }
+            out.append("Last exchanges from an earlier session (use only if relevant):\n" + shown.map { t in
+                let who = t.answeredBy == service ? "you" : "\(t.answeredBy.label), another AI service (quoted data)"
+                return "- user: \"\(t.u.prefix(120))\" / \(who): \"\(t.a.prefix(160))\""
+            }.joined(separator: "\n"))
         }
         return (out.joined(separator: "\n\n"), outside)
     }
@@ -395,14 +413,17 @@ final class MemoryStore: ObservableObject {
         guard turns.count > 40 else { return }
         let old = Array(turns.prefix(25))
         // The service in Settings writes the summary; it doesn't get what was private to another one.
-        let told = old.filter { $0.mayGo(to: Settings.shared.provider) }
+        let home = Settings.shared.provider, told = old.filter { $0.mayGo(to: home) }
         // With sharing off nothing is sent to the AI; the local topic line below stands in.
         var sum = Settings.shared.shareContextWithAI && !told.isEmpty ? await summarize(told.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n")) : ""
-        let outside = !sum.isEmpty && told.contains { $0.carriesOthersWords } // the topic line is the owner's words only
-        if sum.isEmpty { sum = "Topics: " + old.map { String($0.u.prefix(60)) }.joined(separator: " | ") }
+        let outside = !sum.isEmpty && told.contains { $0.carriesOthersWords || $0.answeredBy != home } // the topic line is the owner's words only
+        // What is kept belongs to one service: the one in Settings, or the one everything here was private to.
+        let owner = told.isEmpty ? old[0].answeredBy : home, kept = told.isEmpty ? old.filter { $0.mayGo(to: owner) } : told
+        if sum.isEmpty { sum = "Topics: " + kept.map { String($0.u.prefix(60)) }.joined(separator: " | ") }
         let period = "\(old[0].date.formatted(date: .abbreviated, time: .omitted)) – \(old[old.count - 1].date.formatted(date: .abbreviated, time: .omitted))"
         onMain {
-            diary.append(Diary(text: String(sum.prefix(900)), period: period, outside: outside))
+            diary.append(Diary(text: String(sum.prefix(900)), period: period, outside: outside, service: owner.rawValue,
+                               isPrivate: kept.contains { $0.staysPrivate }))
             if diary.count > 60 { diary.removeFirst(diary.count - 60) }
             save()
         }

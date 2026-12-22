@@ -396,6 +396,8 @@ struct AgentOutcome {
     /// Who answered, and whether the exchange holds private data (ModelChoice.isPrivate).
     var service: Provider?
     var isPrivate = false
+    /// Saved memories or older chats were in front of the service (Turn.memories).
+    var memories = false
 }
 
 enum Agent {
@@ -423,10 +425,16 @@ enum Agent {
         }
         let opinion = route[0].kind == .opinion
         var at = 0
+        /// An earlier answer that may repeat saved memories went along.
+        var sentMemories = false
         var failed: [(service: Provider, why: String)] = []
         /// A private exchange went along.
         var sentPrivate = false
-        let specs = Tools.specs.filter { (allowed?.contains($0.name) ?? true) && (!opinion || ModelChoice.webOnly.contains($0.name)) }
+        /// What the service at `at` may use.
+        func offered() -> [ToolSpec] {
+            Tools.specs.filter { (allowed?.contains($0.name) ?? true) && ModelChoice.offers($0.name, to: route[at].kind) }
+        }
+        var specs = offered()
         let mayLook = specs.contains { $0.name == "look_at_screen" }
         // An old screenshot is only attached when the words ask for a screenshot.
         let shotAge: TimeInterval? = ActionGate.namesScreenshot(request) ? nil : 600
@@ -486,6 +494,8 @@ enum Agent {
             if image != nil { requestSession.sawImage = true; requestSession.sawPrivateData = true }
             env.actions = []
             let stop = route[at]
+            specs = offered()
+            env.allowedTools = Set(specs.map { $0.name })
             let c = Conversation(system: await systemPrompt(
                 request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext && ModelChoice.getsMemories(stop.kind),
                 session: requestSession, mayLook: mayLook, stop: stop
@@ -494,7 +504,7 @@ enum Agent {
             // The current conversation goes along, so follow-up questions work; what another service answered is
             // quoted in the next user line, or held back when it was private (ModelChoice.mayGo).
             var lead = ""
-            sentPrivate = false
+            (sentPrivate, sentMemories) = (false, false)
             if useHistory {
                 let recent = MemoryStore.shared.sessionTurns()
                 if !recent.isEmpty { requestSession.memoryAttached = true }
@@ -504,7 +514,12 @@ enum Agent {
                         if !lead.contains(ModelChoice.heldBack) { lead += ModelChoice.heldBack }
                         continue
                     }
-                    if t.staysPrivate { sentPrivate = true }
+                    if stop.kind == .opinion && !own && t.mayRepeatMemories {
+                        lead += ModelChoice.questionOnly(t.u, by: t.answeredBy)
+                        continue
+                    }
+                    if t.staysPrivate { sentPrivate = true; requestSession.privateInHistory = true }
+                    if t.mayRepeatMemories { sentMemories = true }
                     // Another model's answer is outside content for this one.
                     if t.carriesOthersWords || !own {
                         requestSession.outsideInHistory = true
@@ -572,7 +587,8 @@ enum Agent {
         return AgentOutcome(text: final, actions: env.actions.map { ConsentPolicy.stamp($0, facts, mode: s.approvalMode) },
                             sawOutsideContent: env.sawOutsideContent || env.hasImage,
                             carriesOthersWords: ConsentPolicy.carriesOthersWords(facts, usedTools: !used.isEmpty),
-                            service: c.stop.service, isPrivate: ModelChoice.isPrivate(saw: facts.privateData, sentPrivate: sentPrivate, tools: used))
+                            service: c.stop.service, isPrivate: ModelChoice.isPrivate(saw: facts.privateData, sentPrivate: sentPrivate, tools: used),
+                            memories: requestSession.savedContext || sentMemories)
     }
 
     static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession, mayLook: Bool = true,
@@ -587,7 +603,7 @@ enum Agent {
             : s.helpers.map { "- \"\($0.name)\"" }.joined(separator: "\n")
         let memory = includePrivateContext ? MemoryStore.shared.forPrompt(request) : ""
         let (earlier, earlierOutside) = includePrivateContext ? MemoryStore.shared.earlierNote(for: stop.service) : ("", false)
-        if !memory.isEmpty || !earlier.isEmpty { session.memoryAttached = true }
+        if !memory.isEmpty || !earlier.isEmpty { session.memoryAttached = true; session.savedContext = true }
         if earlierOutside { session.outsideInHistory = true }
         return """
         You are \(s.name), a personal AI butler living on the user's iPhone.\(others.isEmpty ? "" : " The user may also call you " + others.joined(separator: " or ") + ".") Personality: \(s.personality)

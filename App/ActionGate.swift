@@ -89,6 +89,8 @@ struct OriginFacts: Equatable {
     var outsideInHistory = false
     /// Saved memories or earlier chats are in the prompt.
     var memoryAttached = false
+    /// An earlier turn sent along held private data: a contact, the calendar, a picture.
+    var privateInHistory = false
     /// What a web tool would send is the owner's own words, empty, or a link this turn's searches listed.
     var knownText = false
     /// Screen sharing is off, so the owner's own tap on Start Broadcast still has to come.
@@ -132,7 +134,7 @@ enum ConsentPolicy {
         if contactTools.contains(tool) && f.followsOutside { return .ask }
         if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
         // Nothing is seen before the owner taps Start Broadcast; that tap is the approval. The goal must be the owner's own idea.
-        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts { return .run }
+        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts && !f.privateInHistory { return .run }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents"].contains(tool) { return .ask }
         return .askWithOwnerCheck
     }
