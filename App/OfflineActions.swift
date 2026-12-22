@@ -1,0 +1,360 @@
+import Foundation
+import SwiftUI
+
+/// Acts on what OfflineParser understood, when no AI can answer. Everything goes through Tools.run or the
+/// same consent sheet, with the owner's own words.
+@MainActor final class OfflineBrain {
+    static let shared = OfflineBrain()
+    var offline: () -> Bool = { NetMonitor.shared.status == "offline" }
+    /// A question Alfred offered to keep, and one he asked back: each lasts one turn.
+    private var offered: (question: String, at: Date)?
+    private var asked: (stem: String, at: Date)?
+    private var following: String?
+    private var keptTold = false
+
+    static let cannot = "Without internet I can do timers, reminders, your day, calls, sums and units, master. Shall I keep it for when we are connected again?"
+    static let cannotNow = "On my own I can still do timers, reminders, sums and units, master. Shall I keep it for later?"
+
+    /// Every turn passes here first. Not nil when it answered the offer to keep a question.
+    func answerOffer(_ text: String) -> String? {
+        let fresh = { (at: Date) in Date().timeIntervalSince(at) < 120 }
+        following = asked.flatMap { fresh($0.at) ? $0.stem : nil }
+        asked = nil
+        let plain = Self.plain(text)
+        // "Stop" and "cancel" go on to do what they always do.
+        let no = ["no", "no thank you", "don't", "do not", "forget it", "forget that", "leave it", "cancel that", "cancel it", "nothing"].contains(plain)
+        guard let o = offered else {
+            guard no, following != nil else { return nil }
+            following = nil
+            return "Very good, master."
+        }
+        offered = nil
+        guard fresh(o.at) else { return nil }
+        if Assistant.spokenAnswer(text) == true || Self.agreed.contains(plain) {
+            return KeptQuestions.shared.add(o.question) ? "Kept, master. You'll find it under Memory."
+                : "I already keep ten questions, master. Delete one under Memory first."
+        }
+        return no ? "Very good, master." : nil
+    }
+
+    private static let agreed = ["yes", "yes please", "sure", "yeah", "yep", "ok", "okay", "keep it", "keep that", "yes keep it", "please keep it"]
+    private static func plain(_ text: String) -> String {
+        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    }
+
+    /// `ai` answers as ever while there is internet and a usable service.
+    func turn(_ text: String, photo: Bool, ai: () async throws -> AgentOutcome) async throws -> AgentOutcome {
+        var problem: String?
+        if !offline() {
+            do {
+                let out = try await ai()
+                // A kept question leaves the list only once a service has answered it.
+                if out.service != nil { KeptQuestions.shared.answered(text) }
+                return out
+            }
+            // Agent.run only throws before any tool has run, so nothing is done twice.
+            catch let e as JarvisError where Self.aiIsOut(e) { problem = e.message }
+        }
+        try Task.checkCancellation()
+        if photo { return AgentOutcome(text: (problem.map { $0 + " " } ?? "") + "I can't look at pictures on my own, master.", actions: []) }
+        return await handle(text, problem: problem)
+    }
+
+    static func aiIsOut(_ e: JarvisError) -> Bool {
+        e.out || (e.why != nil && e.why != Net.tooSlow && e.why != "gave an empty answer")
+    }
+
+    private func intent(_ text: String) -> (OfflineIntent, String) {
+        let names = Settings.shared.wakeList + [Settings.shared.name.lowercased()]
+        func read(_ s: String) -> OfflineIntent { OfflineParser.parse(s, names: names) }
+        let alone = read(text)
+        guard let stem = following else { return (alone, text) }
+        // What he was asked to write is taken as it comes, "don't wait up" too.
+        if stem.hasPrefix("text "), stem.hasSuffix(" saying") {
+            return (.contact(.text, name: String(stem.dropFirst(5).dropLast(7)), body: text), "\(stem) \(text)")
+        }
+        if alone == .nothing { return (alone, text) }
+        func question(_ what: OfflineIntent) -> String? {
+            if case .ask(let q, _) = what { return q }
+            return nil
+        }
+        // The answer to what he asked back completes the sentence, or brings it a step nearer.
+        var nearer: (OfflineIntent, String)?
+        for whole in ["\(stem) \(text)", "\(stem) at \(text)"] {
+            let joined = read(whole)
+            switch joined {
+            case .unknown, .two, .nothing: continue
+            case .ask(let next, _):
+                if nearer == nil, next != question(read(stem)) || OfflineParser.isDay(text) { nearer = (joined, whole) }
+            default: return (joined, whole)
+            }
+        }
+        return nearer ?? (alone, text)
+    }
+
+    func handle(_ text: String, problem: String?) async -> AgentOutcome {
+        let (what, words) = intent(text)
+        func say(_ line: String) -> AgentOutcome { AgentOutcome(text: line, actions: []) }
+        switch what {
+        case .unknown:
+            // A bare "yes" or "ok" is no question worth keeping.
+            if Self.agreed.contains(Self.plain(text)) { return say("Very good, master.") }
+            offered = (text, Date())
+            return say(problem.map { $0 + " " + Self.cannotNow } ?? Self.cannot)
+        case .say(let line): return say(line)
+        case .nothing: return say("Very good, master. I'll leave it.")
+        case .two: return say("One thing at a time, master. Say them one at a time.")
+        case .ask(let question, let stem):
+            asked = (stem, Date())
+            return say(question)
+        case .coin: return say(Bool.random() ? "Heads, master." : "Tails, master.")
+        case .dice(let count, let sides):
+            let rolls = (0..<count).map { _ in Int.random(in: 1...sides) }
+            return say(rolls.map(String.init).joined(separator: " and ") + ", master.")
+        case .repeatLast:
+            if DeviceLock.isLocked { return say(DeviceLock.line) }
+            let last = Assistant.shared.log.last { $0.who == Settings.shared.name }?.text
+            return say(last ?? "I haven't said anything yet, master.")
+        case .listKept:
+            if DeviceLock.isLocked { return say(DeviceLock.line) }
+            let all = KeptQuestions.shared.items
+            return say(all.isEmpty ? "I'm keeping no questions, master." : "I kept these, master: " + all.map(\.text).joined(separator: "; ") + ".")
+        case .timeLeft: return say(OfflineTimers.left())
+        case .cancelTimer(let label, let all): return say(await cancelTimer(label, all))
+        case .memories: return say(await memories(env(words)))
+        case .battery:
+            let env = env(words)
+            let line = await Tools.run("device_status", [:], env: env)
+            if env.failureCode != nil { return say(line) }
+            let battery = Self.unwrap(line).components(separatedBy: ", thermal")[0]
+            return say(battery + ", master.")
+        case .agenda(let tomorrow): return say(await agenda(tomorrow, env(words)))
+        case .reminders(let all):
+            return say(await read("list_reminders", ["scope": all ? "all" : "today"], env(words)))
+        case .tool(let name, let args):
+            let env = env(words)
+            let line = await Tools.run(name, args, env: env)
+            return await finish(env, line, at: args["time"])
+        case .contact(let way, let name, let body):
+            return await reach(way, name, body, env(words))
+        }
+    }
+
+    /// The same facts the AI path starts from: a lock, and whether the last answer carried others' words.
+    private func env(_ words: String) -> ToolEnv {
+        let session = ToolSession()
+        session.locked = DeviceLock.isLocked
+        session.onPhone = true
+        if MemoryStore.shared.sessionTurns().last?.carriesOthersWords == true {
+            session.followsOutside = true
+            session.outsideInHistory = true
+        }
+        return ToolEnv(userText: words, session: session)
+    }
+
+    /// A queued phone action is stamped by the same policy as the AI's, and Alfred's own line replaces the model's note.
+    private func finish(_ env: ToolEnv, _ line: String, at: String? = nil) async -> AgentOutcome {
+        guard let action = env.actions.first else {
+            // These two refusals are worded for the model, not for the owner.
+            let contact = ["call", "send_message"].contains(env.tool) && ["bad_input", "not_asked"].contains(env.failureCode ?? "")
+            return AgentOutcome(text: contact ? "I couldn't prepare that one, master." : line, actions: [])
+        }
+        let facts = await env.facts()
+        let said: String
+        switch action.tool {
+        case "send_message": said = "Your message is ready, master. You press Send."
+        case "call": said = "I have the call ready, master."
+        case "set_timer": said = "Your shortcut will see to it, master."
+        // He may have chosen between morning and evening, so he says which.
+        case "set_alarm":
+            let time = at.flatMap { Tools.parseWhen($0)?.0.formatted(date: .omitted, time: .shortened) }
+            said = "Your shortcut will set it\(time.map { " for " + $0 } ?? ""), master."
+        default: said = "Very good, master."
+        }
+        return AgentOutcome(text: said, actions: env.actions.map { ConsentPolicy.stamp($0, facts, mode: Settings.shared.approvalMode) })
+    }
+
+    /// The text inside Tools.untrusted's block; a refusal has none.
+    static func unwrap(_ result: String) -> String {
+        guard result.hasPrefix("<untrusted"), let from = result.firstIndex(of: "\n"),
+              let to = result.range(of: "\n</untrusted>", options: .backwards), from < to.lowerBound else { return result }
+        return String(result[result.index(after: from)..<to.lowerBound])
+    }
+
+    private func read(_ tool: String, _ args: [String: Any], _ env: ToolEnv) async -> String {
+        Self.short(Self.unwrap(await Tools.run(tool, args, env: env)))
+    }
+
+    static func short(_ list: String) -> String {
+        let lines = list.components(separatedBy: "\n")
+        return lines.count <= 8 ? list : lines.prefix(8).joined(separator: "\n") + "\nAnd \(lines.count - 8) more."
+    }
+
+    /// Tomorrow's list drops what starts today; what began earlier and still runs stays.
+    static func onlyLater(_ list: String, today: String) -> String {
+        guard list.hasPrefix("- ") else { return list }
+        let later = list.components(separatedBy: "\n").filter { !$0.hasPrefix("- \(today)") }
+        return later.isEmpty ? "I see nothing new starting tomorrow, master." : later.joined(separator: "\n")
+    }
+
+    private func agenda(_ tomorrow: Bool, _ env: ToolEnv) async -> String {
+        var events = Self.unwrap(await Tools.run("list_events", ["days": tomorrow ? "2" : "1"], env: env))
+        if env.failureCode != nil { return events }
+        if tomorrow { return Self.short(Self.onlyLater(events, today: Date().formatted(date: .abbreviated, time: .omitted))) }
+        events = Self.short(events)
+        return events + "\n" + (await read("list_reminders", ["scope": "today"], env))
+    }
+
+    private func memories(_ env: ToolEnv) async -> String {
+        let allowed = await Tools.askRead(env, tool: "search_memory", scope: "memory", "Read your memories to you?",
+                                          "Alfred will read what he has saved about you. It stays on this iPhone.", approve: "Read memories")
+        ActionLogStore.shared.record(tool: "search_memory", outcome: allowed ? .done : env.failureCode == "needs_approval" ? .waited : .declined,
+                                     code: allowed ? "ok" : env.failureCode == "needs_approval" ? "needs_approval" : "consent_denied")
+        guard allowed else { return env.failureCode == "needs_approval" ? env.waitingLine : "I'll keep them to myself, master." }
+        let facts = MemoryStore.shared.facts
+        if facts.isEmpty { return "I have nothing saved about you yet, master." }
+        let latest = facts.suffix(5).reversed().map(\.text).joined(separator: "; ")
+        return facts.count <= 5 ? "I remember this, master: \(latest)." : "I remember \(facts.count) things, master. The latest: \(latest)."
+    }
+
+    /// The one number to use for a contact, from ContactsService's lines; otherwise what to tell the owner.
+    static func number(in list: String, for name: String) -> (number: String?, say: String) {
+        let hits = list.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+        guard let hit = hits.first else {
+            return (nil, list.hasPrefix("No contact") ? "I found nobody called \(name), master." : list)
+        }
+        guard hits.count == 1 else { return (nil, "I found more than one \(name), master. Say the full name.") }
+        let phones = hit.components(separatedBy: "; email ")[0].components(separatedBy: ", ").compactMap { part -> (label: String, number: String)? in
+            guard let colon = part.range(of: ": ", options: .backwards),
+                  let n = ActionGate.dialString(String(part[colon.upperBound...])) else { return nil }
+            return (part[..<colon.lowerBound].lowercased(), n)
+        }
+        let mobiles = phones.filter { $0.label.hasSuffix("mobile") || $0.label.hasSuffix("iphone") }
+        if let one = mobiles.count == 1 ? mobiles.first : phones.count == 1 ? phones.first : nil { return (one.number, "") }
+        return (nil, phones.isEmpty ? "I have no number for \(name), master." : "\(name) has several numbers, master. I can't tell which without internet.")
+    }
+
+    private func reach(_ way: OfflineIntent.Reach, _ name: String, _ body: String, _ env: ToolEnv) async -> AgentOutcome {
+        var number = name
+        if name.contains(where: \.isLetter) {
+            let found = await Tools.run("find_contact", ["name": name], env: env)
+            if env.failureCode != nil { return AgentOutcome(text: found, actions: []) }
+            let choice = Self.number(in: Self.unwrap(found), for: name)
+            guard let n = choice.number else { return AgentOutcome(text: choice.say, actions: []) }
+            number = n
+        }
+        let line = way == .text
+            ? await Tools.run("send_message", ["to": number, "body": body], env: env)
+            : await Tools.run("call", ["number": number, "type": way == .facetime ? "facetime" : "phone"], env: env)
+        return await finish(env, line)
+    }
+
+    /// Cancelling deletes something of the owner's, so it always asks, whatever the setting.
+    private func cancelTimer(_ label: String?, _ all: Bool) async -> String {
+        let running = OfflineTimers.running()
+        if running.isEmpty { return "I have no timer of mine running, master. A Clock timer is cancelled in Clock." }
+        let chosen = label.map { l in running.filter { $0.label.lowercased() == l } } ?? running
+        if chosen.isEmpty { return "I have no timer by that name, master." }
+        if chosen.count > 1 && !all { return "You have \(chosen.count) timers like that, master. Say “cancel all timers”, or name one." }
+        if DeviceLock.isLocked { return DeviceLock.line }
+        guard Assistant.shared.canShowPrompt else { return "I need you to open Alfred to approve that, master." }
+        let list = chosen.map { "\($0.label), ending \($0.end.formatted(date: .omitted, time: .shortened))" }.joined(separator: "\n")
+        let yes = await Assistant.shared.requestConsent(title: chosen.count == 1 ? "Cancel this timer?" : "Cancel these timers?",
+                                                        message: list, approveTitle: "Cancel timer", phase: .approving, spokenYes: true)
+        ActionLogStore.shared.record(tool: "cancel_timer", outcome: yes ? .done : .declined, code: yes ? "ok" : "consent_denied")
+        guard yes else { return "The timer stays, master. You didn't approve it." }
+        for timer in chosen { await OfflineTimers.cancel(timer) }
+        return chosen.count == 1 ? "Timer cancelled, master." : "Timers cancelled, master."
+    }
+
+    // MARK: kept questions
+    /// Told once per connection, never asked by himself.
+    func connectionChanged() {
+        if offline() { keptTold = false; return }
+        let n = KeptQuestions.shared.items.count
+        guard !keptTold, n > 0, !DeviceLock.isLocked else { return }
+        keptTold = true
+        Assistant.shared.tell("I kept \(n == 1 ? "a question" : "\(n) questions") for you, master. Ask from Memory when you wish.")
+    }
+}
+
+/// The timers set_timer started as notifications, so they can be told and cancelled.
+enum OfflineTimers {
+    struct Running: Codable, Equatable { var id: String; var label: String; var end: Date }
+    private static let key = "runningTimers"
+
+    static func running(now: Date = Date()) -> [Running] {
+        let data = UserDefaults.standard.data(forKey: key) ?? Data()
+        return ((try? JSONDecoder().decode([Running].self, from: data)) ?? []).filter { $0.end > now }
+    }
+    private static func save(_ all: [Running]) { UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: key) }
+
+    /// Returns the id to give the notification.
+    static func add(label: String, end: Date) -> String {
+        let id = "timer-" + UUID().uuidString
+        save(running() + [Running(id: id, label: label, end: end)])
+        return id
+    }
+
+    static func cancel(_ timer: Running) async {
+        Notify.cancel(timer.id)
+        save(running().filter { $0.id != timer.id })
+        await LiveTimer.end(at: timer.end)
+    }
+
+    static func left(now: Date = Date()) -> String {
+        let all = running(now: now)
+        if all.isEmpty { return "I have no timer of mine running, master." }
+        return all.map { t in
+            let s = max(1, Int(t.end.timeIntervalSince(now).rounded(.up)))
+            let parts = [(s / 3600, "hour"), (s / 60 % 60, "minute"), (s % 60, "second")].filter { $0.0 > 0 }
+                .map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " ")
+            return "\(t.label): \(parts) left"
+        }.joined(separator: "; ") + ", master."
+    }
+}
+
+struct KeptQuestion: Codable, Identifiable, Equatable { var id = UUID(); var text: String }
+
+/// Questions waiting for the AI: at most ten, on this iPhone only, like the history.
+final class KeptQuestions: ObservableObject {
+    static let shared = KeptQuestions()
+    static let most = 10
+    private static let file = "kept.json"
+    @Published private(set) var items: [KeptQuestion] = Files.read(file, as: [KeptQuestion].self) ?? []
+
+    /// False when the list is full; nothing of the owner's is dropped to make room.
+    func add(_ text: String) -> Bool {
+        if items.contains(where: { $0.text == text }) { return true }
+        guard items.count < Self.most else { return false }
+        items.append(KeptQuestion(text: String(text.prefix(800))))
+        Files.write(Self.file, items)
+        return true
+    }
+    func answered(_ text: String) { remove(Set(items.filter { $0.text == text }.map(\.id))) }
+    func remove(_ gone: Set<UUID>) {
+        items.removeAll { gone.contains($0.id) }
+        Files.write(Self.file, items)
+    }
+}
+
+/// In the Memory tab: tap to ask now, swipe to delete.
+struct KeptQuestionsSection: View {
+    @ObservedObject private var kept = KeptQuestions.shared
+
+    var body: some View {
+        if !kept.items.isEmpty {
+            Section("Kept for later") {
+                ForEach(kept.items) { q in
+                    Button {
+                        Assistant.shared.ask(q.text, speak: true)
+                    } label: {
+                        Text(q.text).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .accessibilityHint("Asks it now")
+                }
+                .onDelete { offsets in kept.remove(Set(offsets.map { kept.items[$0].id })) }
+            }
+        }
+    }
+}

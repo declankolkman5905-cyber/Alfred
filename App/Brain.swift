@@ -105,7 +105,7 @@ enum LLM {
         let s = settings, service = c.stop.service
         let key = Keychain.get("key." + service.rawValue)
         if key.isEmpty && service != .custom {
-            throw JarvisError(message: "I don't have an API key yet. Open Alfred, go to Settings, and paste one in.")
+            throw JarvisError(message: "I don't have an API key yet. Open Alfred, go to Settings, and paste one in.", out: true)
         }
         let models = c.stop.models
         var i = c.modelIndex
@@ -585,7 +585,7 @@ enum Agent {
                 }
                 failed.append((service: c.stop.service, why: why))
                 guard at + 1 < route.count else {
-                    throw failed.count == 1 ? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + ".")
+                    throw failed.count == 1 ? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + ".", out: true)
                 }
                 at += 1
                 c = await build()

@@ -42,6 +42,7 @@ struct MemoryView: View {
                         }
                     }
                 }
+                KeptQuestionsSection()
                 Section {
                     Button("Clear conversation history") { mem.clearHistory() }
                     Button("Erase all memories", role: .destructive) { confirmClear = true }

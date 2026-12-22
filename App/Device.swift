@@ -336,6 +336,7 @@ final class NetMonitor {
     init() {
         monitor.pathUpdateHandler = { [weak self] p in
             self?.status = p.status != .satisfied ? "offline" : p.usesInterfaceType(.wifi) ? "Wi-Fi" : p.usesInterfaceType(.cellular) ? "cellular" : "online"
+            Task { @MainActor in OfflineBrain.shared.connectionChanged() }
         }
         monitor.start(queue: DispatchQueue(label: "jarvis.net"))
     }

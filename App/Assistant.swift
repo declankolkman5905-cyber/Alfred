@@ -135,6 +135,7 @@ final class Assistant: ObservableObject {
             if !ownerTalks && pendingAction == nil { briefingIfDue() }   // runWaiting() is also false while either holds
         }
         Task { await ButlerReminders.refreshSigningReminder() }
+        OfflineBrain.shared.connectionChanged()
     }
 
     /// Only a real trip to the background ends a prompt; Control Center or Face ID (.inactive) leaves it up.
@@ -541,6 +542,7 @@ final class Assistant: ObservableObject {
     }
 
     private func process(_ text: String, image: ImageInput?, appPrompt: Bool = false) async -> AgentOutcome {
+        if let kept = OfflineBrain.shared.answerOffer(text) { return AgentOutcome(text: kept, actions: []) }
         if let quick = localCommand(text) { return AgentOutcome(text: quick, actions: []) }
         // Needs no AI service and opens nothing.
         if SelfCheck.isRequest(Self.nameless(text)) { return AgentOutcome(text: SelfCheck.summary(await SelfCheck.current()), actions: []) }
@@ -551,8 +553,8 @@ final class Assistant: ObservableObject {
             }
             let session = ToolSession()
             session.appPrompt = appPrompt
-            let out = try await Agent.run(text, image: image, session: session)
-            Tutor.shared.answered(out.text)
+            let out = try await OfflineBrain.shared.turn(text, photo: image != nil) { try await Agent.run(text, image: image, session: session) }
+            if out.service != nil { Tutor.shared.answered(out.text) }
             // A line Alfred says without asking any service is no exchange: saved, it would hide what came before it.
             if out.service != nil {
                 MemoryStore.shared.addTurn(text, out.text, outside: out.carriesOthersWords, service: out.service, isPrivate: out.isPrivate, memories: out.memories)

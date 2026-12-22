@@ -5,6 +5,7 @@ import Foundation
 enum LiveTimer {
     @discardableResult static func start(label: String, endDate: Date) -> Bool { false }
     static func endExpired() async {}
+    static func end(at date: Date) async {}
 }
 #else
 import ActivityKit
@@ -47,6 +48,14 @@ enum LiveTimer {
             await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .immediate)
         }
         return true
+    }
+
+    /// Ends the countdown of a cancelled timer.
+    static func end(at date: Date) async {
+        for activity in Activity<TimerActivityAttributes>.activities
+        where abs(activity.content.state.endDate.timeIntervalSince(date)) < 1 {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
     }
 
     /// Ends countdowns whose time has passed (the app may have been suspended at the end date).
