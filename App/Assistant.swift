@@ -103,25 +103,12 @@ final class Assistant: ObservableObject {
     func boot() {
         guard !booted else { return }
         booted = true
+        _ = FirstStart.shared   // decides before anything new is written whether this is a first start
         _ = LocationService.shared
         _ = NetMonitor.shared
         CustomAgents.ensureDefaults()
-        Task { [weak self] in
-            await Self.removeOldActionNotifications()
-            await Notify.requestPermission()
-            await ButlerReminders.refreshSigningReminder()
-            await self?.scheduleBriefing()
-        }
-        VoiceEngine.requestPermissions { [weak self] ok in
-            guard let self = self else { return }
-            self.micReady = ok
-            if !ok {
-                self.addLog("system", "Microphone or speech recognition is off. Turn them on in Settings › Apps › Alfred.")
-            } else if self.settings.alwaysListen {
-                self.voice.start()
-                self.phase = .listening
-            }
-        }
+        Task { await Self.removeOldActionNotifications() }
+        if !FirstStart.shared.waiting { startUp(asking: true, access: FirstStart.shared.access) }
     }
 
     func appBecameActive() {
@@ -197,7 +184,7 @@ final class Assistant: ObservableObject {
     // MARK: input
     /// Called by "Talk to Jarvis" (Siri, Action button, Vocal Shortcuts) and the talk button.
     func listenNow(greet: Bool = true) {
-        guard !pilotActive else { return }
+        guard !pilotActive, !FirstStart.shared.waiting else { return }   // Siri or the Action button during the guide
         keepSpeakingAction()
         turn += 1
         let t = turn

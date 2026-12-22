@@ -298,6 +298,7 @@ struct SettingsView: View {
                             .accessibilityLabel("Signing date unknown")
                     }
                     NavigationLink("Self-check") { SelfCheckView() }
+                    FirstStartRow()
                     NavigationLink("Owner key") { OwnerKeyView() }
                     NavigationLink("Action log") { ActionLogView() }
                     Button("Make a problem note") { Assistant.shared.problemNoteAsked = true }
