@@ -8,7 +8,7 @@ Every client request must include:
 
     Authorization: Bearer <client-api-key>
 
-The server maps the key to the client identity configured in `ALFRED_API_KEYS_JSON`. Keys must be unique, high entropy, and different for ALFRED, Jarvis, and Alfred Ultron. The caller must not send an `app_id` field to impersonate another client.
+The server maps the key to the client identity configured in `ALFRED_API_KEYS_JSON`. Keys must be unique, high entropy, and different for ALFRED, Jarvis, and Alfred Ultron. The caller must not send an `app_id` field to impersonate another client. Only `alfred`, `jarvis`, and `ultron` are accepted client names. The service refuses to start until at least one client key and the configured default provider's API key are present.
 
 ## Health
 
