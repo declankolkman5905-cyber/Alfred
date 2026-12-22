@@ -22,7 +22,7 @@ stable API contract.
                                                                +-- local Ollama model
                                                                +-- optional Gemini provider
                                                                +-- opt-in local + Claude collaboration
-                                                               +-- permissioned tools (future)
+                                                               +-- bounded local tools (calculator / clock / scoped memory search)
 
 ## Runtime components
 
@@ -95,10 +95,13 @@ and pseudonymous user.
 
 ### Tools and actions
 
-The model cannot execute arbitrary shell commands, access the filesystem, control a browser, or
-operate other applications. Future capabilities must be implemented as narrow server-side tools
-with schemas, least-privilege credentials, audit records, and confirmation gates for
-consequential actions.
+The agent loop accepts only a complete, validated tool-call envelope and dispatches to a fixed
+allowlist: safe arithmetic, local timezone-aware clock, and search over memories already loaded
+under the authenticated app/user/memory scope. It cannot execute shell commands, access arbitrary
+files, browse the web, make network calls, or operate other applications. Tool results are
+untrusted data. `AGENT_MAX_TOOL_CALLS` bounds each response (default 2, maximum 3). Any future
+external or consequential tool must have a narrow schema, least-privilege credentials, an audit
+record, and an explicit confirmation gate.
 
 ## Roadmap
 
