@@ -136,7 +136,7 @@ def test_auto_router_uses_local_for_simple_request(api_client) -> None:
 
     assert response.status_code == 200
     assert response.json()["provider"] == "local"
-    assert "conversational" in response.json()["route_reason"]
+    assert "routine request" in response.json()["route_reason"]
 
 
 def test_auto_router_uses_gemini_for_coding_request(api_client) -> None:
