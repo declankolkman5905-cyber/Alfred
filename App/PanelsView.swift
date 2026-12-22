@@ -292,7 +292,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Helper shortcuts (plugins)")
                 } footer: {
-                    Text("Jarvis can run these Shortcuts for you, e.g. a \"Jarvis Alarm\" shortcut with a Create Alarm action, or HomeKit scenes.")
+                    Text("Alfred can run these Shortcuts for you, e.g. a \"Jarvis Alarm\" shortcut with a Create Alarm action, or HomeKit scenes.")
                 }
 
                 Section("Diagnostics") {

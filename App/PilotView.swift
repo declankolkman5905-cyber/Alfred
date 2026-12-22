@@ -11,6 +11,7 @@ struct PilotView: View {
     @State private var goal = ""
     @State private var presses = 0
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -18,7 +19,12 @@ struct PilotView: View {
                 Theme.background.ignoresSafeArea()
                 // Re-checks screen sharing every second.
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    content(SharedScreen.state)
+                    // Large text needs more than one screen: it scrolls instead of being cut off.
+                    if typeSize >= .xLarge {
+                        ScrollView { content(SharedScreen.state) }
+                    } else {
+                        content(SharedScreen.state)
+                    }
                 }
             }
             // Pinned below the content, so no amount of text or Dynamic Type can push it off screen.
@@ -76,7 +82,7 @@ struct PilotView: View {
 
             if let spoken = pilot.spoken {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("JARVIS SAID").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.mutedText)
+                    Text("\(Settings.shared.name.uppercased()) SAID").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.mutedText)
                     // Short lines show in full; a long one scrolls in a capped box.
                     ViewThatFits(in: .vertical) {
                         spokenText(spoken)
@@ -154,7 +160,7 @@ struct PilotView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxHeight: .infinity)
+        .frame(minHeight: 80, maxHeight: .infinity)
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.3)))
     }
