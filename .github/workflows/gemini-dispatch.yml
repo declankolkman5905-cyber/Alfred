@@ -52,7 +52,7 @@ jobs:
 
   plan-execute:
     needs: dispatch
-    if: needs.dispatch.outputs.command == 'approve'
+    if: needs.dispatch.outputs.command == 'approve' && vars.GEMINI_CODE_WRITES_ENABLED == 'true'
     uses: ./.github/workflows/gemini-plan-execute.yml
     permissions:
       contents: write
