@@ -165,6 +165,11 @@ final class ToolEnv {
     var failureCode: String?
     /// Goes with "needs_approval": Alfred was on screen but something else was open, so the sentence differs.
     var askedWhileBusy = false
+    var waitingLine: String {
+        askedWhileBusy ? "I can't ask you while something else is open, master. Ask me again in a moment." : "I need you to open Alfred to approve that, master."
+    }
+    /// The phase to return to once the approved action has run.
+    var phaseBeforeAction: Assistant.Phase?
     init(userText: String, session: ToolSession = ToolSession()) {
         self.userText = userText
         self.session = session
@@ -318,8 +323,13 @@ enum Tools {
         }
         env.tool = name
         env.failureCode = nil
+        env.phaseBeforeAction = nil
         let queuedBefore = env.actions.count
         let result = await dispatch(name, a, env: env)
+        // No reply may be coming to move the phase on (a background job), so it must not stay at executing.
+        if let before = env.phaseBeforeAction {
+            await MainActor.run { if Assistant.shared.phase == .executing { Assistant.shared.phase = before } }
+        }
         if env.actions.count > queuedBefore {
             // Queued: the owner's phone opens it after the turn. Remember which tool it was.
             env.actions[env.actions.count - 1].tool = name
@@ -382,11 +392,9 @@ enum Tools {
             guard await askOwner(env, title, message, approve: approve, phase: .approving,
                                  spokenYes: decision == .ask && !mustSee) else { return false }
         }
+        let before = await MainActor.run { Assistant.shared.phase }
         if decision == .askWithOwnerCheck {
-            let before = await MainActor.run { () -> Assistant.Phase in
-                defer { Assistant.shared.phase = .approving }
-                return Assistant.shared.phase
-            }
+            await MainActor.run { Assistant.shared.phase = .approving }
             let reason = ActionGate.reason(assistant: Settings.shared.name, label: action)
             let trips = await MainActor.run { Assistant.shared.backgroundCount }
             guard await Assistant.shared.ownerConfirms(reason) else {
@@ -398,6 +406,7 @@ enum Tools {
             }
         }
         if consumeBudget { env.sideEffectCount += 1 }
+        env.phaseBeforeAction = before
         await MainActor.run { Assistant.shared.phase = .executing }
         return true
     }
@@ -410,8 +419,7 @@ enum Tools {
             return env.fail("not_confirmed", "I couldn't verify the device owner, master. Nothing has been changed.")
         }
         if env.failureCode == "needs_approval" {
-            let why = env.askedWhileBusy ? "I can't ask you while something else is open, master. Ask me again in a moment." : "I need you to open Alfred to approve that, master."
-            return env.fail("needs_approval", "\(why) I haven't \(action).")
+            return env.fail("needs_approval", "\(env.waitingLine) I haven't \(action).")
         }
         return env.fail("consent_denied", "I haven't \(action), master. You didn't approve it.")
     }
@@ -453,7 +461,7 @@ enum Tools {
         switch name {
         case "look_at_screen":
             if settings.screenMode == "never" { return "Screen looking is off in Settings, master." }
-            if env.session.screenWaiting { return env.fail("needs_approval", "I need you to open Alfred to approve that, master.") }
+            if env.session.screenWaiting { return env.fail("needs_approval", env.waitingLine) }
             if env.screenAccessDenied { return "The owner declined screen access for this request. Do not ask again during this turn; answer without screen data." }
             return env.hasImage ? "The image is attached to the user's message. Look at it." : "No recent screen image is available. If they still need help, ask them to take a new screenshot, or to say \"my screenshot\" if they mean an older one."
         case "find_checkmate":
@@ -479,7 +487,8 @@ enum Tools {
                 env.screenAccessDenied = env.failureCode != "needs_approval"
                 return consentDenied(env, "read the chessboard")
             }
-            return untrusted(env, "chessboard image and analysis", result)
+            let report = untrusted(env, "chessboard image and analysis", result.sentence)
+            return result.boardRead ? report : env.fail("board_not_read", report)
         case "remember":
             let fact = s(a, "fact")
             guard await askAction(env, "Save this to memory?", "Alfred wants to add this fact to long-term memory:\n\n\(fact)", approve: "Save memory", action: "save a memory") else {
@@ -551,6 +560,9 @@ enum Tools {
             }
             guard let definition = CustomAgents.definition(name) else {
                 return env.fail("bad_input", "I couldn't find a custom agent called \(name), master.")
+            }
+            guard !definition.unreadable else {
+                return env.fail("agent_unreadable", "I couldn't read the \(definition.name) agent file, master, so I haven't run it. \(CustomAgents.headerHelp)")
             }
 
             let toolList = definition.tools.map { $0.isEmpty ? "none" : $0.sorted().joined(separator: ", ") } ?? "the default available tool set"
@@ -712,7 +724,7 @@ enum Tools {
             let goal = s(a, "goal").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
             // An open pilot blocks every sheet, so say so instead of asking.
-            if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail(ActionLog.unknown, "The pilot is already open.") }
+            if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail("pilot_open", "The pilot is already open.") }
             guard await askAction(env, "Start the screen pilot?", "Alfred will open the screen pilot for this goal. The pilot may read on-screen information that you choose to share:\n\n\(goal)", approve: "Open pilot", action: "start screen pilot") else {
                 return consentDenied(env, "started the screen pilot")
             }
@@ -721,7 +733,7 @@ enum Tools {
                 Assistant.shared.pilotRequest = goal
                 return true
             }
-            return opened ? "Opening the pilot." : env.fail(ActionLog.unknown, "The pilot is already open.")
+            return opened ? "Opening the pilot." : env.fail("pilot_open", "The pilot is already open.")
         case "directions":
             let mode = ["walking": "w", "transit": "r"][s(a, "mode")] ?? "d"
             return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))")
@@ -733,7 +745,7 @@ enum Tools {
             let nm = s(a, "name"), low = nm.lowercased()
             let ok = settings.helpers.contains { $0.name.lowercased() == low } || ActionGate.askedToRun(nm, in: env.userText)
             return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs",
-                              preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones the user named out loud.")
+                              preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones you ask for by name, as in 'run \(nm)'.")
         case "copy_to_clipboard":
             let t = s(a, "text")
             guard await askAction(env, "Copy this to the clipboard?", t, approve: "Copy text", action: "copy text to clipboard") else {
@@ -812,7 +824,8 @@ enum Research {
 
 // MARK: - Custom agents: Markdown files in Files › Jarvis › Agents
 enum CustomAgents {
-    struct Def { let name: String; let tools: Set<String>?; let maxSteps: Int; let instructions: String }
+    struct Def { let name: String; let tools: Set<String>?; let maxSteps: Int; let instructions: String; var unreadable = false }
+    static let headerHelp = "Put --- above and below its header, with only name, tools and max_steps between."
     static var folder: URL { Files.dir("Agents") }
 
     static let researcher = """
@@ -839,22 +852,44 @@ enum CustomAgents {
         }
     }
 
+    /// A file with no header keeps every tool. One with a header that can't be read in full gets none,
+    /// so a slip in typing never widens what an agent may do.
     static func parse(_ text: String, fallback: String) -> Def {
-        let text = text.replacingOccurrences(of: "\r\n", with: "\n") // else the header is missed and every tool allowed
+        // Another kind of line ending, or anything invisible before the first ---, must not hide the header.
+        let text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        let raw = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let lines = raw.map { $0.trimmingCharacters(in: .whitespaces) }
+        func pair(_ line: String) -> (key: String, value: String)? {
+            let parts = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            return parts.count == 2 ? (parts[0].lowercased(), parts[1]) : nil
+        }
         var name = fallback, tools: Set<String>? = nil, steps = 8, body = text
-        if text.hasPrefix("---"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) {
-            let header = text[text.index(text.startIndex, offsetBy: 3)..<end.lowerBound]
-            body = String(text[end.upperBound...])
-            tools = ActionGate.agentTools(String(header))
-            for line in header.split(separator: "\n") {
-                let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard parts.count == 2 else { continue }
-                switch parts[0].lowercased() {
-                case "name": name = parts[1]
-                case "max_steps": steps = Int(parts[1]) ?? 8
-                default: break
+        // Dashes of any kind, as the keyboard may turn -- into one long one; or header keys with no opening line.
+        let opens = lines[0].hasPrefix("---") || (!lines[0].isEmpty && lines[0].allSatisfy { "-—–".contains($0) })
+        var readable = true
+        if opens || ["name", "tools", "tool", "max_steps"].contains(pair(lines[0])?.key ?? "") {
+            let end = lines.indices.dropFirst().first { lines[$0] == "---" }
+            readable = lines[0] == "---" && end != nil
+            let header = (opens ? 1 : 0)..<(end ?? lines.count)
+            var listing = false
+            for line in lines[header] where !line.isEmpty && !line.hasPrefix("#") {
+                if listing && line.hasPrefix("-") { continue }
+                listing = false
+                let entry = pair(line)
+                switch entry?.key {
+                case "name": if name == fallback, let v = entry?.value, !v.isEmpty { name = v }
+                case "tools": listing = entry?.value.isEmpty == true
+                case "max_steps": steps = Int(entry?.value ?? "") ?? 8
+                default: readable = false
                 }
             }
+            if readable, let end {
+                tools = ActionGate.agentTools(lines[header].joined(separator: "\n"))
+                body = raw[(end + 1)...].joined(separator: "\n")
+            }
+        }
+        guard readable else {
+            return Def(name: name, tools: [], maxSteps: 1, instructions: "I couldn't read this agent file's header, master. \(headerHelp)", unreadable: true)
         }
         return Def(name: name, tools: tools, maxSteps: min(max(steps, 1), 20), instructions: body.trimmingCharacters(in: .whitespacesAndNewlines))
     }

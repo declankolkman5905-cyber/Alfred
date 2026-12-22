@@ -35,11 +35,12 @@ struct FindCheckmateIntent: AppIntent {
             ready = await assistant.waitUntilActive() && !assistant.pilotOpen && assistant.consentPrompt == nil
         }
         guard ready else {
-            ActionLogStore.shared.record(tool: "find_checkmate", outcome: .waited, code: "needs_approval")
+            let code = assistant.pilotActive || assistant.pilotOpen ? "pilot_open" : "needs_approval"
+            ActionLogStore.shared.record(tool: "find_checkmate", outcome: .waited, code: code)
             return .result(value: unasked, dialog: "\(unasked)")
         }
         let backgrounds = assistant.backgroundCount
-        let sentence = await ChessFlow.find(moves: moves) {
+        let found = await ChessFlow.find(moves: moves) {
             if !ask { return true }
             return await Assistant.shared.requestConsent(
                 title: "Read the chessboard on your screen?",
@@ -47,7 +48,7 @@ struct FindCheckmateIntent: AppIntent {
                 approveTitle: "Share screen"
             )
         }
-        guard let sentence else {
+        guard let found else {
             if assistant.backgroundCount != backgrounds {
                 ActionLogStore.shared.record(tool: "find_checkmate", outcome: .waited, code: "needs_approval")
                 return .result(value: unasked, dialog: "\(unasked)")
@@ -56,7 +57,7 @@ struct FindCheckmateIntent: AppIntent {
             ActionLogStore.shared.record(tool: "find_checkmate", outcome: .declined, code: "consent_denied")
             return .result(value: declined, dialog: "\(declined)")
         }
-        ActionLogStore.shared.record(tool: "find_checkmate", outcome: .done, code: "ok")
-        return .result(value: sentence, dialog: "\(sentence)")
+        ActionLogStore.shared.record(tool: "find_checkmate", outcome: found.boardRead ? .done : .failed, code: found.boardRead ? "ok" : "board_not_read")
+        return .result(value: found.sentence, dialog: "\(found.sentence)")
     }
 }
