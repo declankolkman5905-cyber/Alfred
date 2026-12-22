@@ -55,6 +55,8 @@ storage, and time.
 - Concurrent requests cannot all slip through the same remaining request slot.
 - Failed and timed-out cloud requests still count against the request cap because the upstream
   provider may have processed the request.
+- Automatic retries and continuation are disabled in the Gemini adapter; Anthropic SDK retries
+  are also disabled to avoid hidden additional attempts.
 - `MAX_OUTPUT_TOKENS` caps generated output for each provider request.
 - The authenticated `GET /v1/usage` endpoint displays current-month request counts and caps.
 - The authenticated `GET /v1/status` endpoint reports local-model readiness and cloud settings.
