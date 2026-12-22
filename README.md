@@ -6,7 +6,7 @@ ALFRED Brain is the independent intelligence service intended to sit behind **AL
 
 - A consistent assistant persona and provider-routing foundation.
 - Gemini Helium as the default everyday model provider, through Google's Interactions API.
-- Claude Opus 5.6 as an explicitly selectable provider for deeper reasoning and review.
+- Claude Fable 5.2 as an explicitly selectable specialist for demanding reasoning and long-horizon work.
 - Conversation memory with application-scoped isolation and an explicit shared namespace.
 - A provider interface so additional model backends can be added without changing the client applications.
 - A permissioned tool layer and task orchestration are planned for later phases. The runtime currently has no shell, filesystem, browser, or external-action tools.
@@ -33,7 +33,7 @@ Never commit `.env`, API keys, tokens, database files, or personal conversation 
 
 ## Model selection
 
-Gemini is the default when no provider is specified. A client may send `"provider": "claude"` in `POST /v1/chat` to choose Claude for that request. The provider can also be set server-wide with `DEFAULT_PROVIDER`. If a requested provider's key is not configured, the API returns `503`; it does not silently switch models.
+Gemini is the default when no provider is specified. A client may send `"provider": "claude"` in `POST /v1/chat` to choose Claude for that request. The provider can also be set server-wide with `DEFAULT_PROVIDER`. Claude defaults to `claude-fable-5-2`; deployments can override it with `ANTHROPIC_MODEL`. If a requested provider's key is not configured, the API returns `503`; it does not silently switch models.
 
 ## Client applications
 
