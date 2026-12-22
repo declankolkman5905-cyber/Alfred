@@ -106,7 +106,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="ALFRED Brain",
     description="Shared, authenticated intelligence API for ALFRED, Jarvis, and Alfred Ultron.",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
