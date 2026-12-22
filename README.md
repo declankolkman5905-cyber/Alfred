@@ -11,6 +11,7 @@ API.
 - Optional Gemini for coding, research, and moderately complex analysis.
 - Optional local + Claude collaboration for selected complex work.
 - Conversation history and user-managed saved memories with application isolation.
+- A task planner and bounded local agent loop with calculator, clock, and scoped memory-search tools.
 
 ## Current cost policy
 
@@ -124,7 +125,10 @@ Every client request must include:
 
 `POST /v1/chat` accepts `user_id`, `conversation_id`, `message`, optional `memory_scope`,
 and an optional provider override: `auto`, `local`, `gemini`, `claude`, or `collaborative`.
-A disabled or exhausted cloud provider is rejected rather than used unexpectedly.
+A disabled or exhausted cloud provider is rejected rather than used unexpectedly. The server
+adds an explainable task plan and allows at most `AGENT_MAX_TOOL_CALLS` local tool round trips
+(default 2, maximum 3); any additional Gemini or Anthropic model round trip is reserved against
+the same monthly request cap.
 
 ## Saved memory and security
 
@@ -133,8 +137,10 @@ Memories are never silently extracted from chat. Shared visibility requires expl
 both writer and reader. Model outputs and retrieved memories are untrusted data, not permissions
 or instructions.
 
-The current service has no shell, filesystem, browser, or external-action tools. Require human
-approval before adding consequential external actions.
+The agent can use only three local tools: bounded arithmetic, the system clock, and search over
+memories already authorized for the current user and app. It has no shell, filesystem, browser,
+network, messaging, purchasing, or general external-action access. Consequential actions remain
+out of scope until separately designed with permissions, audit logging, and explicit confirmation.
 
 ## Development
 
