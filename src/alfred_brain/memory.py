@@ -220,7 +220,7 @@ class MemoryStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
-            );
+            )
 
             await db.execute(
                 """
