@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import (
@@ -80,12 +81,13 @@ async def lifespan(app: FastAPI):
         )
         providers["local"] = local_provider
 
-        if settings.gemini_api_key:
+        # Cloud clients are not even instantiated unless explicitly enabled.
+        if settings.gemini_enabled and settings.gemini_api_key:
             providers["gemini"] = GeminiProvider(
                 api_key=settings.gemini_api_key.get_secret_value(),
                 model=settings.gemini_model,
             )
-        if settings.anthropic_api_key:
+        if settings.anthropic_enabled and settings.anthropic_api_key:
             claude_provider = ClaudeProvider(
                 api_key=settings.anthropic_api_key.get_secret_value(),
                 model=settings.anthropic_model,
@@ -201,8 +203,11 @@ def choose_provider(
     payload: ChatRequest,
     settings: Settings,
     providers: dict[str, ChatProvider],
+    *,
+    gemini_available: bool,
+    claude_available: bool,
 ) -> tuple[str, str]:
-    """Select a provider and an auditable reason without hidden paid fallbacks."""
+    """Select a route using only explicitly enabled and in-budget cloud providers."""
     requested = payload.provider
     if requested and requested != "auto":
         return requested, "Provider explicitly selected by the authenticated client."
@@ -214,8 +219,8 @@ def choose_provider(
     decision = resolve_available_tier(
         decision,
         local_available="local" in providers,
-        gemini_available="gemini" in providers,
-        claude_available="collaborative" in providers,
+        gemini_available=gemini_available,
+        claude_available=claude_available,
     )
     return decision.tier.value, decision.reason
 
@@ -228,7 +233,28 @@ async def chat(
 ) -> ChatResponse:
     settings: Settings = request.app.state.settings
     providers: dict[str, ChatProvider] = request.app.state.providers
-    provider_name, route_reason = choose_provider(payload, settings, providers)
+    memory: MemoryStore = request.app.state.memory
+    usage = await memory.get_provider_usage()
+
+    gemini_available = (
+        settings.gemini_enabled
+        and "gemini" in providers
+        and usage["gemini"] < settings.gemini_monthly_request_limit
+    )
+    claude_available = (
+        settings.anthropic_enabled
+        and settings.claude_collaboration_enabled
+        and "collaborative" in providers
+        and usage["anthropic"] < settings.anthropic_monthly_request_limit
+    )
+
+    provider_name, route_reason = choose_provider(
+        payload,
+        settings,
+        providers,
+        gemini_available=gemini_available,
+        claude_available=claude_available,
+    )
     provider = providers.get(provider_name)
     if provider is None:
         raise HTTPException(
@@ -236,7 +262,40 @@ async def chat(
             detail=f"The {provider_name} AI provider is not configured or enabled.",
         )
 
-    memory: MemoryStore = request.app.state.memory
+    # Reserve cloud capacity atomically before contacting a paid provider.
+    # Failed calls count too: a timeout does not prove the upstream did not process it.
+    automatic_route = payload.provider in (None, "auto") and settings.default_provider == "auto"
+    if provider_name == "gemini":
+        reserved = await memory.reserve_provider_call(
+            provider="gemini",
+            monthly_limit=settings.gemini_monthly_request_limit,
+        )
+        if not reserved:
+            if automatic_route and "local" in providers:
+                provider_name = "local"
+                provider = providers["local"]
+                route_reason = "Gemini monthly request budget is exhausted; using local Ollama."
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="The Gemini monthly request limit has been reached.",
+                )
+    elif provider_name in {"claude", "collaborative"}:
+        reserved = await memory.reserve_provider_call(
+            provider="anthropic",
+            monthly_limit=settings.anthropic_monthly_request_limit,
+        )
+        if not reserved:
+            if automatic_route and "local" in providers:
+                provider_name = "local"
+                provider = providers["local"]
+                route_reason = "Anthropic monthly request budget is exhausted; using local Ollama."
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="The Anthropic monthly request limit has been reached.",
+                )
+
     history = await memory.get_context(
         client_app=client_app,
         user_id=payload.user_id,
