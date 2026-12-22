@@ -7,7 +7,7 @@
 - Constant-time comparison for configured API key values; client secrets must be unique, at least 32 characters, printable ASCII values, and generated from a cryptographically secure random source, and non-ASCII bearer tokens are rejected.
 - Local SQLite database files are created with owner-only (0600) permissions on POSIX systems.
 - Request validation and bounded message/context/output sizes.
-- App-scoped memory by default; a turn is visible across clients only when its writer stores it with `memory_scope="shared"` and the reader also requests shared scope with matching IDs.
+- App-scoped conversation history and saved memories by default; content is visible across clients only when its writer stores it with `memory_scope="shared"` and the reader also requests shared scope with matching IDs.\n- Saved memories are never automatically extracted from chat. A trusted client must explicitly create them after obtaining user consent.\n- Saved-memory reads are scoped to the authenticated app and pseudonymous user; cross-app reads include only explicitly shared records. Deletion is restricted to the creating app and user.
 - Existing database rows migrate to app-private scope by default; old history is never retroactively shared.
 - Gemini and Anthropic provider keys are read from server environment configuration, not source files.
 - Provider selection is constrained to configured provider names; missing credentials fail closed.
@@ -27,7 +27,7 @@ Client bearer keys authenticate the calling application, not the individual end 
 4. Ensure the hosting platform injects `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
 5. Add per-client rate limits, request quotas, and abuse monitoring.
 6. Implement key rotation and revocation without requiring a source-code change.
-7. Configure database encryption/volume protection, backups, retention, and deletion workflows. The database contains message content and Gemini continuation metadata, so treat it as sensitive data.
+7. Configure database encryption/volume protection, backups, retention, and deletion workflows. The database contains conversation content, saved user memories, and Gemini continuation metadata, so treat it as sensitive data.
 8. Define user consent, privacy notices, and a policy for shared memory.
 9. Add request IDs, structured audit events, and metrics while excluding secrets and private message bodies.
 10. Restrict CORS to exact trusted origins if browser clients are introduced.
