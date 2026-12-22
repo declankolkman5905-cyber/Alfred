@@ -83,6 +83,14 @@ The `client_app` field is derived from the bearer key. The `provider`, `model`, 
 `route_reason` fields identify the actual route. Provider-specific continuation metadata is
 stored internally and is never included in this response.
 
+## Service status
+
+`GET /v1/status` requires client bearer authentication. It reports whether the configured
+local Ollama endpoint responds and whether the configured model appears in its installed-model
+list. It also returns cloud enablement and current request-use counters, without returning
+provider credentials. A `degraded` status means the local model is not ready; the public
+`GET /health` endpoint may still report that the API process itself is alive.
+
 ## Cloud request usage
 
 `GET /v1/usage` requires client bearer authentication. It reports the current UTC-month cloud
