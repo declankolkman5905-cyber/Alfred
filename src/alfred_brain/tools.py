@@ -148,7 +148,7 @@ class SafeToolRegistry:
                 result = evaluate(root.body)
         except (DecimalException, OverflowError) as exc:
             raise ToolExecutionError("Could not safely evaluate that expression.") from exc
-        rendered = format(result.normalize(), "f")
+        rendered = format(result, "f")
         if "." in rendered:
             rendered = rendered.rstrip("0").rstrip(".")
         return rendered or "0"
