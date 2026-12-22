@@ -36,6 +36,7 @@ from alfred_brain.schemas import (
 
 logger = logging.getLogger("alfred_brain")
 
+
 def build_system_instruction(persona: PersonaPreferences | None = None) -> str:
     """Build ALFRED's stable policy with bounded, user-selected personality controls."""
     preferences = persona or PersonaPreferences()
