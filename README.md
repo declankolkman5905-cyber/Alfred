@@ -35,6 +35,10 @@ Never commit `.env`, API keys, tokens, database files, or personal conversation 
 
 Gemini is the default when no provider is specified. A client may send `"provider": "claude"` in `POST /v1/chat` to choose Claude for that request. The provider can also be set server-wide with `DEFAULT_PROVIDER`. Claude defaults to `claude-fable-5-2`; deployments can override it with `ANTHROPIC_MODEL`. If a requested provider's key is not configured, the API returns `503`; it does not silently switch models.
 
+## Independent Claude review
+
+The implementation branch includes a manual GitHub Actions review workflow. Select the `feature/brain-v1-foundation` branch, open **Actions → Claude read-only pull-request review**, choose **Run workflow**, and enter the pull-request number. The workflow reads `ANTHROPIC_API_KEY` from repository Actions secrets, sends a redacted PR diff to Claude, and posts a review comment. It has read-only repository access plus permission to post a comment; it cannot edit files, push commits, merge, or deploy. The review is on-demand and may incur Anthropic API usage.
+
 ## Client applications
 
 The API authenticates each client using a distinct bearer key. The authenticated key determines the client identity; clients cannot claim to be another application in the request body.
