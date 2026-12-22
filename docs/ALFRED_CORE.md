@@ -101,6 +101,19 @@ preferred over merely recent notes. Empty queries fall back to recency; queries 
 terms add no unrelated memories. This is lexical retrieval, not embedding-based semantic search,
 and it never bypasses app/user/shared-scope filtering.
 
+## Conversation working memory
+
+Chat also maintains a small extractive working summary per authenticated app, pseudonymous user,
+conversation, and requested memory scope. It keeps at most 12 short, speaker-attributed entries
+and 2,400 characters. The summary is persisted in the existing SQLite database and added only
+to later requests in that exact app/user/conversation/scope. It is not a user-saved memory and
+does not cross conversation or application boundaries.
+
+Compaction is deterministic Python-standard-library code. It makes no model/API call, uses no
+embeddings, adds no package dependency, and requires no model download. Obvious credential formats
+are filtered, but this is not a complete secret detector; clients must never send credentials in
+chat.
+
 The agent executes at most `AGENT_MAX_TOOL_CALLS` calls per answer (default 2, range 0–3), then
 asks the selected provider to complete the answer. Each additional Gemini or Anthropic model
 round trip reserves another slot in that provider's monthly request ledger. Local tool calls do
