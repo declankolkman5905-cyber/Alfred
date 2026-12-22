@@ -37,6 +37,7 @@ def api_client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "get_settings", lambda: settings)
 
     with TestClient(main.app) as client:
+        main.app.state.providers["local"] = FakeProvider("local")
         yield client, api_key
 
 
@@ -113,19 +114,61 @@ def test_each_configured_provider_can_answer_and_is_identified(
     assert data["reply"] == f"{provider_name} reply: Hello ALFRED"
 
 
-def test_default_provider_is_used_when_request_omits_provider(api_client) -> None:
+def test_auto_router_uses_local_for_simple_request(api_client) -> None:
+    client, api_key = api_client
+    fake_provider = FakeProvider("local")
+    main.app.state.providers["local"] = fake_provider
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(message="Hello ALFRED"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "local"
+    assert "local tier" in response.json()["route_reason"]
+
+
+def test_auto_router_uses_gemini_for_coding_request(api_client) -> None:
     client, api_key = api_client
     fake_provider = FakeProvider("gemini")
     main.app.state.providers["gemini"] = fake_provider
 
     response = client.post(
         "/v1/chat",
-        json=chat_payload(),
+        json=chat_payload(message="Please debug this Python function"),
         headers={"Authorization": f"Bearer {api_key}"},
     )
 
     assert response.status_code == 200
     assert response.json()["provider"] == "gemini"
+
+
+def test_auto_router_uses_collaboration_for_security_audit(api_client) -> None:
+    client, api_key = api_client
+    fake_provider = FakeProvider("collaborative")
+    main.app.state.providers["collaborative"] = fake_provider
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(message="Please perform a security audit"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "collaborative"
+
+
+def test_client_can_explicitly_select_local_provider(api_client) -> None:
+    client, api_key = api_client
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(provider="local"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["provider"] == "local"
 
 
 def test_previous_turn_is_passed_to_selected_provider(api_client) -> None:
