@@ -156,7 +156,7 @@ async def lifespan(app: FastAPI):
         app.state.settings = settings
         app.state.memory = memory
         app.state.providers = providers
-        app.state.agent_engine = AgentEngine(max_tool_calls=2)
+        app.state.agent_engine = AgentEngine(max_tool_calls=settings.agent_max_tool_calls)
         yield
     finally:
         for provider_name, provider in providers.items():
