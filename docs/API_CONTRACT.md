@@ -33,6 +33,18 @@ The API does not silently use a paid provider when Ollama fails.
 `GET /health` is a public liveness endpoint. It returns only service status and does not reveal
 provider keys, model configuration, or database details. It does not guarantee Ollama readiness.
 
+## Local inference backends
+
+The default local backend is Ollama, reachable through `OLLAMA_BASE_URL`. The server validates
+that this URL uses localhost or a loopback IP address by default; remote Ollama endpoints are
+rejected to avoid unintentionally sending local-tier prompts to another machine or service.
+
+An optional `llama.cpp` Python backend loads a local GGUF file directly in-process. It is
+selected with `LOCAL_PROVIDER_BACKEND=llama_cpp` and configured with
+`LLAMA_CPP_MODEL_PATH`, `LLAMA_CPP_N_CTX`, and `LLAMA_CPP_N_THREADS`. Install the optional
+`local-llama` dependency extra first. On older macOS versions, source-build compatibility is
+not guaranteed and must be verified on the target machine.
+
 ## Chat
 
 `POST /v1/chat`
