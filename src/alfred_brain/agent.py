@@ -67,7 +67,8 @@ class AgentEngine:
         agent_instruction = system_instruction + TOOL_SYSTEM_INSTRUCTIONS.format(
             max_tool_calls=self._max_tool_calls
         )
-        result = await provider.generate_reply(
+        result = await self._generate(
+            provider,
             system_instruction=agent_instruction,
             history=history,
             user_message=user_message,
@@ -102,7 +103,8 @@ class AgentEngine:
             )
             if reserve_extra_call is not None:
                 await reserve_extra_call()
-            result = await provider.generate_reply(
+            result = await self._generate(
+                provider,
                 system_instruction=agent_instruction,
                 history=working_history,
                 user_message=tool_message,
@@ -125,6 +127,28 @@ class AgentEngine:
                 ),
             )
         return self._with_trace(result, trace)
+
+    @staticmethod
+    async def _generate(
+        provider: ChatProvider,
+        *,
+        system_instruction: str,
+        history: list[dict[str, Any]],
+        user_message: str,
+        max_output_tokens: int,
+    ) -> ProviderResult:
+        """Normalize current and legacy provider response shapes."""
+        generated = await provider.generate_reply(
+            system_instruction=system_instruction,
+            history=history,
+            user_message=user_message,
+            max_output_tokens=max_output_tokens,
+        )
+        if isinstance(generated, ProviderResult):
+            return generated
+        if isinstance(generated, str):
+            return ProviderResult(text=generated)
+        raise TypeError("Provider returned an unsupported result type.")
 
     @staticmethod
     def _merge_metadata(
