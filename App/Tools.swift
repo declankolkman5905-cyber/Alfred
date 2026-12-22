@@ -234,7 +234,7 @@ enum Tools {
         ToolSpec(name: "read_clipboard", description: "Read the text on the clipboard.", params: obj()),
         ToolSpec(name: "flashlight", description: "Turn the flashlight on or off.", params: obj(["on": flag("true = on")], ["on"])),
         ToolSpec(name: "set_brightness", description: "Set screen brightness (only while Alfred is on screen).", params: obj(["level": num("0 to 1")], ["level"]))
-    ]
+    ] + AgendaChanges.specs
 
     static let appLinks: [String: String] = [
         "messages": "sms:", "phone": "tel:", "facetime": "facetime:", "mail": "message://", "maps": "maps://", "music": "music://",
@@ -324,7 +324,8 @@ enum Tools {
         "get_weather", "get_location", "device_status", "find_contact", "list_reminders", "list_events",
         "deep_research", "list_agents", "run_agent", "send_message", "send_email", "call", "open_app", "open_url",
         "directions", "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot", "share_screen", "stop_sharing",
-        "create_reminder", "create_event", "flashlight", "set_brightness"
+        "create_reminder", "create_event", "flashlight", "set_brightness",
+        "complete_reminder", "change_reminder", "delete_reminder", "change_event", "delete_event"
     ]
 
     static func run(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
@@ -359,7 +360,8 @@ enum Tools {
     /// Shows the sheet. One that can't be shown, off screen or with something else open, is not the owner declining.
     /// `spokenYes`: a clear "yes" counts too; only for the owner's own request, with nothing on the sheet he must see first.
     @MainActor private static func askOwner(_ env: ToolEnv, _ title: String, _ message: String, approve: String = "Allow",
-                                 phase: Assistant.Phase = .approving, spokenYes: Bool = false) async -> Bool {
+                                 phase: Assistant.Phase = .approving, spokenYes: Bool = false,
+                                 choice: ConsentChoice? = nil) async -> Bool {
         env.askedWhileBusy = false
         env.failureCode = nil // the screen sheet is asked outside `run`: an earlier tool's code must not pass for this answer
         // Main actor, so nothing gets in between this check and the prompt.
@@ -369,7 +371,7 @@ enum Tools {
             return false
         }
         let trips = Assistant.shared.backgroundCount
-        if await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase, spokenYes: spokenYes) { return true }
+        if await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase, spokenYes: spokenYes, choice: choice) { return true }
         // Leaving the app closes the sheet; that is not the owner saying no.
         if await Assistant.shared.leftScreen(since: trips) { env.failureCode = "needs_approval" }
         return false
@@ -387,9 +389,9 @@ enum Tools {
 
     /// Direct writes and billable operations follow the approval policy; a tainted request also
     /// needs device-owner authentication as a second, independent check.
-    private static func askAction(_ env: ToolEnv, _ title: String, _ message: String,
-                                  approve: String = "Confirm", action: String,
-                                  consumeBudget: Bool = true) async -> Bool {
+    static func askAction(_ env: ToolEnv, _ title: String, _ message: String,
+                          approve: String = "Confirm", action: String,
+                          consumeBudget: Bool = true, choice: ConsentChoice? = nil) async -> Bool {
         guard env.sideEffectCount == 0 else {
             env.failureCode = "one_action_only"
             return false
@@ -398,9 +400,9 @@ enum Tools {
         if decision != .run {
             // Deleting can't be undone, so what goes must be seen, not just agreed to aloud.
             // Research then searches the web with no further sheet: after private data its question must be seen too.
-            let mustSee = env.tool == "forget" || (env.tool == "deep_research" && env.session.sawPrivateData)
+            let mustSee = env.tool == "forget" || (env.tool != "complete_reminder" && AgendaChanges.names.contains(env.tool)) || (env.tool == "deep_research" && env.session.sawPrivateData)
             guard await askOwner(env, title, message, approve: approve, phase: .approving,
-                                 spokenYes: decision == .ask && !mustSee) else { return false }
+                                 spokenYes: decision == .ask && !mustSee, choice: choice) else { return false }
         }
         let before = await MainActor.run { Assistant.shared.phase }
         if decision == .askWithOwnerCheck {
@@ -421,7 +423,7 @@ enum Tools {
         return true
     }
 
-    private static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
+    static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
         if env.failureCode == "one_action_only" {
             return env.fail("one_action_only", "I've already prepared or completed one change in this request, master. We can review the next one afterwards.")
         }
@@ -468,6 +470,7 @@ enum Tools {
                 return consentDenied(env, "sent anything to the web")
             }
         }
+        if AgendaChanges.names.contains(name) { return await AgendaChanges.run(name, a, env: env) }
         switch name {
         case "look_at_screen":
             if settings.screenMode == "never" { return "Screen looking is off in Settings, master." }

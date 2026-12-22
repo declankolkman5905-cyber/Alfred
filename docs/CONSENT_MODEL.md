@@ -13,7 +13,8 @@ This request has seen no outside content and no picture, it is not a custom agen
 | --- | --- | --- |
 | Look things up on the phone (calendar, reminders, contacts, location, weather where you are, saved memories, device status) | runs | asks |
 | The screen or the clipboard | runs if the owner mentioned it, otherwise asks | asks |
-| Things that are easy to undo (timer, alarm, reminder, event, brightness, flashlight, copy, note, remember, directions, music, open app) | runs | asks, then Face ID |
+| Things that are easy to undo (timer, alarm, reminder, event, finishing a reminder, brightness, flashlight, copy, note, remember, directions, music, open app) | runs | asks, then Face ID |
+| Change or delete a reminder or event | asks, on the screen | asks, then Face ID |
 | Deep research | runs, but asks after private data was read | asks, then Face ID |
 | Message, email, call (only when you asked for one) | opens it for you to finish | asks, then Face ID |
 | Open iPhone's sharing sheet (nothing is shared until you tap Start Broadcast) | runs | asks, then Face ID |
@@ -25,6 +26,7 @@ This request has seen no outside content and no picture, it is not a custom agen
 - With "Every time", everything that "runs" or "opens" above asks first, except stopping the share.
 - The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too, even without internet. Every link, message, email, call or Shortcut it wants to open asks with the whole address shown, then Face ID.
 - Weather for a place that you or Alfred name never asks, with either setting and in either column.
+- Changing or deleting a reminder or event shows the old and new values and needs a tap; a spoken yes does not count. For a repeating event only this one changes, unless you switch on the choice on the sheet. The iPhone cannot change or delete just one reminder of a series. It is read again just before acting.
 - A message, email or call in your own request, right after an answer built on other people's words, shows one sheet, without Face ID.
 - Calendar, reminder and memory text can carry other people's words. After reading it, messages, emails, calls, links and Shortcuts ask and then need Face ID. Looking up a contact alone does not do this to a message or a call.
 - Saving or deleting a memory or note is refused once the request has looked something up or has a picture. With a photo you gave him, web lookups and research are refused too.
