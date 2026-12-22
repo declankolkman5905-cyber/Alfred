@@ -49,8 +49,8 @@ enum ButlerCard {
     static let headCloseUp = UnitPoint(x: 0.4875, y: 0.392)
     static let closeUp: Double = 5.6
     /// How far in the close-up replaces the full figure, in one step: never both, never neither.
-    /// Any earlier and the lower edge of the close-up picture would show.
-    static let handOver = 0.92
+    /// Any earlier and the cut edges of the close-up picture would show: the lower one below 0.95, the sides below 0.98.
+    static let handOver = 0.98
 }
 
 /// When and from what the mode last changed.
@@ -60,6 +60,8 @@ struct CreatureMotion {
     var changedAt: Double
     /// How far the view had moved in on his face at the change, so an interruption never jumps.
     var zoomAtChange: Double
+    /// Where the view was heading for his head, if the change came while it was moving. Nil if it stood still.
+    var headAtChange: UnitPoint?
 
     /// A butler who has been in `phase` for a long time.
     init(settledIn phase: Assistant.Phase) {
@@ -79,9 +81,23 @@ struct CreatureMotion {
         zoomAtChange + (Self.target(phase) - zoomAtChange) * progress(at: time)
     }
 
+    /// While the view moves in or out, he keeps one pose.
+    func pose(in phase: Assistant.Phase) -> String { CreatureDrawing.pose(phase == .speaking ? from : phase) }
+
+    /// The pose that fades out. None once the view moves: two enlarged drawings would stand side by side.
+    var fadingPose: String? { from == .speaking || headAtChange != nil ? nil : CreatureDrawing.pose(from) }
+
+    /// The place of his head at full length. After an interrupted move it glides to the new pose's place.
+    func head(in phase: Assistant.Phase, at time: Double) -> UnitPoint {
+        let end = ButlerCard.head(in: pose(in: phase)), p = progress(at: time)
+        guard let start = headAtChange else { return end }
+        return UnitPoint(x: start.x + (end.x - start.x) * p, y: start.y + (end.y - start.y) * p)
+    }
+
     func changing(from old: Assistant.Phase, at time: Double) -> CreatureMotion {
         var m = CreatureMotion(settledIn: old)
         m.zoomAtChange = zoom(in: old, at: time)
+        if m.zoomAtChange > 0, m.zoomAtChange < 1 { m.headAtChange = head(in: old, at: time) }
         m.changedAt = time
         return m
     }
@@ -108,8 +124,7 @@ struct CreatureDrawing: View {
             let w = geo.size.width, h = geo.size.height
             let size = pow(ButlerCard.closeUp, zoom)
             let along = (size - 1) / (ButlerCard.closeUp - 1)
-            // While the view moves in or out, he keeps one pose.
-            let pose = Self.pose(phase == .speaking ? m.from : phase), head = ButlerCard.head(in: pose)
+            let pose = m.pose(in: phase), drawn = ButlerCard.head(in: pose), head = m.head(in: phase, at: time)
             let dx = (ButlerCard.headCloseUp.x - head.x) * w, dy = (ButlerCard.headCloseUp.y - head.y) * h
             ZStack {
                 ButlerArt.image("city").resizable()
@@ -123,9 +138,9 @@ struct CreatureDrawing: View {
                         .blendMode(.screen).opacity(change)
                 }
                 if zoom < ButlerCard.handOver {
-                    figure(now: pose, from: m.from, change: change, w: w, h: h)
-                        .scaleEffect(size, anchor: head)
-                        .offset(x: dx * along, y: dy * along)
+                    figure(now: pose, before: m.fadingPose ?? pose, change: change, w: w, h: h)
+                        .scaleEffect(size, anchor: drawn)
+                        .offset(x: (head.x - drawn.x) * w + dx * along, y: (head.y - drawn.y) * h + dy * along)
                 } else {
                     face(open: lips, w: w, h: h)
                         .scaleEffect(size / ButlerCard.closeUp, anchor: ButlerCard.headCloseUp)
@@ -153,7 +168,7 @@ struct CreatureDrawing: View {
 
     private static func dimming(_ phase: Assistant.Phase) -> Double { phase == .sleeping ? 0.32 : 0 }
 
-    private static func pose(_ phase: Assistant.Phase) -> String {
+    static func pose(_ phase: Assistant.Phase) -> String {
         switch phase {
         case .sleeping, .speaking: return "standby"
         case .listening: return "listening"
@@ -164,9 +179,8 @@ struct CreatureDrawing: View {
     }
 
     /// Full length. He breathes and sways a little; a new pose fades in over the old one.
-    private func figure(now: String, from old: Assistant.Phase, change: Double, w: CGFloat, h: CGFloat) -> some View {
+    private func figure(now: String, before: String, change: Double, w: CGFloat, h: CGFloat) -> some View {
         let fh = h * ButlerCard.figureHeight, fw = fh * ButlerCard.figureRatio
-        let before = old == .speaking ? now : Self.pose(old)
         let t = still ? 0 : time
         return ZStack {
             Ellipse().fill(Color.black.opacity(0.4)).frame(width: w * 0.27, height: h * 0.018)
