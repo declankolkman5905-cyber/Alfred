@@ -42,18 +42,20 @@ enum LLM {
     }
 
     /// Which services may answer the owner's own words: the rule in ModelChoice, with today's settings, keys and prices.
-    static func plan(_ words: String) -> ModelChoice.Plan {
-        let s = settings, home = s.provider
-        let keyed = ModelChoice.order.filter { Keychain.has("key." + $0.rawValue) }
-        let prices = keyed.isEmpty ? [:] : Spending.shared.snapshot().prices
-        let last = MemoryStore.shared.sessionTurns().last, freeOnly = s.freeOnly
-        return ModelChoice.plan(words, names: s.wakeList + [s.name], home: home, homeModels: s.modelList, others: s.useOtherServices, freeOnly: freeOnly,
-                                last: last.map { (service: $0.answeredBy, isPrivate: $0.staysPrivate) },
-                                usable: {
-                                    let key = Spending.modelKey($0, $1)
-                                    guard keyed.contains($0), let price = prices[key] else { return false }
-                                    return !freeOnly || SpendRules.paidRefusal(key, price) == nil
-                                })
+    static func plan(_ words: String, more: Bool = false) -> ModelChoice.Plan {
+        let last = MemoryStore.shared.sessionTurns().last
+        return ModelChoice.plan(words, names: settings.wakeList + [settings.name], facts: facts(), more: more,
+                                last: last.map { (service: $0.answeredBy, isPrivate: $0.staysPrivate) })
+    }
+    /// What decides who answers, as it is now. Reads the Keychain and the spending files, never a key itself.
+    static func facts() -> WhoAnswers.Facts {
+        let s = settings, spend = Spending.shared.snapshot()
+        let keys = Set(Provider.allCases.filter { Keychain.has("key." + $0.rawValue) })
+        let room = spend.status.flatMap { $0.circuitOpen ? nil : Double($0.capMicros) - Double($0.windowSpendMicros) - Double($0.reservedMicros) }
+        return WhoAnswers.Facts(home: s.provider, homeModels: s.modelList, others: s.useOtherServices, freeOnly: s.freeOnly,
+                                claudeOn: s.claudeForHard, localOn: s.localForEveryday, localModel: s.localModel.trimmingCharacters(in: .whitespaces),
+                                localAddress: ServerAddress.problem(s.baseURL, keyed: keys.contains(.custom)) == nil, localRests: LocalBrain.rests,
+                                keys: keys, prices: spend.prices, full: WhoAnswers.full(spend.prices, room: room))
     }
 
     /// The company that gets what a tool reads; for the approval sheets.
@@ -253,18 +255,10 @@ enum LLM {
         var headers: [String: String] = [:]
         if !key.isEmpty { headers["Authorization"] = "Bearer " + key }
         if p == .openrouter { headers["X-Title"] = "Alfred" }
-        guard let endpoint = URL(string: base + "/chat/completions"),
-              let scheme = endpoint.scheme?.lowercased(),
-              let host = endpoint.host, !host.isEmpty,
-              ["https", "http"].contains(scheme),
-              endpoint.user == nil, endpoint.password == nil else {
-            throw JarvisError(message: "The custom server address must be a valid HTTP or HTTPS URL without embedded credentials.")
-        }
-        // Local, keyless Ollama servers may use HTTP. Never transmit a bearer/API key over cleartext.
-        if !key.isEmpty && scheme != "https" {
-            throw JarvisError(message: "A custom server that uses an API key must use HTTPS.")
-        }
-        let ticket = try Spending.shared.begin(model: Spending.modelKey(p, model), inputTokens: try Spending.inputTokens(body, provider: p))
+        // Keyless servers on the owner's own network may use HTTP. Never transmit a bearer/API key over cleartext.
+        if let problem = ServerAddress.problem(base, keyed: !key.isEmpty) { throw JarvisError(message: problem) }
+        let ticket = try Spending.shared.begin(model: Spending.modelKey(p, model), inputTokens: try Spending.inputTokens(body, provider: p),
+                                               outputCap: c.stop.kind == .local ? LocalBrain.outputCap : nil)
         body[p == .openai ? "max_completion_tokens" : "max_tokens"] = NSNumber(value: ticket.maxOutputTokens)
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
@@ -433,7 +427,7 @@ enum Agent {
                     allowed: Set<String>? = nil, maxSteps: Int = 8, useHistory: Bool = true,
                     photoInView: Bool = false, untrustedSystemContext: Bool = false,
                     session: ToolSession? = nil, preface: String = "", route given: [ModelChoice.Stop]? = nil,
-                    model: (Conversation) async throws -> LLMReply = LLM.call) async throws -> AgentOutcome {
+                    model: @escaping (Conversation) async throws -> LLMReply = LLM.call) async throws -> AgentOutcome {
         let s = Settings.shared
         let started = Date()
         let requestSession = session ?? ToolSession()
@@ -448,7 +442,9 @@ enum Agent {
         if let given { route = given }
         else if LLM.current != nil || requestSession.background || requestSession.agent { route = [LLM.homeStop] }
         else {
-            switch LLM.plan(request) {
+            // The small local AI gets the owner's words only, so it is not asked when something goes along with them.
+            let more = forced != nil || photoInView || !preface.isEmpty || !extraSystem.isEmpty || s.screenMode == "always" || (s.screenMode != "never" && ScreenGrab.wanted(request))
+            switch LLM.plan(request, more: more) {
             case .go(let stops): route = stops
             case .say(let line): return AgentOutcome(text: line, actions: [])
             }
@@ -458,6 +454,7 @@ enum Agent {
         /// An earlier answer that may repeat saved memories went along.
         var sentMemories = false
         var failed: [(service: Provider, why: String)] = []
+        var firstError: JarvisError?
         /// A private exchange went along.
         var sentPrivate = false
         /// What the service at `at` may use.
@@ -465,7 +462,8 @@ enum Agent {
             Tools.specs.filter { (allowed?.contains($0.name) ?? true) && ModelChoice.offers($0.name, to: route[at].kind) }
         }
         var specs = offered()
-        let mayLook = specs.contains { $0.name == "look_at_screen" }
+        // Of any service on the way: the first may be the small local AI, which can't.
+        let mayLook = (allowed?.contains("look_at_screen") ?? true) && route.contains { ModelChoice.offers("look_at_screen", to: $0.kind) }
         // An old screenshot is only attached when the words ask for a screenshot.
         let shotAge: TimeInterval? = ActionGate.namesScreenshot(request) ? nil : 600
         /// Said before the answer when it comes from something else than the live screen.
@@ -526,6 +524,10 @@ enum Agent {
             let stop = route[at]
             specs = offered()
             env.allowedTools = Set(specs.map { $0.name })
+            if stop.kind == .local {
+                (sentPrivate, sentMemories) = (false, false)
+                return LocalBrain.conversation(request, stop: stop, earlier: useHistory && !locked ? MemoryStore.shared.sessionTurns() : [])
+            }
             let c = Conversation(system: await systemPrompt(
                 request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext && ModelChoice.getsMemories(stop.kind),
                 session: requestSession, mayLook: mayLook, stop: stop
@@ -575,17 +577,18 @@ enum Agent {
         while c.steps < maxSteps && Date().timeIntervalSince(started) < 120 {
             try Task.checkCancellation()
             let r: LLMReply
-            do { r = try await model(c) } catch let e as JarvisError {
+            do { r = try await LocalBrain.call(c, model) } catch let e as JarvisError {
                 // Another service only when this one failed before anything was done, and never with a picture.
-                guard let why = e.why, c.steps == 0, image == nil else {
+                guard let why = e.why ?? (e.overLimit && at + 1 < route.count ? "is over your spending limit" : nil), c.steps == 0, image == nil else {
                     if used.isEmpty { throw e }
                     // What was done stays done and is remembered, so asking again doesn't do it twice.
                     final = "I only got part of the way; what I had already done stays done. " + e.message
                     break
                 }
-                failed.append((service: c.stop.service, why: why))
+                // The small local AI fails without a word.
+                if c.stop.kind != .local { failed.append((service: c.stop.service, why: why)); firstError = firstError ?? e }
                 guard at + 1 < route.count else {
-                    throw failed.count == 1 ? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + ".")
+                    throw failed.count <= 1 ? firstError ?? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + ".")
                 }
                 at += 1
                 c = await build()

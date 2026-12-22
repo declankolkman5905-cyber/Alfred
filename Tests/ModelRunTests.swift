@@ -448,7 +448,7 @@ final class ModelRunTests: XCTestCase {
 
     func testQuestionsThatNeedWorkingOutGetMoreTime() {
         func kind(_ w: String, _ home: Provider = .gemini, _ models: [String] = ["a"]) -> ModelChoice.Kind? {
-            guard case .go(let stops) = ModelChoice.plan(w, names: ["alfred"], home: home, homeModels: models, others: true, last: nil, usable: { _, _ in false }) else { return nil }
+            guard case .go(let stops) = ModelChoice.plan(w, names: ["alfred"], facts: WhoAnswers.Facts(home: home, homeModels: models, claudeOn: true), last: nil) else { return nil }
             XCTAssertEqual(stops.count, 1, w)   // no second round with the same models
             XCTAssertEqual(stops[0].models, models, w)
             return stops[0].kind

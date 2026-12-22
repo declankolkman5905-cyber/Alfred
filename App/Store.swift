@@ -96,6 +96,11 @@ final class Settings: ObservableObject {
     @Published var model: String { didSet { Self.d.set(model, forKey: "model") } }
     /// Whether other AI services with a key and a price may answer too.
     @Published var useOtherServices: Bool { didSet { Self.d.set(useOtherServices, forKey: "useOtherServices") } }
+    /// Whether Claude's stronger model gets the hard questions. Off until the owner switches it on: a saved key is not enough.
+    @Published var claudeForHard: Bool { didSet { Self.d.set(claudeForHard, forKey: "claudeForHard") } }
+    /// Whether a small AI on the owner's own computer (at `baseURL`) answers everyday talk, and its model.
+    @Published var localForEveryday: Bool { didSet { Self.d.set(localForEveryday, forKey: "localForEveryday") } }
+    @Published var localModel: String { didSet { Self.d.set(localModel, forKey: "localModel") } }
     /// Only services that cost nothing may be called. On until the owner switches it off.
     @Published var freeOnly: Bool { didSet { Self.d.set(freeOnly, forKey: "freeOnly") } }
     /// The same switch for the spend meter, which runs off the main thread.
@@ -144,6 +149,9 @@ final class Settings: ObservableObject {
         providerRaw = d.string(forKey: "provider") ?? "gemini"
         model = d.string(forKey: "model") ?? ""
         useOtherServices = d.object(forKey: "useOtherServices") as? Bool ?? true
+        claudeForHard = d.object(forKey: "claudeForHard") as? Bool ?? false
+        localForEveryday = d.object(forKey: "localForEveryday") as? Bool ?? false
+        localModel = d.string(forKey: "localModel") ?? ""
         freeOnly = Self.freeOnlyNow
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."

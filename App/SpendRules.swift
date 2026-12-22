@@ -67,6 +67,7 @@ enum SpendRules {
         var message: String
         /// Another model in the list may still be tried.
         var tryNextModel = false
+        var overLimit = false
     }
 
     static let noPriceSentence = "I need this model's prices first: Settings, Spending."
@@ -84,7 +85,7 @@ enum SpendRules {
         case .refused(let reason) where reason == "agent_slots_exhausted" || reason == "context_tokens_exhausted":
             return Refusal(message: "Too many cloud calls are running at once. Ask me again in a moment.")
         case .refused:
-            return Refusal(message: "I've reached the spending limit for now. Calls resume as older spending leaves the window.")
+            return Refusal(message: "I've reached the spending limit for now. Calls resume as older spending leaves the window.", overLimit: true)
         case .ledgerUnwritable:
             return Refusal(message: ledgerUnwritableSentence)
         case .corruptLedger, .ledger, .unknownTicket:

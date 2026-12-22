@@ -8,9 +8,16 @@ final class ModelChoiceTests: XCTestCase {
     private let models = ["gemini-flash-latest", "gemini-3.8-flash"]
 
     private func plan(_ words: String, home: Provider = .gemini, others: Bool = true, last: (Provider, Bool)? = nil,
-                      freeOnly: Bool = false, priced: Set<String> = ["claude-haiku-5-5", "claude-sonnet-5-6"]) -> ModelChoice.Plan {
-        ModelChoice.plan(words, names: ["alfred"], home: home, homeModels: home == .gemini ? models : home.models, others: others, freeOnly: freeOnly,
-                         last: last.map { (service: $0.0, isPrivate: $0.1) }, usable: { priced.contains($1) })
+                      freeOnly: Bool = false, claudeOn: Bool = true, priced: Set<String> = ["claude-haiku-5-5", "claude-sonnet-5-6"]) -> ModelChoice.Plan {
+        var f = WhoAnswers.Facts(home: home, homeModels: home == .gemini ? models : home.models, others: others, freeOnly: freeOnly, claudeOn: claudeOn, keys: Set(Provider.allCases))
+        // Gemini is free, the others charge.
+        for m in models { f.prices["gemini:" + m] = ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0) }
+        for p in [Provider.anthropic, .openai, .openrouter] {
+            for m in priced where m.hasPrefix("claude") == (p == .anthropic) {
+                f.prices[Spending.modelKey(p, m)] = m.contains("sonnet") ? ModelPrice(inputMicrosPerMillion: 3, outputMicrosPerMillion: 15) : ModelPrice(inputMicrosPerMillion: 1, outputMicrosPerMillion: 5)
+            }
+        }
+        return ModelChoice.plan(words, names: ["alfred"], facts: f, last: last.map { (service: $0.0, isPrivate: $0.1) })
     }
     private func said(_ p: ModelChoice.Plan) -> String? { if case .say(let s) = p { return s } else { return nil } }
 
@@ -57,7 +64,9 @@ final class ModelChoiceTests: XCTestCase {
     }
 
     func testAnotherServiceNeedsAKeyAndAPrice() {
-        XCTAssertEqual(plan("Hello"), .go([Stop(service: .gemini, models: models), Stop(service: .anthropic, models: ["claude-haiku-5-5"], kind: .fallback)]))
+        XCTAssertEqual(plan("Hello"), .go([Stop(service: .gemini, models: models)]), "Claude costs more, so it doesn't step in")
+        XCTAssertEqual(plan("Ask Claude about tea", claudeOn: false),
+                       .go([Stop(service: .anthropic, models: ["claude-haiku-5-5"], kind: .named), Stop(service: .gemini, models: models, kind: .fallback)]), "named by the owner")
         XCTAssertTrue(said(plan("Ask Claude about tea", priced: []))?.contains("key and its price") == true)
         XCTAssertTrue(said(plan("Second opinion", priced: []))?.contains("no other AI service") == true)
     }
@@ -76,10 +85,10 @@ final class ModelChoiceTests: XCTestCase {
 
     func testAHardQuestionGoesToClaudeOnlyWithThePriceOfThatModel() {
         XCTAssertEqual(plan("Think hard about it"), .go([Stop(service: .anthropic, models: ["claude-sonnet-5-6"], kind: .hard), Stop(service: .gemini, models: models, kind: .fallback)]))
-        XCTAssertEqual(plan("Think hard about it", priced: ["claude-haiku-5-5"]),
-                       .go([Stop(service: .gemini, models: models, kind: .hard), Stop(service: .anthropic, models: ["claude-haiku-5-5"], kind: .fallback)]))
+        XCTAssertEqual(plan("Think hard about it", priced: ["claude-haiku-5-5"]), .go([Stop(service: .gemini, models: models, kind: .hard)]))
+        XCTAssertEqual(plan("Think hard about it", claudeOn: false), .go([Stop(service: .gemini, models: models, kind: .hard)]), "a key and a price are not enough")
         XCTAssertEqual(plan("Think hard about it", home: .anthropic, priced: ["claude-sonnet-5-6"]),
-                       .go([Stop(service: .anthropic, models: ["claude-sonnet-5-6"], kind: .hard), Stop(service: .anthropic, models: Provider.anthropic.models)]))
+                       .go([Stop(service: .anthropic, models: ["claude-sonnet-5-6"], kind: .hard), Stop(service: .gemini, models: [models[0]], kind: .fallback)]), "the everyday model has no price here")
     }
 
     func testTheOwnerCanNameAServiceAtTheStart() {
@@ -119,8 +128,8 @@ final class ModelChoiceTests: XCTestCase {
     }
 
     func testAPrivateExchangeStaysWithTheServiceThatAnsweredIt() {
-        for kind in [ModelChoice.Kind.everyday, .hard, .named, .opinion, .fallback] {
-            XCTAssertTrue(ModelChoice.mayGo(own: true, isPrivate: true, isLast: false, to: kind))
+        for kind in [ModelChoice.Kind.everyday, .hard, .named, .opinion, .fallback, .local] {
+            XCTAssertEqual(ModelChoice.mayGo(own: true, isPrivate: true, isLast: false, to: kind), kind != .local)
             XCTAssertFalse(ModelChoice.mayGo(own: false, isPrivate: true, isLast: true, to: kind))
         }
         XCTAssertTrue(ModelChoice.mayGo(own: false, isPrivate: false, isLast: false, to: .named))

@@ -993,7 +993,7 @@ final class Assistant: ObservableObject {
         var lines: [String] = []
         lines.append(settings.apiKey.isEmpty && settings.provider != .custom ? "❌ No API key saved" : "✅ API key saved")
         if case .go(let stops) = LLM.plan("") {
-            for stop in stops.dropFirst() { lines.append("✅ \(stop.service.short) can step in (\(stop.models.first ?? "?"))") }
+            for stop in stops.dropFirst() { lines.append("✅ \(stop.short) can step in (\(stop.models.first ?? "?"))") }
         }
         do {
             let r = try await LLM.quick("Reply with exactly one word: Online")
