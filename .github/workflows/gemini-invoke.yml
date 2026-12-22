@@ -123,4 +123,4 @@ jobs:
                 "core": []
               }
             }
-          prompt: '/gemini-invoke'
+          prompt: '/alfred-gemini-invoke'
