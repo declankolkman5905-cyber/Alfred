@@ -1,6 +1,7 @@
 """SQLite-backed conversation history and explicitly saved user memories."""
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,16 @@ class MemoryStore:
                 """
                 CREATE INDEX IF NOT EXISTS idx_messages_shared_scope
                 ON messages (user_id, conversation_id, memory_scope, id)
+                """
+            )
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS provider_usage (
+                    provider TEXT NOT NULL CHECK (provider IN ('gemini', 'anthropic')),
+                    month_utc TEXT NOT NULL,
+                    request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+                    PRIMARY KEY (provider, month_utc)
+                )
                 """
             )
             await db.execute(
@@ -234,6 +245,62 @@ class MemoryStore:
                 ],
             )
             await db.commit()
+
+
+    async def reserve_provider_call(self, *, provider: str, monthly_limit: int) -> bool:
+        """Atomically reserve one cloud request inside the current UTC-month limit.
+
+        Failed provider calls still count because a timeout does not prove the upstream
+        service did not process or bill the request.
+        """
+        if provider not in {"gemini", "anthropic"}:
+            raise ValueError("Usage can only be reserved for gemini or anthropic.")
+        if monthly_limit < 0:
+            raise ValueError("Monthly request limit cannot be negative.")
+
+        month_utc = datetime.now(timezone.utc).strftime("%Y-%m")
+        async with self._connection() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                """
+                SELECT request_count FROM provider_usage
+                WHERE provider = ? AND month_utc = ?
+                """,
+                (provider, month_utc),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            current_count = row[0] if row is not None else 0
+            if current_count >= monthly_limit:
+                await db.rollback()
+                return False
+
+            await db.execute(
+                """
+                INSERT INTO provider_usage (provider, month_utc, request_count)
+                VALUES (?, ?, 1)
+                ON CONFLICT(provider, month_utc)
+                DO UPDATE SET request_count = request_count + 1
+                """,
+                (provider, month_utc),
+            )
+            await db.commit()
+        return True
+
+    async def get_provider_usage(self) -> dict[str, int]:
+        """Return this month's request counts without exposing provider credentials."""
+        month_utc = datetime.now(timezone.utc).strftime("%Y-%m")
+        async with self._connection() as db:
+            cursor = await db.execute(
+                """
+                SELECT provider, request_count FROM provider_usage
+                WHERE month_utc = ?
+                """,
+                (month_utc,),
+            )
+            rows = await cursor.fetchall()
+            await cursor.close()
+        return {"gemini": 0, "anthropic": 0, **dict(rows)}
 
     async def add_memory(
         self,
