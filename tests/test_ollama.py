@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -10,7 +12,7 @@ async def test_ollama_sends_system_history_and_current_message():
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["url"] = str(request.url)
-        captured["payload"] = __import__("json").loads(request.content)
+        captured["payload"] = json.loads(request.content)
         return httpx.Response(200, json={"message": {"content": "Hello from local ALFRED"}})
 
     client = httpx.AsyncClient(
