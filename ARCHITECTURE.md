@@ -41,7 +41,7 @@ ChatGPT/GPT-6 is currently an engineering and review partner in this development
 
 The first release uses SQLite conversation history. Memory has two explicit scopes:
 
-- **app**: only the authenticated client and its conversation are retrieved.
+- **app**: only turns belonging to the authenticated client, pseudonymous user, and conversation are retrieved.
 - **shared**: individual turns are visible across clients only when the writing request explicitly stores them with shared scope and the reading request also opts into shared scope using the same pseudonymous user ID and conversation ID. Other clients' app-private turns remain hidden. Existing history migrates as app-private.
 
 This is conversation continuity, not yet semantic long-term memory. User facts, summaries, embeddings, and retention controls are planned separately.
