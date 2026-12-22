@@ -108,11 +108,15 @@ enum LLM {
             throw JarvisError(message: "I don't have an API key yet. Open Alfred, go to Settings, and paste one in.")
         }
         let models = c.stop.models
-        var i = c.modelIndex
+        // Models resting after a limit are passed over, where another model may take this conversation on.
+        var queue = c.steps == 0 || service == .gemini
+            ? UsageToday.shared.queue(service, models, from: c.modelIndex, chosen: service == s.provider ? s.model : "")
+            : Array(c.modelIndex..<models.count)
         var gone = false
         var failed: JarvisError?
         var slow = false
-        while i < models.count {
+        while !queue.isEmpty {
+            let i = queue.removeFirst()
             let before = c.msgs.count
             do {
                 let r: LLMReply
@@ -126,15 +130,15 @@ enum LLM {
                 return r
             } catch let e as JarvisError {
                 c.msgs.removeLast(max(0, c.msgs.count - before))
-                if mayTryNext(e, steps: c.steps, service: service, slow: slow) && i + 1 < models.count {
+                if mayTryNext(e, steps: c.steps, service: service, slow: slow) && !queue.isEmpty {
                     slow = slow || e.why == Net.tooSlow
                     if e.gone { gone = true }
                     if failed == nil && e.why != nil { failed = e }
-                    i += 1; continue
+                    continue
                 }
                 // A later model that only lacks a price must not hide why the service failed.
-                if e.next && e.why == nil, let failed { throw failed }
-                throw e
+                let last = e.next && e.why == nil ? failed ?? e : e
+                throw UsageToday.shared.restated(last, service, models)
             }
         }
         throw JarvisError(message: "No AI model answered.")
@@ -211,8 +215,10 @@ enum LLM {
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
         do {
-            (status, data) = try await Net.postJSON("https://generativelanguage.googleapis.com/v1beta/models/\(urlEncode(model)):generateContent",
-                                                    headers: ["x-goog-api-key": key], body: body)
+            (status, data) = try await UsageToday.shared.counted(.gemini, model) {
+                try await Net.postJSON("https://generativelanguage.googleapis.com/v1beta/models/\(urlEncode(model)):generateContent",
+                                       headers: ["x-goog-api-key": key], body: body)
+            }
         } catch {
             Spending.shared.finish(ticket, usage: nil)
             throw error
@@ -269,7 +275,7 @@ enum LLM {
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
         do {
-            (status, data) = try await Net.postJSON(base + "/chat/completions", headers: headers, body: body)
+            (status, data) = try await UsageToday.shared.counted(p, model) { try await Net.postJSON(base + "/chat/completions", headers: headers, body: body) }
         } catch {
             Spending.shared.finish(ticket, usage: nil)
             throw error
@@ -310,8 +316,10 @@ enum LLM {
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
         do {
-            (status, data) = try await Net.postJSON("https://api.anthropic.com/v1/messages",
-                                                    headers: ["x-api-key": key, "anthropic-version": "2023-06-01"], body: body)
+            (status, data) = try await UsageToday.shared.counted(.anthropic, model) {
+                try await Net.postJSON("https://api.anthropic.com/v1/messages",
+                                       headers: ["x-api-key": key, "anthropic-version": "2023-06-01"], body: body)
+            }
         } catch {
             Spending.shared.finish(ticket, usage: nil)
             throw error
