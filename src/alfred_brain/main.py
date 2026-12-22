@@ -65,6 +65,7 @@ def build_user_message(message: str, saved_memories: list[dict[str, str]]) -> st
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    settings.validate_runtime()
     memory = MemoryStore(settings.database_path)
     providers: dict[str, ChatProvider] = {}
     try:
