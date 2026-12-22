@@ -24,4 +24,4 @@ Gemini is then allowed to create a separate feature branch, edit repository file
 - Gemini is instructed to work only in this ALFRED Brain repository and never modify the separate Jarvis or Alfred Ultron repositories.
 - Gemini changes remain subject to CI and human review. It cannot merge or deploy.
 
-The workflows are based on Google's `google-github-actions/run-gemini-cli` assistant examples.
+The workflows are based on Google's official assistant examples. They pin the patched `run-gemini-cli` Action to release commit `f77273f4c914e4bf38440cf36a0369cb64a37489` (v0.1.22) and pin the Gemini CLI package separately to stable version `0.74.1`. These are two different version numbers.
