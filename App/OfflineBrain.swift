@@ -28,9 +28,13 @@ enum OfflineParser {
 
     static func parse(_ words: String, now: Date = Date(), calendar: Calendar = .current, names: [String] = ["alfred", "jarvis", "ultron"]) -> OfflineIntent {
         let p = Parse(now: now, calendar: calendar)
-        let head = lead(words, names)
+        var head = lead(words, names)
+        // "Never mind, …" drops what was before, and "don't forget to remind me" asks for it: neither forbids.
+        for opening in ["^never ?mind\\b[,.]? *", "^(?:don'?t|do not|never) forget to (?=(?:remind|set|add|make|create|wake|start)\\b)"] {
+            head = lead(RX.replace(opening, head, with: ""), names)
+        }
         if head.isEmpty { return .unknown }
-        if matches("(?:don'?t|do not|never|no need to|i don'?t (?:want|need)) (?!let me forget\\b).*", head) != nil { return .nothing }
+        if matches("(?:don'?t|do not|never|no need to|i don'?t (?:want|need)) (?!(?:let me )?forget\\b).*", head) != nil { return .nothing }
         let one = p.single(head)
         for separator in [" and then ", " then ", " and also ", " and ", ", ", ". ", "; "] {
             var from = head.startIndex
@@ -57,6 +61,14 @@ enum OfflineParser {
     /// The captures of `pattern` over the whole of `text`, or nil.
     static func matches(_ pattern: String, _ text: String) -> [String]? {
         RX.first("^(?:\(pattern))$", text)
+    }
+
+    static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+    static let day = "(?:today|tonight|tomorrow|(?:on |next )?(?:\(weekdays.joined(separator: "|"))))"
+
+    /// A day on its own, as the reply to "When?".
+    static func isDay(_ words: String) -> Bool {
+        matches("(?:\(day)|next week)(?: (?:morning|afternoon|evening|night))?", lead(words, [])) != nil
     }
 
     // MARK: numbers
@@ -108,6 +120,7 @@ private struct Parse {
     func single(_ head: String) -> OfflineIntent {
         // What the owner dictates keeps its last words; everything else drops the courtesies.
         if let m = match("remember (?:that )?(.+)", head), match("(?:to|when|me|the time)\\b.*", m[1]) == nil {
+            if ["that", "this", "it"].contains(m[1].lowercased()) { return .ask("Remember what, master?", stem: "remember that") }
             return .tool("remember", ["fact": m[1]])
         }
         if let m = match("(?:text|message|send (?:a )?(?:text|message) to) (.+?)(?:,? (?:saying|that says|to say)\\b|:) *(.*)", head), let name = person(m[1]) {
@@ -129,6 +142,9 @@ private struct Parse {
         } else if let m = match("(?:(?:set|start)(?: me)? )?(?:a |an |another )?(.+?) timer(?: (?:for|called|named) (?:the )?(.+))?", t),
                   OfflineParser.seconds(m[1]) != nil || OfflineParser.seconds(plural(m[1])) != nil {
             (length, label) = (OfflineParser.seconds(m[1]) != nil ? m[1] : plural(m[1]), m[2])
+        }
+        if let length, match("\\d{1,5}", OfflineParser.digits(length)) != nil {
+            return .ask("Minutes or hours, master?", stem: "set a timer for \(length)")
         }
         if let length, let s = OfflineParser.seconds(length) {
             guard s % 60 == 0, s <= 604_800 else { return .say("On my own I time in whole minutes, up to a week, master.") }
@@ -159,6 +175,7 @@ private struct Parse {
         var phrase = m[1]
         if let f = match("for (.+)", phrase) { phrase = f[1] }
         // "for 7" and "at 7" mean the same here.
+        if match(OfflineParser.day, phrase) != nil { return .ask("For what time, master?", stem: "set an alarm for \(phrase)") }
         if match("(?:at|in|today|tomorrow|tonight|on)\\b.*", phrase) == nil { phrase = "at " + phrase }
         guard let due = when(phrase) else { return nil }
         return .tool("set_alarm", ["time": stamp(due)])
@@ -168,24 +185,52 @@ private struct Parse {
         guard let m = match("(?:remind me|(?:set|add|make|create)(?: me)? a reminder|don'?t let me forget)(?: (.+))?", t) else { return nil }
         let rest = m[1]
         let words = rest.split(separator: " ").map(String.init)
-        var due: Date?, about = rest
+        var due: Date?, about = rest, time = ""
         // The longest stretch at either end that is wholly a time.
         for i in words.indices where due == nil {
-            if let d = when(words[i...].joined(separator: " ")) { (due, about) = (d, words[..<i].joined(separator: " ")) }
+            let tail = words[i...].joined(separator: " ")
+            if let d = when(tail) { (due, about, time) = (d, words[..<i].joined(separator: " "), tail) }
         }
         for i in words.indices.reversed() where due == nil {
-            if let d = when(words[...i].joined(separator: " ")) { (due, about) = (d, words[(i + 1)...].joined(separator: " ")) }
+            let front = words[...i].joined(separator: " ")
+            if let d = when(front) { (due, about, time) = (d, words[(i + 1)...].joined(separator: " "), front) }
         }
-        about = RX.replace("^(?:(?:to|about|that|of|for)\\b *)+", about, with: "")
-        if ["", "it", "this", "that", "something"].contains(about.lowercased()) {
+        let task = { (s: String) in RX.replace("^(?:(?:to|about|that|of|for)\\b *)+", s, with: "") }
+        about = task(about)
+        if due != nil {
+            // A day said apart from the clock time belongs to it.
+            let day = "\(OfflineParser.day)(?: (?:morning|afternoon|evening|night))?"
+            var apart = ""
+            if let g = match("(\(day))(?: (.*))?", about) { (apart, about) = (g[1], task(g[2])) }
+            else if let g = match("(?:(.*) )?(\(day))", about) { (apart, about) = (g[2], g[1]) }
+            if !apart.isEmpty {
+                due = when("\(time) \(apart)")
+                if due == nil { return .ask("When shall I remind you, master?", stem: "remind me to \(about)") }
+            }
+        }
+        if ["", "at", "it", "this", "that", "something"].contains(about.lowercased()) {
             return .ask("Remind you of what, master?", stem: due == nil ? "remind me to" : "remind me \(rest)")
         }
         guard let due else { return .ask("When shall I remind you, master?", stem: "remind me \(rest)") }
+        // A date still in the words is one he hasn't understood: better no reminder than the wrong day.
+        if RX.first(Self.otherDate, OfflineParser.digits(about)) != nil {
+            return .say("I can't place that date on my own, master. Say today, tomorrow or a weekday, with the time.")
+        }
         return .tool("create_reminder", ["title": about, "due": stamp(due)])
     }
 
+    private static var otherDate: String {
+        let month = "(?:\(months.joined(separator: "|")))"
+        let nth = "(?:\\d{1,2}(?:st|nd|rd|th)?|first|second|third|(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf)th)"
+        let words = ["today", "tonight", "tomorrow", "day after", "(?:next|this) (?:week|weekend|month|year|morning|afternoon|evening)",
+                     "in \\d+ (?:days?|weeks?|months?|years?)", "on the \(nth)", "\(month) (?:the )?\(nth)", "\(nth) (?:of )?\(month)"]
+        return "\\b(?:\((words + OfflineParser.weekdays).joined(separator: "|")))\\b"
+    }
+
+    /// Always a Gregorian year, as Tools.parseWhen reads it, whatever calendar the iPhone shows.
     private func stamp(_ d: Date) -> String {
         let f = formatter("yyyy-MM-dd'T'HH:mm")
+        f.calendar = Calendar(identifier: .gregorian); f.timeZone = calendar.timeZone
         return f.string(from: d)
     }
 
@@ -196,15 +241,13 @@ private struct Parse {
         return f
     }
 
-    private static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-
     /// A moment still to come, or nil unless the whole phrase names one. With morning or afternoon unsaid,
     /// it is the next such hour; on a later day, the first.
     private func when(_ phrase: String) -> Date? {
         var t = OfflineParser.digits(phrase)
         t = RX.replace("\\b([ap])\\.m\\b\\.?", t, with: "$1m")
         if let m = match("in (.+?)(?:'? time)?", t) { return OfflineParser.seconds(m[1]).map { now.addingTimeInterval(Double($0)) } }
-        let day = "(today|tonight|tomorrow|(?:on |next )?(?:\(Self.weekdays.joined(separator: "|"))))"
+        let day = "(today|tonight|tomorrow|(?:on |next )?(?:\(OfflineParser.weekdays.joined(separator: "|"))))"
         let part = "(morning|afternoon|evening|night)"
         let clock = "((?:half|quarter|\\d{1,2}(?: minutes?)?) (?:past|to|after) \\d{1,2}|noon|midday|midnight|\\d{1,2}(?:[:. ]\\d{2})?)(?: o'?clock)?(?: ?(am|pm))?"
         guard let m = match("(?:\(day) ?)?(?:\(part) ?)?(?:at (?:a )?\(clock))(?: ?\(day))?(?: (?:in the |at )?\(part))?", t) else { return nil }
@@ -249,7 +292,7 @@ private struct Parse {
         case "today", "tonight": return coming([0])
         case "tomorrow": return coming([1])
         default:
-            guard let wanted = Self.weekdays.firstIndex(of: dayWord) else { return nil }
+            guard let wanted = OfflineParser.weekdays.firstIndex(of: dayWord) else { return nil }
             let ahead = (wanted + 1 - calendar.component(.weekday, from: now) + 7) % 7
             return coming([ahead, ahead + 7])
         }
@@ -261,7 +304,9 @@ private struct Parse {
         let not: Set<String> = ["me", "a", "an", "the", "it", "this", "that", "them", "and", "or", "at", "on", "in", "off", "back", "again",
                                 "i", "i'm", "you", "to", "for", "later", "tomorrow", "tonight", "today"]
         guard (1...3).contains(words.count), words.allSatisfy({ !not.contains(String($0)) }) else { return nil }
-        return raw
+        // "Call my mum" means the contact "Mum".
+        let name = RX.replace("^my\\b *", raw, with: "")
+        return name.isEmpty ? nil : name
     }
 
     private func phone(_ t: String) -> OfflineIntent? {

@@ -275,4 +275,140 @@ import XCTest
         XCTAssertEqual(OfflineBrain.onlyLater(list, today: "Dec 22, 2026"), "- Dec 23, 2026 at 9:00 AM to 10:00 AM: Dentist")
         XCTAssertEqual(OfflineBrain.onlyLater("I can't access that.", today: "Dec 22, 2026"), "I can't access that.")
     }
+
+    func testADayApartFromTheTimeIsNotLost() {
+        let table = [("remind me tomorrow to call mum at 5", remind("call mum", "2026-12-23T05:00")),
+                     ("remind me on friday to pay the rent at 10", remind("pay the rent", "2026-12-25T10:00")),
+                     ("remind me at 5 to call mum tomorrow", remind("call mum", "2026-12-23T05:00")),
+                     ("remind me to call mum today at 2", .ask("When shall I remind you, master?", stem: "remind me to call mum"))]
+        for (words, want) in table { XCTAssertEqual(read(words), want, words) }
+        let cannot = OfflineIntent.say("I can't place that date on my own, master. Say today, tomorrow or a weekday, with the time.")
+        for words in ["remind me to pay the rent next week at 9", "remind me to call mum on 25 december at 9",
+                      "remind me to call mum on January 3 at 5 pm", "remind me to call mum the day after tomorrow at 5",
+                      "remind me to call mum next week at 5"] {
+            XCTAssertEqual(read(words), cannot, words)
+        }
+    }
+
+    func testDontForgetAndNeverMindDoNotForbid() {
+        XCTAssertEqual(read("don't forget to remind me to call mum at 5"), remind("call mum", "2026-12-22T17:00"))
+        XCTAssertEqual(read("don't forget to set an alarm for 7 am"), alarm("2026-12-23T07:00"))
+        XCTAssertEqual(read("never mind, set a timer for 5 minutes"), timer(5))
+        XCTAssertEqual(read("don't forget that I'm allergic to nuts"), .unknown)
+        XCTAssertEqual(read("don't forget to call mum"), .unknown)
+    }
+
+    func testMyIsNoPartOfAName() {
+        XCTAssertEqual(read("call my mum"), call("mum"))
+        XCTAssertEqual(read("ring my dad"), call("dad"))
+    }
+
+    func testBareWordsAreNoMemoryAndNoLength() {
+        for words in ["remember that", "remember this", "remember it"] {
+            XCTAssertEqual(read(words), .ask("Remember what, master?", stem: "remember that"), words)
+        }
+        XCTAssertEqual(read("set a timer for 5"), .ask("Minutes or hours, master?", stem: "set a timer for 5"))
+    }
+
+    func testDatesAreWrittenInGregorianYears() {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = TimeZone(identifier: "UTC")!
+        XCTAssertEqual(OfflineParser.parse("remind me to stretch at 5", now: now, calendar: buddhist), remind("stretch", "2026-12-22T17:00"))
+    }
+
+    func testBackingOutMakesNothing() async {
+        await offline {
+            for words in ["forget it", "leave it", "cancel that"] {
+                _ = await self.answer("remind me at 5")
+                let said = await self.answer(words)
+                XCTAssertEqual(said, "Very good, master.", words)
+            }
+        }
+    }
+
+    func testEveryWayOfSayingYesKeepsTheQuestion() async {
+        let kept = KeptQuestions.shared
+        await offline {
+            for yes in ["sure", "yeah", "ok", "keep that"] {
+                _ = await self.answer("who won the match")
+                _ = await self.answer(yes)
+                XCTAssertEqual(kept.items.map(\.text), ["who won the match"], yes)
+                kept.remove(Set(kept.items.map(\.id)))
+            }
+            let bare = await self.answer("sure")
+            XCTAssertEqual(bare, "Very good, master.")
+        }
+    }
+
+    func testHisQuestionsCanBeAnsweredInSteps() async {
+        let brain = OfflineBrain.shared, mode = Settings.shared.approvalMode
+        Settings.shared.approvalMode = "smart"
+        func turn(_ words: String) async -> AgentOutcome {
+            if let line = brain.answerOffer(words) { return AgentOutcome(text: line, actions: []) }
+            return await brain.handle(words, problem: nil)
+        }
+        for (first, then, want) in [("remind me", "buy milk", "When shall I remind you, master?"),
+                                    ("remind me", "call mum", "When shall I remind you, master?"),
+                                    ("text", "mum", "What shall it say, master?"),
+                                    ("set a timer", "ten", "Minutes or hours, master?"),
+                                    ("remind me to call mum", "tomorrow", "When shall I remind you, master?"),
+                                    ("set an alarm", "tomorrow", "For what time, master?")] {
+            _ = await turn(first)
+            let out = await turn(then)
+            XCTAssertEqual(out.text, want, then)
+            XCTAssertEqual(out.actions.count, 0, then)
+            _ = brain.answerOffer("no")
+        }
+        Settings.shared.approvalMode = mode
+    }
+
+    func testAMessageMayBeginWithDont() async {
+        let brain = OfflineBrain.shared, mode = Settings.shared.approvalMode
+        Settings.shared.approvalMode = "smart"
+        _ = brain.answerOffer("text 07700 900123")
+        _ = await brain.handle("text 07700 900123", problem: nil)
+        XCTAssertNil(brain.answerOffer("don't wait up"))
+        let out = await brain.handle("don't wait up", problem: nil)
+        XCTAssertEqual(out.text, "Your message is ready, master. You press Send.")
+        XCTAssertEqual(out.actions.count, 1)
+        Settings.shared.approvalMode = mode
+    }
+
+    func testSheetsReadOnThePhoneNameNoCompany() async {
+        let mode = Settings.shared.approvalMode
+        Settings.shared.approvalMode = "always"
+        await offline {
+            for words in ["how much battery", "call mum", "read my reminders", "what's on today"] {
+                let turn = Task { await self.answer(words) }
+                for _ in 0..<200 where Assistant.shared.consentPrompt == nil { try? await Task.sleep(nanoseconds: 5_000_000) }
+                let message = Assistant.shared.consentPrompt?.message ?? ""
+                XCTAssertTrue(message.contains("on this iPhone"), "\(words): \(message)")
+                Assistant.shared.resolveConsent(false)
+                _ = await turn.value
+            }
+        }
+        Settings.shared.approvalMode = mode
+    }
+
+    func testAShortcutAlarmSaysItsTime() async {
+        let mode = Settings.shared.approvalMode, helpers = Settings.shared.helpers
+        Settings.shared.approvalMode = "smart"
+        Settings.shared.helpers = [Helper(name: "Set alarm", about: "")]
+        let out = await OfflineBrain.shared.handle("wake me at 7 pm", problem: nil)
+        XCTAssertTrue(out.text.contains("7:00"), out.text)
+        Settings.shared.helpers = helpers
+        Settings.shared.approvalMode = mode
+    }
+
+    func testAKeptQuestionStaysUntilAServiceAnswers() async throws {
+        let brain = OfflineBrain.shared, kept = KeptQuestions.shared, was = OfflineBrain.shared.offline
+        XCTAssertTrue(kept.add("who won"))
+        brain.offline = { true }
+        _ = try await brain.turn("who won", photo: false) { AgentOutcome(text: "", actions: []) }
+        XCTAssertEqual(kept.items.map(\.text), ["who won"])
+        brain.offline = { false }
+        _ = try await brain.turn("who won", photo: false) { AgentOutcome(text: "City.", actions: [], service: .gemini) }
+        XCTAssertEqual(kept.items, [])
+        brain.offline = was
+    }
 }

@@ -20,9 +20,9 @@ import SwiftUI
         let fresh = { (at: Date) in Date().timeIntervalSince(at) < 120 }
         following = asked.flatMap { fresh($0.at) ? $0.stem : nil }
         asked = nil
-        let plain = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let plain = Self.plain(text)
         // "Stop" and "cancel" go on to do what they always do.
-        let no = ["no", "no thank you", "don't", "do not"].contains(plain)
+        let no = ["no", "no thank you", "don't", "do not", "forget it", "forget that", "leave it", "cancel that", "cancel it", "nothing"].contains(plain)
         guard let o = offered else {
             guard no, following != nil else { return nil }
             following = nil
@@ -30,18 +30,28 @@ import SwiftUI
         }
         offered = nil
         guard fresh(o.at) else { return nil }
-        if Assistant.spokenAnswer(text) == true || ["keep it", "yes keep it", "please keep it"].contains(plain) {
+        if Assistant.spokenAnswer(text) == true || Self.agreed.contains(plain) {
             return KeptQuestions.shared.add(o.question) ? "Kept, master. You'll find it under Memory."
                 : "I already keep ten questions, master. Delete one under Memory first."
         }
         return no ? "Very good, master." : nil
     }
 
+    private static let agreed = ["yes", "yes please", "sure", "yeah", "yep", "ok", "okay", "keep it", "keep that", "yes keep it", "please keep it"]
+    private static func plain(_ text: String) -> String {
+        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    }
+
     /// `ai` answers as ever while there is internet and a usable service.
     func turn(_ text: String, photo: Bool, ai: () async throws -> AgentOutcome) async throws -> AgentOutcome {
         var problem: String?
         if !offline() {
-            do { return try await ai() }
+            do {
+                let out = try await ai()
+                // A kept question leaves the list only once a service has answered it.
+                if out.service != nil { KeptQuestions.shared.answered(text) }
+                return out
+            }
             // Agent.run only throws before any tool has run, so nothing is done twice.
             catch let e as JarvisError where Self.aiIsOut(e) { problem = e.message }
         }
@@ -58,17 +68,28 @@ import SwiftUI
         let names = Settings.shared.wakeList + [Settings.shared.name.lowercased()]
         func read(_ s: String) -> OfflineIntent { OfflineParser.parse(s, names: names) }
         let alone = read(text)
-        if let stem = following, alone != .nothing {
-            // The answer to what he asked back completes the sentence.
-            for whole in ["\(stem) \(text)", "\(stem) at \(text)"] {
-                let joined = read(whole)
-                switch joined {
-                case .unknown, .ask, .two, .nothing: continue
-                default: return (joined, whole)
-                }
+        guard let stem = following else { return (alone, text) }
+        // What he was asked to write is taken as it comes, "don't wait up" too.
+        if stem.hasPrefix("text "), stem.hasSuffix(" saying") {
+            return (.contact(.text, name: String(stem.dropFirst(5).dropLast(7)), body: text), "\(stem) \(text)")
+        }
+        if alone == .nothing { return (alone, text) }
+        func question(_ what: OfflineIntent) -> String? {
+            if case .ask(let q, _) = what { return q }
+            return nil
+        }
+        // The answer to what he asked back completes the sentence, or brings it a step nearer.
+        var nearer: (OfflineIntent, String)?
+        for whole in ["\(stem) \(text)", "\(stem) at \(text)"] {
+            let joined = read(whole)
+            switch joined {
+            case .unknown, .two, .nothing: continue
+            case .ask(let next, _):
+                if nearer == nil, next != question(read(stem)) || OfflineParser.isDay(text) { nearer = (joined, whole) }
+            default: return (joined, whole)
             }
         }
-        return (alone, text)
+        return nearer ?? (alone, text)
     }
 
     func handle(_ text: String, problem: String?) async -> AgentOutcome {
@@ -76,6 +97,8 @@ import SwiftUI
         func say(_ line: String) -> AgentOutcome { AgentOutcome(text: line, actions: []) }
         switch what {
         case .unknown:
+            // A bare "yes" or "ok" is no question worth keeping.
+            if Self.agreed.contains(Self.plain(text)) { return say("Very good, master.") }
             offered = (text, Date())
             return say(problem.map { $0 + " " + Self.cannotNow } ?? Self.cannot)
         case .say(let line): return say(line)
@@ -111,7 +134,7 @@ import SwiftUI
         case .tool(let name, let args):
             let env = env(words)
             let line = await Tools.run(name, args, env: env)
-            return await finish(env, line)
+            return await finish(env, line, at: args["time"])
         case .contact(let way, let name, let body):
             return await reach(way, name, body, env(words))
         }
@@ -121,6 +144,7 @@ import SwiftUI
     private func env(_ words: String) -> ToolEnv {
         let session = ToolSession()
         session.locked = DeviceLock.isLocked
+        session.onPhone = true
         if MemoryStore.shared.sessionTurns().last?.carriesOthersWords == true {
             session.followsOutside = true
             session.outsideInHistory = true
@@ -129,7 +153,7 @@ import SwiftUI
     }
 
     /// A queued phone action is stamped by the same policy as the AI's, and Alfred's own line replaces the model's note.
-    private func finish(_ env: ToolEnv, _ line: String) async -> AgentOutcome {
+    private func finish(_ env: ToolEnv, _ line: String, at: String? = nil) async -> AgentOutcome {
         guard let action = env.actions.first else {
             // These two refusals are worded for the model, not for the owner.
             let contact = ["call", "send_message"].contains(env.tool) && ["bad_input", "not_asked"].contains(env.failureCode ?? "")
@@ -140,7 +164,11 @@ import SwiftUI
         switch action.tool {
         case "send_message": said = "Your message is ready, master. You press Send."
         case "call": said = "I have the call ready, master."
-        case "set_timer", "set_alarm": said = "Your shortcut will see to it, master."
+        case "set_timer": said = "Your shortcut will see to it, master."
+        // He may have chosen between morning and evening, so he says which.
+        case "set_alarm":
+            let time = at.flatMap { Tools.parseWhen($0)?.0.formatted(date: .omitted, time: .shortened) }
+            said = "Your shortcut will set it\(time.map { " for " + $0 } ?? ""), master."
         default: said = "Very good, master."
         }
         return AgentOutcome(text: said, actions: env.actions.map { ConsentPolicy.stamp($0, facts, mode: Settings.shared.approvalMode) })
@@ -303,6 +331,7 @@ final class KeptQuestions: ObservableObject {
         Files.write(Self.file, items)
         return true
     }
+    func answered(_ text: String) { remove(Set(items.filter { $0.text == text }.map(\.id))) }
     func remove(_ gone: Set<UUID>) {
         items.removeAll { gone.contains($0.id) }
         Files.write(Self.file, items)
@@ -318,7 +347,6 @@ struct KeptQuestionsSection: View {
             Section("Kept for later") {
                 ForEach(kept.items) { q in
                     Button {
-                        kept.remove([q.id])
                         Assistant.shared.ask(q.text, speak: true)
                     } label: {
                         Text(q.text).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
