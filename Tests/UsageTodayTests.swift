@@ -122,8 +122,11 @@ final class UsageTodayTests: XCTestCase {
     func testSkippingAddsNoPaidStep() async {
         let u = store()
         func route() -> ModelChoice.Plan {
-            ModelChoice.plan("hello", names: [], home: .gemini, homeModels: Provider.gemini.models, others: true, freeOnly: true,
-                             last: nil, usable: { p, _ in p == .gemini })
+            var facts = WhoAnswers.Facts()
+            (facts.home, facts.homeModels, facts.others, facts.freeOnly) = (.gemini, Provider.gemini.models, true, true)
+            facts.keys = [.gemini]
+            for m in Provider.gemini.models { facts.prices[Spending.modelKey(.gemini, m)] = ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0) }
+            return ModelChoice.plan("hello", names: [], facts: facts, last: nil)
         }
         let before = route()
         for m in Provider.gemini.models { await ask(u, m, 429, daily, at: noon) }
