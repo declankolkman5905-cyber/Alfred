@@ -215,7 +215,7 @@ async def chat(
 
     try:
         generated = await provider.generate_reply(
-            system_instruction=system_instruction,
+            system_instruction=SYSTEM_INSTRUCTION,
             history=history,
             user_message=user_message,
             max_output_tokens=settings.max_output_tokens,
