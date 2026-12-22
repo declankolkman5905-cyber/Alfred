@@ -147,7 +147,12 @@ def main() -> int:
             "</untrusted_pull_request_diff>"
         )
 
-        client = Anthropic(api_key=api_key, timeout=120.0, max_retries=1)
+        client = Anthropic(
+            api_key=api_key,
+            timeout=120.0,
+            max_retries=1,
+            default_headers={"anthropic-version": "2026-10-21"},
+        )
         try:
             response = client.messages.create(
                 model=model,
