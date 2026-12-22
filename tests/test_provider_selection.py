@@ -16,8 +16,8 @@ def test_claude_defaults_to_current_reasoning_specialist() -> None:
 
 
 def test_anthropic_model_can_be_overridden() -> None:
-    settings = Settings(anthropic_model="claude-opus-5-5")
-    assert settings.anthropic_model == "claude-opus-5-5"
+    settings = Settings(anthropic_model="claude-opus-5-6")
+    assert settings.anthropic_model == "claude-opus-5-6"
 
 
 def test_provider_can_be_selected_per_request() -> None:
