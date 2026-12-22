@@ -118,3 +118,22 @@ def test_ollama_backend_accepts_local_loopback_endpoint():
         ollama_base_url="http://127.0.0.1:11434",
     )
     settings.validate_runtime()
+
+
+
+def test_agent_tool_calls_default_to_two_and_are_bounded():
+    settings = Settings(
+        api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+    )
+    assert settings.agent_max_tool_calls == 2
+
+
+def test_agent_tool_call_limit_is_capped():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(
+            api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+            agent_max_tool_calls=4,
+        )
