@@ -62,3 +62,11 @@ def test_rejects_non_ascii_client_keys() -> None:
 def test_resolve_client_id_rejects_non_ascii_tokens() -> None:
     settings = Settings(api_keys_json=json.dumps({"jarvis": "a" * 64}))
     assert resolve_client_id("é" * 64, settings.client_api_keys) is None
+
+
+
+def test_client_api_keys_are_masked_in_settings_repr() -> None:
+    secret = "z" * 64
+    settings = Settings(api_keys_json=json.dumps({"jarvis": secret}))
+    assert secret not in repr(settings)
+    assert "**********" in repr(settings)
