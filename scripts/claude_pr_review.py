@@ -168,7 +168,7 @@ def main() -> int:
             for block in response.content
             if getattr(block, "type", None) == "text"
         ]
-        report = "\n".join(report_parts).strip()
+        report = redact_secrets("\n".join(report_parts).strip())
         if not report:
             print("Claude returned no text review.", file=sys.stderr)
             return 1
