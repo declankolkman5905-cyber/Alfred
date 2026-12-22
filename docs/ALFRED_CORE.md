@@ -32,8 +32,9 @@ storage, and time.
 - **llama.cpp Python bindings:** optional in-process CPU backend for GGUF files. Install the
   optional dependency with `CMAKE_ARGS="-DGGML_METAL=OFF" pip install -e ".[dev,local-llama]"`,
   then set `LOCAL_PROVIDER_BACKEND=llama_cpp` and `LLAMA_CPP_MODEL_PATH` to a local GGUF file.
-  Catalina compatibility has not been verified; compile from source with Xcode Command Line
-  Tools, and treat this as experimental on older Intel Macs.
+  The Qwen2.5 3B Instruct Q4_K_M file is roughly 2.1 GB; weights are git-ignored and must not be
+  committed. Catalina compatibility has not been verified; compile from source with Xcode Command
+  Line Tools, and treat this as experimental on older Intel Macs.
 
 ## Provider tiers
 
