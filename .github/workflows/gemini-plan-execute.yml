@@ -88,11 +88,11 @@ jobs:
             }
 
             let planCommentId;
-            if (/^\\d+$/.test(ref)) {
+            if (/^\d+$/.test(ref)) {
               planCommentId = Number(ref);
             } else {
               const match = ref.match(
-                /^https:\\/\\/github\\.com\\/([^/]+)\\/([^/]+)\\/(?:issues|pull)\\/(\\d+)#issuecomment-(\\d+)$/i
+                /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:issues|pull)\/(\d+)#issuecomment-(\d+)$/i
               );
               if (!match ||
                   match[1].toLowerCase() !== context.repo.owner.toLowerCase() ||
@@ -139,7 +139,7 @@ jobs:
               return;
             }
             if (!plan.body?.includes("## 🤖 AI Assistant: Plan of Action") ||
-                !/^\\s*- \\[ \\] Step \\d+:/m.test(plan.body)) {
+                ! /^\s*- \[ \] Step \d+:/m.test(plan.body)) {
               fail("The referenced comment does not contain the expected Gemini plan checklist.");
               return;
             }
