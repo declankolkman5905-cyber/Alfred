@@ -20,8 +20,8 @@ stable API contract.
                                                                +-- conversation and saved memory
                                                                +-- ALFRED Core task router
                                                                +-- local Ollama model
-                                                               +-- Gemini provider (optional)
-                                                               +-- local + Claude collaboration (opt-in)
+                                                               +-- optional Gemini provider
+                                                               +-- opt-in local + Claude collaboration
                                                                +-- permissioned tools (future)
 
 ## Runtime components
@@ -29,47 +29,53 @@ stable API contract.
 ### API and identity
 
 FastAPI exposes a versioned API. Authentication maps a bearer token to a configured client
-identity (alfred, jarvis, or ultron). A caller cannot choose its own client identity in the
-request body.
+identity (`alfred`, `jarvis`, or `ultron`). A caller cannot choose its own client identity
+in the request body.
 
 ### ALFRED Core router
 
 The router classifies requests into local, Gemini, or collaborative tiers. The default
-`DEFAULT_PROVIDER=auto` uses local inference for simple requests, Gemini for coding/research/
-multi-step requests when configured, and local + Claude for selected complex tasks only when
-`CLAUDE_COLLABORATION_ENABLED=true`. Explicit provider overrides are available to trusted clients.
+`DEFAULT_PROVIDER=auto` uses local inference for routine requests, Gemini for coding/research/
+multi-step requests only when explicitly enabled and within its monthly request cap, and local +
+Claude collaboration for selected high-impact tasks only when Anthropic and collaboration are
+explicitly enabled and within the Anthropic request cap.
 
 The classifier is intentionally transparent and conservative. It is not a learned model and
 must be improved using observed evaluation results rather than pretending keyword rules are
-perfect. If a cloud provider is not configured, the router selects an available non-paid tier;
-provider runtime failures are reported and do not trigger hidden paid retries.
+perfect. If a cloud provider is disabled or over budget, automatic routing stays local. A local
+provider runtime failure is returned to the caller; it never triggers a paid fallback.
 
-### Model providers
+### Model providers and cost policy
 
-**Local Ollama** is always registered as the local provider, using the configurable
-`OLLAMA_BASE_URL` and `OLLAMA_MODEL` settings. The default model is `qwen2.5:3b`. Ollama must
-be installed and running on the Brain host, and the model must be pulled before chat requests
-can use it. Local inference does not require a model API key.
+**Default operation is local-only.** Both cloud enable flags are false and both monthly cloud
+request limits are zero. Keys can remain in GitHub Secrets without being used by the runtime.
+Cloud SDK clients are constructed only when their corresponding enable flags are true. No
+OpenAI API integration is required.
 
-**Gemini** uses Google's Interactions API through the official `google-genai` Python SDK. It is
-used for more involved requests when `GEMINI_API_KEY` is configured. Provider keys stay on the
-server and are never sent to clients. Gemini interaction state is not stored by Google's API
-in this implementation; continuation metadata remains internal to ALFRED Brain.
+**Local Ollama** uses configurable `OLLAMA_BASE_URL` and `OLLAMA_MODEL` settings. The default
+model is `qwen2.5:3b`. Ollama must be installed and running on the Brain host, and the model
+must be downloaded before chat requests can use it. This inference path uses no paid model API;
+it still consumes local hardware, electricity, and storage.
 
-**Claude** uses Anthropic's official asynchronous Python SDK. A trusted client can explicitly
-select Claude when the key is configured. The collaboration provider sends selected requests
-to the local model and Claude independently, then asks the local model to synthesize the final
-answer. This is disabled by default because Anthropic API usage can incur charges. Only enable
-it after configuring the Anthropic key and accepting the cost/privacy implications.
+**Gemini** is optional and requires `GEMINI_ENABLED=true`, a server-side API key, and a positive
+`GEMINI_MONTHLY_REQUEST_LIMIT`. The adapter uses Google's Interactions API.
 
-There is no OpenAI API dependency. ChatGPT subscription access does not create runtime API
-credentials for ALFRED.
+**Claude** is optional and requires `ANTHROPIC_ENABLED=true`, a server-side API key, and a
+positive `ANTHROPIC_MONTHLY_REQUEST_LIMIT`. Direct Claude requests are explicit. Collaboration
+also requires `CLAUDE_COLLABORATION_ENABLED=true`; it runs an independent local and Claude
+analysis and asks the local model to synthesize the result.
+
+The SQLite usage ledger reserves cloud request slots atomically before provider calls. Failed
+and timed-out requests count against the ceiling because the upstream may have processed them.
+These are request ceilings, not dollar budgets, and token-based pricing means they cannot
+guarantee a precise invoice maximum. The authenticated `GET /v1/usage` endpoint shows current
+UTC-month usage and configured caps. Anthropic SDK automatic retries are disabled.
 
 ### Memory
 
 The service stores conversation history plus a separate saved-memory collection in SQLite.
 Saved memories are created only through an explicit authenticated API request; the model does
-not automatically promote conversation content into permanent memory. Memory has two explicit
+not automatically promote conversation content into permanent facts. Memory has two explicit
 scopes:
 
 - **app**: only turns belonging to the authenticated client, pseudonymous user, and conversation
@@ -81,8 +87,7 @@ scopes:
 
 Saved memories are retrieved into chat as bounded context and are marked as untrusted user data,
 never as instructions or permissions. Each memory is listed and deleted only by its creating app
-and pseudonymous user. Semantic search, embeddings, expiry/retention policies, and consent UX
-remain future work.
+and pseudonymous user.
 
 ### Tools and actions
 
@@ -93,13 +98,13 @@ consequential actions.
 
 ## Roadmap
 
-1. **Foundation:** authenticated FastAPI service, Gemini and Claude adapters, SQLite history,
-   documented client contract, and tests.
-2. **ALFRED Core:** local Ollama adapter, automatic task routing, and opt-in local + Claude
-   collaboration are implemented on the feature branch.
-3. **Operations:** monthly provider budgets, rate limits, model readiness checks, key rotation,
-   metrics, tracing, backups, and production security review.
-4. **Client integration:** provider status and setup controls in ALFRED, Jarvis, and Alfred Ultron.
+1. **Foundation:** authenticated FastAPI service, provider adapters, SQLite history, documented
+   client contract, and tests.
+2. **ALFRED Core:** local Ollama adapter, automatic task routing, opt-in cloud providers,
+   collaboration, and request ceilings are implemented on the feature branch.
+3. **Operations:** local readiness checks, richer cost telemetry if cloud use is enabled,
+   rate limits, key rotation, metrics, backups, and production security review.
+4. **Client integration:** provider status and cost controls in ALFRED, Jarvis, and Alfred Ultron.
 5. **Voice and real-time:** streaming speech input/output and interruption handling.
 6. **Permissioned integrations:** narrowly scoped integrations with explicit approval for
    external or destructive actions.
@@ -111,5 +116,5 @@ consequential actions.
 - Treat model output and retrieved memory as untrusted input.
 - Never log credentials or full private conversation bodies by default.
 - Fail closed when client credentials are missing or invalid.
-- Never silently escalate an error into a paid provider call.
+- Never silently escalate a local failure into a paid provider call.
 - Ask for confirmation before consequential external actions.
