@@ -38,13 +38,13 @@ def _memory_tokens(value: str) -> list[str]:
     ]
 
 
-_SUMMARY_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\\s+|\\n+")
+_SUMMARY_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\s+|\n+")
 _SUMMARY_SECRET_PATTERN = re.compile(
     r"(?i)(?:api[_ -]?key|access[_ -]?token|password|passphrase|client[_ -]?secret|"
-    r"authorization|bearer|private key)\\s*[:=]\\s*\\S+"
+    r"authorization|bearer|private key)\s*[:=]\s*\S+"
 )
 _SUMMARY_CREDENTIAL_PATTERN = re.compile(
-    r"\\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,})\\b"
+    r"\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,})\b"
 )
 _SUMMARY_SIGNAL_WORDS = frozenset(
     {
@@ -59,7 +59,7 @@ def _summary_entries(text: str, speaker: str) -> list[str]:
     """Split one turn into short, attributed, secret-filtered summary candidates."""
     entries: list[str] = []
     for piece in _SUMMARY_SPLIT_PATTERN.split(text.strip()):
-        sentence = re.sub(r"\\s+", " ", piece).strip()
+        sentence = re.sub(r"\s+", " ", piece).strip()
         if not sentence:
             continue
         if _SUMMARY_SECRET_PATTERN.search(sentence) or _SUMMARY_CREDENTIAL_PATTERN.search(sentence):
@@ -117,7 +117,7 @@ def compact_working_summary(
         used_chars += added_chars
 
     selected.sort(key=lambda item: item[0])
-    return "\\n".join(entry for _, entry in selected)
+    return "\n".join(entry for _, entry in selected)
 
 
 class MemoryStore:
