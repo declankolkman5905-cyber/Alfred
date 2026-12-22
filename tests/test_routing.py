@@ -44,3 +44,15 @@ def test_no_paid_silent_fallback_when_gemini_missing():
     )
     assert resolved.tier is TaskTier.LOCAL
     assert "without a paid fallback" in resolved.reason
+
+
+def test_short_factual_question_stays_local():
+    assert classify_task("What is the capital of France?").tier is TaskTier.LOCAL
+
+
+def test_explanation_request_escalates_to_gemini():
+    assert classify_task("Explain how DNS resolution works").tier is TaskTier.GEMINI
+
+
+def test_substring_fragment_does_not_trigger_collaboration():
+    assert classify_task("This is a quick question about history").tier is TaskTier.LOCAL
