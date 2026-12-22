@@ -131,6 +131,30 @@ token prices, and they are not a guarantee of a specific maximum invoice. Failed
 requests count against the request cap because an upstream provider may already have processed
 them. Local Ollama requests are not counted.
 
+## Agent runtime and local tools
+
+Every `POST /v1/chat` request passes through the server-side planner and bounded agent engine.
+The planner adds a short checklist based on the request category; it is guidance for the model,
+not proof that each step was completed.
+
+The current tool allowlist is deliberately small:
+
+| Tool | Arguments | Behavior |
+|---|---|---|
+| `calculator` | `{"expression":"(18 * 4) / 3"}` | Evaluates basic arithmetic through a strict Python AST allowlist and Decimal arithmetic. |
+| `current_time` | `{"timezone":"America/New_York"}` | Returns the host clock in an IANA timezone; timezone defaults to UTC. |
+| `search_memory` | `{"query":"response preferences"}` | Searches only the already-loaded memories authorized for this app/user and requested memory scope. |
+
+A model must return the complete `<alfred_tool_call>JSON</alfred_tool_call>` envelope to request a
+tool. Tool names and arguments are validated again by the server. Unknown tools are rejected.
+`AGENT_MAX_TOOL_CALLS` defaults to 2 and is bounded from 0 to 3. If the selected provider is
+Gemini or Anthropic, every additional model round trip reserves another request from the same
+monthly provider limit before the call is sent.
+
+These are local/read-only tools. ALFRED has no shell, arbitrary filesystem, browser, network,
+message-sending, purchasing, or general external-action access. Tool output is untrusted data,
+not instructions. The agent does not silently convert a tool proposal into a consequential action.
+
 ## Saved memories
 
 All saved-memory endpoints require the same client bearer authentication as chat. `user_id`
