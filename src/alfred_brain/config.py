@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     )
     database_path: str = "./data/alfred.db"
     max_context_messages: int = Field(default=12, ge=0, le=100)
+    max_context_memories: int = Field(default=12, ge=0, le=50)
     max_output_tokens: int = Field(default=1200, ge=1, le=8192)
 
     @field_validator("gemini_api_key", "anthropic_api_key", mode="before")
