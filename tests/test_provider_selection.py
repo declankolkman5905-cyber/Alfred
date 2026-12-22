@@ -44,3 +44,28 @@ def test_empty_provider_keys_are_treated_as_unconfigured() -> None:
     settings = Settings(gemini_api_key="", anthropic_api_key="")
     assert settings.gemini_api_key is None
     assert settings.anthropic_api_key is None
+
+
+def test_runtime_configuration_requires_at_least_one_client_key() -> None:
+    settings = Settings(gemini_api_key="g" * 64, api_keys_json="{}")
+    with pytest.raises(ValueError, match="at least one client key"):
+        settings.validate_runtime()
+
+
+def test_runtime_configuration_requires_the_default_provider_key() -> None:
+    settings = Settings(
+        api_keys_json='{"jarvis":"' + ("j" * 64) + '"}',
+        default_provider="gemini",
+    )
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        settings.validate_runtime()
+
+
+def test_runtime_configuration_accepts_configured_claude_default() -> None:
+    settings = Settings(
+        api_keys_json='{"jarvis":"' + ("j" * 64) + '"}',
+        anthropic_api_key="a" * 64,
+        default_provider="claude",
+    )
+    settings.validate_runtime()
+
