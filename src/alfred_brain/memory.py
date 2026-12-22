@@ -14,6 +14,8 @@ import aiosqlite
 
 MAX_MEMORY_ITEMS_PER_CLIENT_USER = 100
 MAX_MEMORY_CONTENT_CHARS = 2_000
+MAX_WORKING_SUMMARY_CHARS = 2_400
+MAX_WORKING_SUMMARY_ENTRIES = 12
 
 _MEMORY_TOKEN_PATTERN = re.compile(r"[^\W_]+", re.UNICODE)
 _MEMORY_STOP_WORDS = frozenset(
@@ -34,6 +36,88 @@ def _memory_tokens(value: str) -> list[str]:
         for token in _MEMORY_TOKEN_PATTERN.findall(value.casefold())
         if len(token) > 1 and token not in _MEMORY_STOP_WORDS
     ]
+
+
+_SUMMARY_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\\s+|\\n+")
+_SUMMARY_SECRET_PATTERN = re.compile(
+    r"(?i)(?:api[_ -]?key|access[_ -]?token|password|passphrase|client[_ -]?secret|"
+    r"authorization|bearer|private key)\\s*[:=]\\s*\\S+"
+)
+_SUMMARY_CREDENTIAL_PATTERN = re.compile(
+    r"\\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,})\\b"
+)
+_SUMMARY_SIGNAL_WORDS = frozenset(
+    {
+        "always", "avoid", "budget", "chose", "decision", "decided", "deadline",
+        "goal", "important", "must", "need", "never", "next", "prefer",
+        "preference", "project", "requirement", "should", "want",
+    }
+)
+
+
+def _summary_entries(text: str, speaker: str) -> list[str]:
+    """Split one turn into short, attributed, secret-filtered summary candidates."""
+    entries: list[str] = []
+    for piece in _SUMMARY_SPLIT_PATTERN.split(text.strip()):
+        sentence = re.sub(r"\\s+", " ", piece).strip()
+        if not sentence:
+            continue
+        if _SUMMARY_SECRET_PATTERN.search(sentence) or _SUMMARY_CREDENTIAL_PATTERN.search(sentence):
+            continue
+        if len(sentence) > 360:
+            sentence = sentence[:357].rsplit(" ", 1)[0].rstrip(" ,;:") + "..."
+        entries.append(f"{speaker}: {sentence}")
+    return entries
+
+
+def compact_working_summary(
+    existing_summary: str,
+    user_message: str,
+    assistant_message: str,
+) -> str:
+    """Create a bounded extractive recap with no model call or external dependency."""
+    candidates = list(existing_summary.splitlines())
+    candidates.extend(_summary_entries(user_message, "User"))
+    candidates.extend(_summary_entries(assistant_message, "ALFRED"))
+
+    unique: list[str] = []
+    seen: set[str] = set()
+    for entry in candidates:
+        normalized = entry.casefold().strip()
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            unique.append(entry)
+
+    def importance(entry: str, index: int) -> tuple[float, int]:
+        role, _, sentence = entry.partition(": ")
+        words = set(_memory_tokens(sentence))
+        signal_count = len(words & _SUMMARY_SIGNAL_WORDS)
+        role_weight = 1.5 if role == "User" else 1.0
+        detail_weight = min(len(words), 20) / 20
+        recency_weight = index / max(1, len(unique))
+        return (
+            role_weight + 1.5 * min(signal_count, 2) + detail_weight + recency_weight,
+            index,
+        )
+
+    ranked = sorted(
+        enumerate(unique),
+        key=lambda item: importance(item[1], item[0]),
+        reverse=True,
+    )
+    selected: list[tuple[int, str]] = []
+    used_chars = 0
+    for index, entry in ranked:
+        added_chars = len(entry) + (1 if selected else 0)
+        if len(selected) >= MAX_WORKING_SUMMARY_ENTRIES:
+            continue
+        if used_chars + added_chars > MAX_WORKING_SUMMARY_CHARS:
+            continue
+        selected.append((index, entry))
+        used_chars += added_chars
+
+    selected.sort(key=lambda item: item[0])
+    return "\\n".join(entry for _, entry in selected)
 
 
 class MemoryStore:
@@ -134,6 +218,21 @@ class MemoryStore:
                     memory_scope TEXT NOT NULL DEFAULT 'app'
                         CHECK (memory_scope IN ('app', 'shared')),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            );
+
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS working_summaries (
+                    client_app TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    conversation_id TEXT NOT NULL,
+                    memory_scope TEXT NOT NULL CHECK (memory_scope IN ('app', 'shared')),
+                    content TEXT NOT NULL
+                        CHECK (length(content) BETWEEN 1 AND 2400),
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (client_app, user_id, conversation_id, memory_scope)
                 )
                 """
             )
@@ -427,6 +526,77 @@ class MemoryStore:
             }
             for row in rows
         ]
+
+    async def get_working_summary(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        conversation_id: str,
+        memory_scope: str,
+    ) -> str:
+        """Read a compact recap isolated to one app, user, conversation, and scope."""
+        if memory_scope not in {"app", "shared"}:
+            raise ValueError("memory_scope must be 'app' or 'shared'.")
+        async with self._connection() as db:
+            cursor = await db.execute(
+                """
+                SELECT content FROM working_summaries
+                WHERE client_app = ? AND user_id = ? AND conversation_id = ?
+                  AND memory_scope = ?
+                """,
+                (client_app, user_id, conversation_id, memory_scope),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+        return row[0] if row is not None else ""
+
+    async def update_working_summary(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        conversation_id: str,
+        memory_scope: str,
+        user_message: str,
+        assistant_message: str,
+    ) -> str:
+        """Atomically extend this conversation's bounded local working summary."""
+        if memory_scope not in {"app", "shared"}:
+            raise ValueError("memory_scope must be 'app' or 'shared'.")
+        async with self._connection() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                """
+                SELECT content FROM working_summaries
+                WHERE client_app = ? AND user_id = ? AND conversation_id = ?
+                  AND memory_scope = ?
+                """,
+                (client_app, user_id, conversation_id, memory_scope),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            summary = compact_working_summary(
+                row[0] if row is not None else "",
+                user_message,
+                assistant_message,
+            )
+            if not summary:
+                await db.rollback()
+                return ""
+            await db.execute(
+                """
+                INSERT INTO working_summaries
+                    (client_app, user_id, conversation_id, memory_scope, content)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(client_app, user_id, conversation_id, memory_scope)
+                DO UPDATE SET content = excluded.content,
+                              updated_at = CURRENT_TIMESTAMP
+                """,
+                (client_app, user_id, conversation_id, memory_scope, summary),
+            )
+            await db.commit()
+        return summary
 
     async def retrieve_memories(
         self,
