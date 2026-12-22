@@ -7,7 +7,8 @@
 - Constant-time comparison for configured API key values.
 - Request validation and bounded message/context/output sizes.
 - App-scoped memory by default; shared memory requires explicit opt-in and matching IDs.
-- API keys are read from environment configuration, not source files.
+- Gemini and Anthropic provider keys are read from server environment configuration, not source files.
+- Provider selection is constrained to configured provider names; missing credentials fail closed.
 - The initial assistant has no shell, filesystem, browser, or general-purpose tool execution.
 - Provider errors are returned generically rather than exposing stack traces or credentials.
 
@@ -15,14 +16,15 @@
 
 1. Put the service behind HTTPS and a trusted reverse proxy.
 2. Store API keys in a deployment secret manager; never in source control or client-side code.
-3. Add per-client rate limits, request quotas, and abuse monitoring.
-4. Implement key rotation and revocation without requiring a source-code change.
-5. Configure database encryption/volume protection, backups, retention, and deletion workflows.
-6. Define user consent, privacy notices, and a policy for shared memory.
-7. Add request IDs, structured audit events, and metrics while excluding secrets and private message bodies.
-8. Restrict CORS to exact trusted origins if browser clients are introduced.
-9. Add dependency scanning, static analysis, and CI security checks.
-10. Complete a threat model and independent review before enabling external actions.
+3. Ensure the hosting platform injects `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
+4. Add per-client rate limits, request quotas, and abuse monitoring.
+5. Implement key rotation and revocation without requiring a source-code change.
+6. Configure database encryption/volume protection, backups, retention, and deletion workflows.
+7. Define user consent, privacy notices, and a policy for shared memory.
+8. Add request IDs, structured audit events, and metrics while excluding secrets and private message bodies.
+9. Restrict CORS to exact trusted origins if browser clients are introduced.
+10. Add dependency scanning, static analysis, and CI security checks.
+11. Complete a threat model and independent review before enabling external actions.
 
 ## Future tool safety
 

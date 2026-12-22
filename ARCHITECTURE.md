@@ -18,7 +18,7 @@ The clients remain independent. They send authenticated requests to this service
                                                                +-- identity / access control
                                                                +-- conversation memory
                                                                +-- assistant policy + orchestration
-                                                               +-- model provider (Gemini first)
+                                                               +-- provider router (Gemini / Claude)
                                                                +-- permissioned tools (future)
 
 ## Runtime components
@@ -27,9 +27,13 @@ The clients remain independent. They send authenticated requests to this service
 
 FastAPI exposes a versioned API. Authentication maps a bearer token to a configured client identity (alfred, jarvis, or ultron). A caller cannot choose its own client identity in the request body.
 
-### Model provider
+### Model providers
 
-Gemini is the initial runtime provider, accessed through Google's supported google-genai Python SDK. The provider adapter is isolated so a second provider can be added without changing the API or clients.
+Gemini is the default provider. Claude is separately configured and may be selected per request. The provider adapters implement the same asynchronous interface, so client applications do not need provider-specific SDK code.
+
+The Gemini adapter uses Google's supported `google-genai` Python SDK. The Claude adapter uses Anthropic's official asynchronous Python SDK. Provider keys stay on the server and are never sent to clients.
+
+The API currently selects one provider per request. It does not automatically fan out every prompt to both providers. Multi-model critique/orchestration can be added later with explicit policy, latency limits, and usage budgets.
 
 ChatGPT/GPT-6 is currently an engineering and review partner in this development conversation, not a runtime endpoint available to this service. A deployed OpenAI model provider would require a separate API integration, model selection, and credentials.
 
@@ -48,9 +52,9 @@ The initial model cannot execute arbitrary shell commands, access the filesystem
 
 ## Roadmap
 
-1. **Foundation (this branch):** authenticated FastAPI service, Gemini adapter, SQLite history, documented client contract, and tests.
+1. **Foundation:** authenticated FastAPI service, Gemini and Claude adapters, SQLite history, documented client contract, and tests.
 2. **Memory v2:** durable user-approved memories, retrieval, deletion/retention controls, and app-versus-shared visibility.
-3. **Orchestration:** task planning, structured tool proposals, retries, budgets, and observable task state.
+3. **Orchestration:** task planning, structured tool proposals, second-model critique for selected tasks, retries, budgets, and observable task state.
 4. **Permissioned integrations:** narrowly scoped integrations with explicit approval for external or destructive actions.
 5. **Voice and real-time:** streaming speech input/output and interruption handling, while keeping speech transport separate from the reasoning core.
 6. **Operations:** deployment, rate limits, key rotation, metrics, tracing, backups, and production security review.

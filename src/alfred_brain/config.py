@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 import json
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     app_name: str = "ALFRED Brain"
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-3.8-flash"
+    anthropic_api_key: SecretStr | None = None
+    anthropic_model: str = "claude-opus-5-6"
+    default_provider: Literal["gemini", "claude"] = "gemini"
     api_keys_json: str = Field(
         default="{}",
         validation_alias=AliasChoices("ALFRED_API_KEYS_JSON", "api_keys_json"),
@@ -27,9 +30,9 @@ class Settings(BaseSettings):
     max_context_messages: int = 12
     max_output_tokens: int = 1200
 
-    @field_validator("gemini_api_key", mode="before")
+    @field_validator("gemini_api_key", "anthropic_api_key", mode="before")
     @classmethod
-    def empty_gemini_key_is_unset(cls, value: Any) -> Any:
+    def empty_provider_key_is_unset(cls, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():
             return None
         return value

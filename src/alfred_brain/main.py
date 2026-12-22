@@ -8,6 +8,8 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from alfred_brain.auth import require_client
 from alfred_brain.config import Settings, get_settings
 from alfred_brain.memory import MemoryStore
+from alfred_brain.providers.base import ChatProvider
+from alfred_brain.providers.claude import ClaudeProvider
 from alfred_brain.providers.gemini import GeminiProvider
 from alfred_brain.schemas import ChatRequest, ChatResponse
 
@@ -31,23 +33,28 @@ async def lifespan(app: FastAPI):
     memory = MemoryStore(settings.database_path)
     await memory.initialize()
 
-    provider = None
+    providers: dict[str, ChatProvider] = {}
     if settings.gemini_api_key:
-        provider = GeminiProvider(
+        providers["gemini"] = GeminiProvider(
             api_key=settings.gemini_api_key.get_secret_value(),
             model=settings.gemini_model,
+        )
+    if settings.anthropic_api_key:
+        providers["claude"] = ClaudeProvider(
+            api_key=settings.anthropic_api_key.get_secret_value(),
+            model=settings.anthropic_model,
         )
 
     app.state.settings = settings
     app.state.memory = memory
-    app.state.provider = provider
+    app.state.providers = providers
     yield
 
 
 app = FastAPI(
     title="ALFRED Brain",
     description="Shared, authenticated intelligence API for ALFRED, Jarvis, and Alfred Ultron.",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -64,14 +71,15 @@ async def chat(
     request: Request,
     client_app: str = Depends(require_client),
 ) -> ChatResponse:
-    provider: GeminiProvider | None = request.app.state.provider
+    settings: Settings = request.app.state.settings
+    provider_name = payload.provider or settings.default_provider
+    provider: ChatProvider | None = request.app.state.providers.get(provider_name)
     if provider is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The AI provider is not configured.",
+            detail=f"The {provider_name} AI provider is not configured.",
         )
 
-    settings: Settings = request.app.state.settings
     memory: MemoryStore = request.app.state.memory
     history = await memory.get_context(
         client_app=client_app,
@@ -89,7 +97,11 @@ async def chat(
             max_output_tokens=settings.max_output_tokens,
         )
     except Exception as exc:
-        logger.warning("Model provider request failed (%s).", type(exc).__name__)
+        logger.warning(
+            "%s provider request failed (%s).",
+            provider_name,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The AI provider request failed.",
@@ -106,7 +118,7 @@ async def chat(
     return ChatResponse(
         conversation_id=payload.conversation_id,
         client_app=client_app,
-        provider="gemini",
-        model=settings.gemini_model,
+        provider=provider_name,
+        model=provider.model,
         reply=reply,
     )

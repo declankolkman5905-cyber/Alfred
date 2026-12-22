@@ -16,6 +16,7 @@ class ChatRequest(BaseModel):
     )
     message: str = Field(min_length=1, max_length=20_000)
     memory_scope: Literal["app", "shared"] = "app"
+    provider: Literal["gemini", "claude"] | None = None
 
 
 class ChatResponse(BaseModel):
