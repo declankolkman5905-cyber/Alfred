@@ -362,7 +362,9 @@ enum ScreenGrab {
                 return Grab(pictures: [now], note: "a live capture of the user's screen (screen sharing is on)"
                     + (still < 60 ? "" : "; nothing on it has changed for about \(ShareState.age(still))"))
             }
-            if inFront, let s = folder.status, let taken = s.before, Date().timeIntervalSince(taken) <= (maxAge ?? .infinity),
+            let s = folder.status
+            let before = ShareState.before(age: s?.before.map { Date().timeIntervalSince($0) }, maxAge: maxAge)
+            if inFront, before == .use, let s, let taken = s.before,
                let last = picture(.before) {
                 let age = Date().timeIntervalSince(taken), ago = ShareState.age(age)
                 let old = s.earlier.flatMap { _ in picture(.earlier) }
@@ -372,7 +374,7 @@ enum ScreenGrab {
                             note: what + ". It is not live. If there is only a Home Screen in it, ask the user to say your name while the app they mean is on the screen",
                             said: "This is your screen from \(ago) ago, before you opened me.", age: age)
             }
-            why = inFront ? ShareState.onlyAlfred : ShareState.noPicture.line
+            why = inFront ? before.why : ShareState.noPicture.line
         }
         if let shot = await SharedScreen.latestScreenshot(maxAge: maxAge, mayAsk: inFront) {
             let when = shot.taken.map { "from " + $0.formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute()) } ?? "of unknown date"
