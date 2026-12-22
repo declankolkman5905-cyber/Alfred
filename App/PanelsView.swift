@@ -303,6 +303,7 @@ struct SettingsView: View {
                         Text("Signing date unknown")
                             .accessibilityLabel("Signing date unknown")
                     }
+                    FirstStartRow()
                     NavigationLink("Owner key") { OwnerKeyView() }
                     NavigationLink("Action log") { ActionLogView() }
                     Button("Grant all permissions") { grantAll() }

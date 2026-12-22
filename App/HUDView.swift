@@ -9,12 +9,12 @@ struct RootView: View {
     @State private var tab = 0
 
     var body: some View {
-        TabView(selection: $tab) {
+        FirstStartGate { TabView(selection: $tab) {
             HUDView().tabItem { Label("Alfred", systemImage: "waveform.circle") }.tag(0)
             MemoryView().tabItem { Label("Memory", systemImage: "brain.head.profile") }.tag(1)
             ReportsView().tabItem { Label("Reports", systemImage: "doc.text.magnifyingglass") }.tag(2)
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }.tag(3)
-        }
+        } }
         .tint(Theme.accent)
         // The sharing sheet and the pilot open from Alfred's own tab, and his name is heard on every tab.
         .onChange(of: assistant.sharingSheet) { _, _ in tab = 0 }
