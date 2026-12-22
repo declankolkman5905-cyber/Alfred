@@ -1,10 +1,11 @@
 import pytest
+import aiosqlite
 
 from alfred_brain.memory import MemoryStore
 
 
 @pytest.mark.asyncio
-async def test_app_memory_is_isolated_and_shared_memory_is_explicit(tmp_path) -> None:
+async def test_shared_reads_do_not_expose_turns_written_as_private(tmp_path) -> None:
     store = MemoryStore(str(tmp_path / "memory.db"))
     await store.initialize()
 
@@ -12,8 +13,9 @@ async def test_app_memory_is_isolated_and_shared_memory_is_explicit(tmp_path) ->
         client_app="jarvis",
         user_id="user-1",
         conversation_id="conversation-1",
-        user_message="Remember this.",
-        assistant_message="I have the context.",
+        user_message="Keep this private.",
+        assistant_message="This turn is app-scoped.",
+        memory_scope="app",
     )
 
     jarvis_context = await store.get_context(
@@ -39,13 +41,67 @@ async def test_app_memory_is_isolated_and_shared_memory_is_explicit(tmp_path) ->
     )
 
     assert [item["content"] for item in jarvis_context] == [
-        "Remember this.",
-        "I have the context.",
+        "Keep this private.",
+        "This turn is app-scoped.",
     ]
     assert ultron_private_context == []
+    assert ultron_shared_context == []
+
+
+@pytest.mark.asyncio
+async def test_shared_memory_requires_writer_and_reader_opt_in(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "memory.db"))
+    await store.initialize()
+
+    await store.append_turn(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        user_message="Private note.",
+        assistant_message="Private response.",
+        memory_scope="app",
+    )
+    await store.append_turn(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        user_message="Share this note.",
+        assistant_message="This turn is shared.",
+        memory_scope="shared",
+    )
+
+    ultron_shared_context = await store.get_context(
+        client_app="ultron",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="shared",
+        limit=10,
+    )
+    ultron_private_context = await store.get_context(
+        client_app="ultron",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+        limit=10,
+    )
+    jarvis_shared_context = await store.get_context(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="shared",
+        limit=10,
+    )
+
     assert [item["content"] for item in ultron_shared_context] == [
-        "Remember this.",
-        "I have the context.",
+        "Share this note.",
+        "This turn is shared.",
+    ]
+    assert ultron_private_context == []
+    assert [item["content"] for item in jarvis_shared_context] == [
+        "Private note.",
+        "Private response.",
+        "Share this note.",
+        "This turn is shared.",
     ]
 
 
@@ -59,22 +115,61 @@ async def test_memory_is_separated_by_user_and_conversation(tmp_path) -> None:
         conversation_id="conversation-1",
         user_message="Private context.",
         assistant_message="Private reply.",
+        memory_scope="app",
     )
 
     other_user = await store.get_context(
         client_app="alfred",
         user_id="user-2",
         conversation_id="conversation-1",
-        memory_scope="app",
+        memory_scope="shared",
         limit=10,
     )
     other_conversation = await store.get_context(
         client_app="alfred",
         user_id="user-1",
         conversation_id="conversation-2",
-        memory_scope="app",
+        memory_scope="shared",
         limit=10,
     )
 
     assert other_user == []
     assert other_conversation == []
+
+
+@pytest.mark.asyncio
+async def test_legacy_database_rows_remain_private_after_migration(tmp_path) -> None:
+    database = str(tmp_path / "legacy.db")
+    async with aiosqlite.connect(database) as db:
+        await db.execute(
+            """
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_app TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO messages (client_app, user_id, conversation_id, role, content)
+            VALUES ('jarvis', 'user-1', 'conversation-1', 'user', 'Legacy private turn')
+            """
+        )
+        await db.commit()
+
+    store = MemoryStore(database)
+    await store.initialize()
+    context = await store.get_context(
+        client_app="ultron",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="shared",
+        limit=10,
+    )
+
+    assert context == []
