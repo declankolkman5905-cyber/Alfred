@@ -4,7 +4,13 @@ import UltronKit
 
 struct ToolCall { let id: String; let name: String; let args: [String: Any] }
 struct ToolResult { let id: String; let name: String; let output: String }
-struct LLMReply { var text: String; var calls: [ToolCall] }
+struct LLMReply {
+    var text: String
+    var calls: [ToolCall]
+    /// Why the answer is not whole; nil when it is.
+    var stop: LLMStop?
+}
+enum LLMStop { case cutOff, declined }
 struct ImageInput { let mime: String; let base64: String }
 
 final class Conversation {
@@ -77,9 +83,9 @@ enum LLM {
             do {
                 let r: LLMReply
                 switch s.provider {
-                case .gemini: r = try await gemini(c, model: models[i], key: key)
-                case .anthropic: r = try await anthropic(c, model: models[i], key: key)
-                default: r = try await openai(c, model: models[i], key: key)
+                case .gemini: r = try usable(try await gemini(c, model: models[i], key: key))
+                case .anthropic: r = try usable(try await anthropic(c, model: models[i], key: key))
+                default: r = try usable(try await openai(c, model: models[i], key: key))
                 }
                 c.modelIndex = i
                 if gone && models[i] != s.model { let m = models[i]; onMain { s.model = m } }
@@ -92,11 +98,31 @@ enum LLM {
         throw JarvisError(message: "No AI model answered.")
     }
 
-    static func quick(_ prompt: String, system: String = "You are a concise, accurate assistant.") async throws -> String {
+    /// What the service says about how its answer ended: Gemini's finishReason, OpenAI's finish_reason, Anthropic's stop_reason.
+    static func stop(_ reason: Any?) -> LLMStop? {
+        switch (reason as? String)?.lowercased() {
+        case "max_tokens", "length", "model_context_window_exceeded": return .cutOff
+        case "refusal", "content_filter", "safety", "image_safety", "recitation", "blocklist", "prohibited_content", "spii": return .declined
+        default: return nil
+        }
+    }
+    /// A declined answer is an error, and so is a cut-off one with nothing to show or with actions in it: half an action is never run.
+    static func usable(_ r: LLMReply) throws -> LLMReply {
+        if r.stop == .declined { throw JarvisError(message: "The AI service declined to answer that one.") }
+        if r.stop == .cutOff && (r.text.isEmpty || !r.calls.isEmpty) { throw cutOff }
+        return r
+    }
+    private static let cutOff = JarvisError(message: "The answer was cut off before it was finished, so I did nothing with it. Please ask for something shorter.")
+
+    /// `partly`: a cut-off answer is still worth having and says so at its end; otherwise it is an error.
+    static func quick(_ prompt: String, system: String = "You are a concise, accurate assistant.", partly: Bool = false) async throws -> String {
         let c = Conversation(system: system, tools: [])
         c.noTools = true
         c.msgs = [user(prompt, image: nil)]
-        return try await call(c).text
+        let r = try await call(c)
+        guard r.stop == .cutOff else { return r.text }
+        guard partly else { throw cutOff }
+        return r.text + "\n\n(The answer was cut off here.)"
     }
 
     /// One request with no tools: a system prompt, a prompt and an optional image; returns the reply
@@ -106,7 +132,9 @@ enum LLM {
         let c = Conversation(system: system, tools: [])
         c.noTools = true
         c.msgs = [user(prompt, image: image)]
-        return try await call(c).text
+        let r = try await call(c)
+        if r.stop == .cutOff { throw cutOff }
+        return r.text
     }
 
     private static func parse(_ data: Data) -> [String: Any] {
@@ -144,14 +172,15 @@ enum LLM {
         let j = parse(data)
         let cand = (j["candidates"] as? [[String: Any]])?.first
         let parts = (cand?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
-        if parts.isEmpty { return LLMReply(text: cand == nil ? "Gemini returned nothing for that." : "", calls: []) }
+        let blocked = (j["promptFeedback"] as? [String: Any])?["blockReason"] != nil, ending = blocked ? LLMStop.declined : stop(cand?["finishReason"])
+        if parts.isEmpty { return LLMReply(text: cand == nil ? "Gemini returned nothing for that." : "", calls: [], stop: ending) }
         c.msgs.append(["role": "model", "parts": parts]) // sent back unchanged so Gemini's thought signatures survive
         let text = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
         let calls = parts.compactMap { p -> ToolCall? in
             guard let fc = p["functionCall"] as? [String: Any], let name = fc["name"] as? String else { return nil }
             return ToolCall(id: fc["id"] as? String ?? "", name: name, args: fc["args"] as? [String: Any] ?? [:])
         }
-        return LLMReply(text: text.trimmingCharacters(in: .whitespacesAndNewlines), calls: calls)
+        return LLMReply(text: text.trimmingCharacters(in: .whitespacesAndNewlines), calls: calls, stop: ending)
     }
 
     private static func openai(_ c: Conversation, model: String, key: String) async throws -> LLMReply {
@@ -196,7 +225,7 @@ enum LLM {
         if status == 400 && body["reasoning_effort"] != nil && raw.lowercased().contains("reasoning") { c.plain = true; return try await openai(c, model: model, key: key) }
         guard status == 200 else { throw httpError(status, raw, p.label) }
         let j = parse(data)
-        let msg = ((j["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) ?? [:]
+        let choice = (j["choices"] as? [[String: Any]])?.first ?? [:], msg = choice["message"] as? [String: Any] ?? [:]
         var text = msg["content"] as? String ?? ""
         if let arr = msg["content"] as? [[String: Any]] { text = arr.compactMap { $0["text"] as? String }.joined() }
         let tcs = msg["tool_calls"] as? [[String: Any]] ?? []
@@ -210,7 +239,7 @@ enum LLM {
             else if let o = f["arguments"] as? [String: Any] { args = o }
             return ToolCall(id: tc["id"] as? String ?? UUID().uuidString, name: name, args: args)
         }
-        return LLMReply(text: text.trimmingCharacters(in: .whitespacesAndNewlines), calls: calls)
+        return LLMReply(text: text.trimmingCharacters(in: .whitespacesAndNewlines), calls: calls, stop: stop(choice["finish_reason"]))
     }
 
     private static func anthropic(_ c: Conversation, model: String, key: String) async throws -> LLMReply {
@@ -233,14 +262,14 @@ enum LLM {
         Spending.shared.finish(ticket, usage: TokenUsage.anthropic(data) ?? (SpendEstimate.costsNothing(status: status) ? TokenUsage(input: 0, output: 0) : nil))
         let raw = String(decoding: data, as: UTF8.self)
         guard status == 200 else { throw httpError(status, raw, "Anthropic") }
-        let content = parse(data)["content"] as? [[String: Any]] ?? []
+        let j = parse(data), content = j["content"] as? [[String: Any]] ?? []
         if !content.isEmpty { c.msgs.append(["role": "assistant", "content": content]) }
         let text = content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
         let calls = content.filter { $0["type"] as? String == "tool_use" }.compactMap { b -> ToolCall? in
             guard let id = b["id"] as? String, let name = b["name"] as? String else { return nil }
             return ToolCall(id: id, name: name, args: b["input"] as? [String: Any] ?? [:])
         }
-        return LLMReply(text: text.trimmingCharacters(in: .whitespacesAndNewlines), calls: calls)
+        return LLMReply(text: text.trimmingCharacters(in: .whitespacesAndNewlines), calls: calls, stop: stop(j["stop_reason"]))
     }
 
     static func httpError(_ status: Int, _ text: String, _ who: String) -> JarvisError {
@@ -416,7 +445,7 @@ enum Agent {
             try Task.checkCancellation()
             let r = try await model(c)
             c.steps += 1
-            if r.calls.isEmpty { final = r.text; break }
+            if r.calls.isEmpty { final = r.stop == .cutOff ? r.text + " … That is as far as I got. Say “go on” for the rest." : r.text; break }
             if image == nil && !restarted && mayLook && s.screenMode != "never" && r.calls.contains(where: { $0.name == "look_at_screen" }) {
                 if !screenConsentResolved {
                     screenConsentGranted = !requestSession.screenAccessDenied ? await screenConsent() : false

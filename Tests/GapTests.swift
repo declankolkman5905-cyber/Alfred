@@ -119,6 +119,20 @@ final class GapTests: XCTestCase {
         XCTAssertTrue(seen.first?.contains("something else is open") == true)
     }
 
+    func testAnAnswerThatIsNotWholeNeverPassesAsFinished() async throws {
+        for reason in ["MAX_TOKENS", "length", "max_tokens"] { XCTAssertEqual(LLM.stop(reason), .cutOff, reason) }
+        for reason in ["refusal", "SAFETY", "content_filter", "PROHIBITED_CONTENT"] { XCTAssertEqual(LLM.stop(reason), .declined, reason) }
+        for reason in ["STOP", "stop", "end_turn", "tool_use", "tool_calls"] { XCTAssertNil(LLM.stop(reason), reason) }
+        XCTAssertNil(LLM.stop(nil))
+        let timer = ToolCall(id: "1", name: "set_timer", args: [:])
+        XCTAssertNil(try? LLM.usable(LLMReply(text: "Half", calls: [], stop: .declined)))
+        XCTAssertNil(try? LLM.usable(LLMReply(text: "", calls: [], stop: .cutOff)))
+        XCTAssertNil(try? LLM.usable(LLMReply(text: "On it", calls: [timer], stop: .cutOff)), "half an action must not run")
+        XCTAssertEqual(try LLM.usable(LLMReply(text: "", calls: [timer])).calls.count, 1)
+        let out = try await Agent.run("tell me a story", useHistory: false, session: ToolSession(), model: { _ in LLMReply(text: "Once upon", calls: [], stop: .cutOff) })
+        XCTAssertTrue(out.text.hasPrefix("Once upon") && out.text.contains("as far as I got"), out.text)
+    }
+
     func testAnAgentWithoutTheScreenToolIsNotToldToCallIt() async {
         func prompt(_ mayLook: Bool) async -> String {
             await Agent.systemPrompt("hi", imageNote: "", extra: "", includePrivateContext: false, session: ToolSession(), mayLook: mayLook)

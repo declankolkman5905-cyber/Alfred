@@ -838,9 +838,9 @@ enum Research {
             if !gaps.uppercased().contains("NONE") { await investigate(Array(lines(gaps).prefix(2))) }
             let all = notes.joined(separator: "\n\n")
             let report = try await LLM.quick("Write a well-structured Markdown research report answering: \(question)\nUse ONLY the notes below. Cite inline as [n] using the SOURCE numbers. Include a short summary, key findings each with a confidence level (high, medium or low), open questions, and a numbered Sources list with URLs. Mark anything the notes don't support as uncertain.\n\nNOTES:\n\(all.prefix(40000))",
-                                             system: "You are a meticulous research analyst. Never invent facts or sources.")
+                                             system: "You are a meticulous research analyst. Never invent facts or sources.", partly: true)
             let checked = try await LLM.quick("Check this report against the notes. Remove or flag any claim the notes don't support, keep the citations, and return only the final Markdown report.\n\nREPORT:\n\(report)\n\nNOTES:\n\(all.prefix(30000))",
-                                              system: "You are a strict fact-checker.")
+                                              system: "You are a strict fact-checker.", partly: true)
             let final = checked.isEmpty ? report : checked
             let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HHmm"
             let title = question.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.prefix(8).joined(separator: " ")

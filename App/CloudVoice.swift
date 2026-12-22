@@ -174,6 +174,7 @@ enum CloudVoice {
         case .gemini:
             let body: [String: Any] = [
                 "model": geminiModel,
+                "store": false,   // otherwise Google keeps the spoken text for days
                 "input": [["type": "user_input", "content": [
                     ["type": "text", "text": input, "annotations": [["type": "speech_metadata", "style": butlerStyle]]]
                 ]]],
