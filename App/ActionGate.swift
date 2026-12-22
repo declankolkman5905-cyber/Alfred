@@ -161,7 +161,8 @@ enum ConsentPolicy {
 
 /// Checks on model-written destinations and the owner's words.
 extension ActionGate {
-    private static let contactWords = "(?:text|message|msg|sms|imessage|whatsapp|email|e-mail|call|phone|ring|facetime|tell|send|reply|respond)"
+    private static let contactWords = "(?:text|message|msg|sms|imessage|whatsapp|email|e-mail|call|phone|ring|facetime|tell|send|reply|respond"
+        + "|let\\s+(?!me\\b|us\\b|it\\b)\\S+(?:\\s+\\S+){0,2}\\s+know|drop\\s+\\S+(?:\\s+\\S+)?\\s+a\\s+(?:line|note))"
 
     /// Only this request's words count, and "don't call" is a refusal.
     static func askedToContact(_ words: String) -> Bool {

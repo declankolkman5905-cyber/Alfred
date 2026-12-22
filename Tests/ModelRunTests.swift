@@ -357,4 +357,13 @@ final class ModelRunTests: XCTestCase {
         let long = "https://a.example/?q=" + String(repeating: "x", count: 900) + "END"
         XCTAssertTrue(PilotController.summary(.openURL(URL(string: long)!)).hasSuffix("END"))
     }
+
+    func testLetSomeoneKnowIsAskingForAMessage() {
+        for w in ["let dad know dinner's ready", "Let my sister Anna know I'm late", "drop Sam a line", "tell Mum I'm late"] {
+            XCTAssertTrue(ActionGate.askedToContact(w), w)
+        }
+        for w in ["let me know when it rains", "let us know the score", "don't let dad know", "Don\u{2019}t let my sister know about it", "I dropped a line of code"] {
+            XCTAssertFalse(ActionGate.askedToContact(w), w)
+        }
+    }
 }

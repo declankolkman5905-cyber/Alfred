@@ -49,18 +49,18 @@ struct SpendingSection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.title).font(.subheadline)
                     if row.voice {
-                        TextField("$ per million characters", text: draft(row.key, "in")).keyboardType(.decimalPad)
+                        amount("$ per million characters", draft(row.key, "in"))
                     } else {
-                        TextField("Input $ per million tokens", text: draft(row.key, "in")).keyboardType(.decimalPad)
-                        TextField("Output $ per million tokens", text: draft(row.key, "out")).keyboardType(.decimalPad)
+                        amount("Input, $ per million tokens", draft(row.key, "in"))
+                        amount("Output, $ per million tokens", draft(row.key, "out"))
                     }
                 }
             }
             Button("Save prices") { savePrices() }
 
-            TextField("Cap ($)", text: $cap).keyboardType(.decimalPad)
-            TextField("Window (hours)", text: $windowHours).keyboardType(.decimalPad)
-            TextField("Longest reply (tokens)", text: $longestReply).keyboardType(.numberPad)
+            amount("Cap, in $", $cap)
+            amount("Window, in hours", $windowHours)
+            amount("Longest reply, in tokens", $longestReply, .numberPad)
             Button("Save limits") { saveLimits() }
 
             if let st = snap.status {
@@ -84,6 +84,13 @@ struct SpendingSection: View {
         }
         .onAppear { refresh(fillFields: true); loadKeys() }
         .onReceive(NotificationCenter.default.publisher(for: Keychain.changed)) { _ in loadKeys() }
+    }
+
+    /// A number with its name beside it, which stays when the field is filled.
+    private func amount(_ name: String, _ text: Binding<String>, _ keys: UIKeyboardType = .decimalPad) -> some View {
+        LabeledContent(name) {
+            TextField("Not set", text: text).keyboardType(keys).multilineTextAlignment(.trailing).accessibilityLabel(name)
+        }
     }
 
     private func draft(_ key: String, _ field: String) -> Binding<String> {

@@ -501,6 +501,10 @@ final class Assistant: ObservableObject {
             return "Very good. The pilot has stopped."
         }
         if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil; pilot?.stop() }   // as the Stop buttons do
+        if pendingAction != nil, Self.spokenAnswer(text) == false || ["stop that", "stop it", "cancel that", "cancel it", "don't do that", "forget it"].contains(t) {
+            pendingAction = nil
+            return "Very good."
+        }
         if ["stop", "cancel", "never mind", "nevermind", "that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
             return "Very good."
         }

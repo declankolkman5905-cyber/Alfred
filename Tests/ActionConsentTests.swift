@@ -234,7 +234,7 @@ final class ConsentGateTests: XCTestCase {
     }
 
     func testACancelWithTheNameDropsTheWaitingAction() async {
-        for words in ["Cancel, Alfred", "Stop, Alfred", "Alfred, never mind"] {
+        for words in ["Cancel, Alfred", "Stop, Alfred", "Alfred, never mind", "Don\u{2019}t", "No thanks", "Stop that", "Cancel it"] {
             a.pilotOpen = true
             a.perform(action(preapproved: false))
             XCTAssertNotNil(a.pendingAction)
