@@ -56,3 +56,9 @@ def test_rejects_non_ascii_client_keys() -> None:
         assert "ASCII" in str(exc)
     else:
         raise AssertionError("Non-ASCII client keys must be rejected.")
+
+
+
+def test_resolve_client_id_rejects_non_ascii_tokens() -> None:
+    settings = Settings(api_keys_json=json.dumps({"jarvis": "a" * 64}))
+    assert resolve_client_id("é" * 64, settings.client_api_keys) is None
