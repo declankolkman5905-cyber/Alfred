@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "alfred-brain"
-version = "0.4.0"
+version = "0.5.0"
 description = "Shared, secured intelligence service for ALFRED, Jarvis, and Alfred Ultron."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,13 +13,13 @@ dependencies = [
   "anthropic>=2.24,<3.0",
   "fastapi>=0.115",
   "google-genai>=3.0,<4.0",
+  "httpx>=0.27",
   "pydantic-settings>=2.5",
   "uvicorn[standard]>=0.30",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "httpx>=0.27",
   "pytest>=8.0",
   "pytest-asyncio>=0.24",
   "ruff>=0.6",
