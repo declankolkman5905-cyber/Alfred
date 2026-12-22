@@ -43,7 +43,10 @@ struct PermissionAccess {
     @Published private(set) var hearing = PermissionAccess.State.notAsked
     @Published private(set) var notices = PermissionAccess.State.notAsked
     @Published private(set) var keySaved = false
-    @Published private(set) var keyNote = ""
+    @Published private(set) var keyNote = "" {
+        didSet { if !keyNote.isEmpty { announce(keyNote) } }   // VoiceOver does not see a line appear
+    }
+    var announce: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
     /// The first run is not over: nothing is asked and nothing listens until it is.
     private(set) var waiting = false
     var access = PermissionAccess.phone
@@ -128,6 +131,11 @@ struct PermissionAccess {
         await access.askNotices()
         await refresh()
     }
+    /// Asked on first use too, for an owner who left the guide before its notifications page. False: nothing would ring.
+    func canNotify() async -> Bool {
+        await access.askNotices()
+        return await access.notices() == .granted
+    }
 
     // MARK: the key
 
@@ -135,6 +143,7 @@ struct PermissionAccess {
     static func looksLikeKey(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return (20...256).contains(t.count) && !t.hasPrefix("sk-")
+            && !t.hasPrefix("gen-lang-client-")   // AI Studio shows this project ID beside the keys
             && t.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
     }
 
@@ -152,6 +161,14 @@ struct PermissionAccess {
         keyNote = Settings.shared.provider == .gemini ? "Key saved, master."
             : "Key saved. To use it, choose Google Gemini in Settings."
         return true
+    }
+
+    /// "Next" and "Later". A pasted key is saved first and the page stays, so what became of it is read; the next
+    /// tap goes on. True when a key was saved just now.
+    func leave(later: Bool, pasted: String, store: (String, String) -> Bool = { Keychain.set($0, $1) }) -> Bool {
+        if page == 1 && !pasted.isEmpty { return saveKey(pasted, store: store) }
+        if later { close() } else { next() }
+        return false
     }
 
     /// No model is called without a price and a limit. For a free key: 0 for each Gemini model, and one cent a day
@@ -325,7 +342,7 @@ struct FirstStartView: View {
         plain("Get a free key") { openURL(FirstStart.keyPage) }
         field(SecureField(first.keySaved ? "Key saved. Paste to replace" : "Paste your key", text: $keyDraft)
             .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Gemini key"))
-        plain("Save key") { _ = save() }
+        plain("Save key") { if first.saveKey(keyDraft) { keySaved() } }
         if !first.keyNote.isEmpty { line(first.keyNote).foregroundStyle(Theme.highlight) }
         if s.freeOnly {
             line("Saving also notes in Settings, under Spending, that Gemini is free for you, with a limit of one cent a day if you have set none. It stays free only while its Google project has no billing, which I cannot see.")
@@ -334,11 +351,9 @@ struct FirstStartView: View {
         line("If you tap Later: without a key I cannot answer you or do what you ask. You can add one in Settings, under AI brain.")
     }
 
-    private func save() -> Bool {
-        guard first.saveKey(keyDraft) else { return false }
+    private func keySaved() {
         keyDraft = ""
         Task { await first.recordFreeKey() }
-        return true
     }
 
     private func line(_ text: String) -> some View {
@@ -387,13 +402,15 @@ struct FirstStartView: View {
         plain("Back") { first.back() }.disabled(page == 0)
     }
     private var laterButton: some View {
-        plain("Later") { first.close() }.accessibilityHint("Closes the guide. Settings can show it again.")
+        plain("Later") {
+            if first.leave(later: true, pasted: keyDraft) { keySaved() }
+            else { keyDraft = "" }   // what was no key must not hold the guide open
+        }
+        .accessibilityHint("Closes the guide. Settings can show it again.")
     }
     private var nextButton: some View {
         Button {
-            // A pasted key is not lost by going on.
-            if page == 1 && !keyDraft.isEmpty && !save() { return }
-            first.next()
+            if first.leave(later: false, pasted: keyDraft) { keySaved() }
         } label: {
             Text(page + 1 == FirstStart.pages ? "Finish" : "Next").foregroundStyle(Theme.backgroundTop)
                 .frame(maxWidth: .infinity, minHeight: 32)

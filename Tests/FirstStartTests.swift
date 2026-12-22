@@ -173,4 +173,52 @@ import UltronKit
         XCTAssertFalse(FirstStart.markGeminiFree(damaged, setPrice: { prices[$0] = $1 }, setLimits: { limits.append($0) }))
         XCTAssertTrue(prices.isEmpty && limits.isEmpty)
     }
+
+    /// Left the guide before its notifications page: the first timer or alarm asks, and none is called set if it can't ring.
+    func testATimerOrAlarmAsksForNotificationsAndNeverClaimsOneThatCannotRing() async {
+        let phone = Phone(), mode = Settings.shared.approvalMode
+        phone.notices = .refused
+        Settings.shared.approvalMode = "smart"   // the owner's own request: no sheet
+        FirstStart.shared.access = phone.access
+        defer { Settings.shared.approvalMode = mode; FirstStart.shared.access = .phone }
+        let timer = await Tools.run("set_timer", ["minutes": 10], env: ToolEnv(userText: "set a timer for ten minutes"))
+        let alarm = await Tools.run("set_alarm", ["time": "2099-01-01T07:00"], env: ToolEnv(userText: "set an alarm"))
+        XCTAssertEqual(phone.asked, ["notices", "notices"])
+        XCTAssertTrue(timer.contains("would not ring"), timer)
+        XCTAssertTrue(alarm.contains("would not ring"), alarm)
+        phone.notices = .granted
+        let set = await Tools.run("set_timer", ["minutes": 10], env: ToolEnv(userText: "set a timer for ten minutes"))
+        XCTAssertTrue(set.hasPrefix("Timer set"), set)
+    }
+
+    func testAProjectIdCopiedFromAIStudioIsNotSavedOverAKey() {
+        let first = FirstStart(defaults: defaults(), readable: true, isOld: { false })
+        var stored: [String] = []
+        XCTAssertFalse(first.saveKey("gen-lang-client-0123456789") { stored.append($1); return true })
+        XCTAssertEqual(stored, [])
+    }
+
+    func testNextAndLaterSaveAPastedKeyAndStayOnceSoItsNoteIsRead() {
+        for later in [false, true] {
+            let first = FirstStart(defaults: defaults(), readable: true, isOld: { false })
+            var stored: [String] = []
+            let store: (String, String) -> Bool = { stored.append($1); return true }
+            first.next()
+            XCTAssertTrue(first.leave(later: later, pasted: "AIzaSyA1234567890abcdefghij", store: store))
+            XCTAssertEqual(stored.count, 1)
+            XCTAssertEqual(first.page, 1)
+            XCTAssertFalse(first.keyNote.isEmpty)
+            XCTAssertFalse(first.leave(later: later, pasted: "", store: store))
+            XCTAssertEqual(first.page, later ? nil : 2)
+        }
+    }
+
+    func testWhatBecameOfAKeyIsSpokenEveryTime() {
+        let first = FirstStart(defaults: defaults(), readable: true, isOld: { false })
+        var spoken: [String] = []
+        first.announce = { spoken.append($0) }
+        _ = first.saveKey("hello")
+        _ = first.saveKey("hello")
+        XCTAssertEqual(spoken, [first.keyNote, first.keyNote])
+    }
 }

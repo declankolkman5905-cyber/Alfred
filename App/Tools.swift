@@ -686,6 +686,9 @@ enum Tools {
             guard await askAction(env, "Set this timer?", "Alfred will start a \(Int(m.rounded()))-minute timer labelled \(label).", approve: "Set timer", action: "set timer") else {
                 return consentDenied(env, "set that timer")
             }
+            guard await FirstStart.shared.canNotify() else {
+                return env.fail("no_access", "Notifications are off, so a timer would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again.")
+            }
             let endDate = Date().addingTimeInterval(m * 60)
             await Notify.schedule(title: "⏱ \(label) done", body: "Your \(Int(m.rounded()))-minute timer finished.", at: endDate)
             let live = LiveTimer.start(label: label, endDate: endDate)
@@ -700,6 +703,9 @@ enum Tools {
             let label = s(a, "label").isEmpty ? "Alarm" : s(a, "label")
             guard await askAction(env, "Set this alarm?", "Alfred will schedule an alert for \(when.0.formatted(date: .long, time: .shortened)), labelled \(label).", approve: "Set alarm", action: "set alarm") else {
                 return consentDenied(env, "set that alarm")
+            }
+            guard await FirstStart.shared.canNotify() else {
+                return env.fail("no_access", "Notifications are off, so an alarm would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again.")
             }
             await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0)
             return "Set as a notification for \(when.0.formatted(date: .abbreviated, time: .shortened)). It won't ring through silent mode; add a \"Jarvis Alarm\" helper shortcut for real Clock alarms."
