@@ -10,7 +10,7 @@ response provenance.
 
 The default configuration is local-only:
 
-- Ollama serves the local open-weight model (`qwen2.5:3b` by default).
+- Ollama serves the local open-weight model (`qwen3:0.6b` by default; approximately 523 MB).
 - `GEMINI_ENABLED=false`.
 - `ANTHROPIC_ENABLED=false`.
 - `CLAUDE_COLLABORATION_ENABLED=false`.
@@ -28,24 +28,26 @@ storage, and time.
 ## Local backends
 
 - **Ollama:** the default backend, configured by `OLLAMA_BASE_URL` and `OLLAMA_MODEL`. The current
-  Ollama macOS app requires macOS 14 or newer. Pull a model with `ollama pull qwen2.5:3b`.
+  Ollama macOS app requires macOS 14 or newer. Pull a model with `ollama pull qwen3:0.6b`.
 - **llama.cpp Python bindings:** optional in-process CPU backend for GGUF files. Install the
   optional dependency with `CMAKE_ARGS="-DGGML_METAL=OFF" pip install -e ".[dev,local-llama]"`,
   then set `LOCAL_PROVIDER_BACKEND=llama_cpp` and `LLAMA_CPP_MODEL_PATH` to a local GGUF file.
-  The Qwen2.5 3B Instruct Q4_K_M file is roughly 2.1 GB; weights are git-ignored and must not be
-  committed. Catalina compatibility has not been verified; compile from source with Xcode Command
-  Line Tools, and treat this as experimental on older Intel Macs.
+  The Qwen3 0.6B Q4_K_M file is approximately 484 MB and is available from
+  [TensorBlock's Qwen3 GGUF repository](https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF).
+  The model is Apache-2.0 licensed. Weights are git-ignored and must not be committed.
+  Catalina compatibility has not been verified; compile from source with Xcode Command Line
+  Tools, and treat this as experimental on older Intel Macs.
 
 ## Provider tiers
 
 1. **Local tier:** use the configured Ollama or llama.cpp backend without paid inference calls.
 2. **Gemini tier:** optional. Enable only by setting `GEMINI_ENABLED=true`, providing
    `GEMINI_API_KEY`, and choosing a positive `GEMINI_MONTHLY_REQUEST_LIMIT`.
-3. **Collaborative tier:** optional. Enable Anthropic with `ANTHROPIC_ENABLED=true`, supply
-   `ANTHROPIC_API_KEY`, set a positive `ANTHROPIC_MONTHLY_REQUEST_LIMIT`, and explicitly set
-   `CLAUDE_COLLABORATION_ENABLED=true`. The local model and Claude independently analyse a
-   selected task; the local model synthesizes the final response. This uses Anthropic API
-   capacity and may incur charges.
+3. **Claude escalation:** optional. Enable Anthropic with `ANTHROPIC_ENABLED=true`, supply
+   `ANTHROPIC_API_KEY`, and set a positive `ANTHROPIC_MONTHLY_REQUEST_LIMIT`. Keep
+   `CLAUDE_COLLABORATION_ENABLED=false` to reserve Claude for explicit per-request selection
+   (`provider="claude"`). Set it to true only when automatic Claude collaboration is wanted.
+   Claude requests use Anthropic API capacity and may incur charges.
 
 ## Routing and cost controls
 
