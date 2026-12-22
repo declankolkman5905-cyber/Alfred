@@ -77,7 +77,11 @@ enum SelfCheck {
         var chosen: Bool
         /// "Only free services" keeps it from being called.
         var mayCharge: Bool
+        var meter = Meter.open
     }
+
+    /// Whether the spend meter would let a call through; every AI call and online voice passes it.
+    enum Meter: CaseIterable { case open, noLimits, noPrice, notFree, stopped }
 
     enum VoiceState: CaseIterable { case automatic, chosen, missing, cloud, noKey, mayCharge, unknown }
 
@@ -90,6 +94,8 @@ enum SelfCheck {
         var services: [Service] = []
         var othersMayStepIn = true
         var voice = VoiceState.unknown
+        /// Counts only for an online voice.
+        var voiceMeter = Meter.open
         var screen: ShareState?
         var ultron: OwnerKeyStatus?
         var freeGB: Double?
@@ -126,7 +132,7 @@ enum SelfCheck {
             add("ai." + s.provider.rawValue, s.provider == .custom ? "Your own AI server" : s.provider.label, "sparkles", state, sentence)
         }
 
-        let (voiceState, voiceLine) = voice(f.voice)
+        let (voiceState, voiceLine) = voice(f.voice, f.voiceMeter)
         add("voice", "Voice", "person.wave.2", voiceState, voiceLine)
 
         let (screenState, screenLine) = screen(f.screen)
@@ -198,10 +204,33 @@ enum SelfCheck {
                             : (.offByChoice, "It may charge, so Only free services keeps it off.")
         }
         if !s.chosen && !othersMayStepIn { return (.offByChoice, "Set up, but you told me to use only your chosen service.") }
+        // One that isn't chosen only can't step in: no reason to nag.
+        if let why = refusal(s.meter) { return (s.chosen ? .needsYou : .offByChoice, why) }
         return (.good, "Set up. I haven't asked it anything, so I can't promise it answers.")
     }
 
-    private static func voice(_ v: VoiceState) -> (CheckState, String) {
+    private static func refusal(_ m: Meter) -> String? {
+        switch m {
+        case .open: return nil
+        case .noLimits: return "Enter a spending cap, a window and its price in Settings, under Spending."
+        case .noPrice: return "Enter its price in Settings, under Spending. If it's free for you, enter 0."
+        case .notFree: return "Only free services is on, but its price isn't 0. Check Settings, under Spending."
+        case .stopped: return "My spend meter has stopped paid and free calls. See Settings, under Spending."
+        }
+    }
+
+    /// `keys`: the price keys a call may use. Any one the meter accepts is enough.
+    static func meter(_ keys: [String], _ snap: SpendSnapshot, freeOnly: Bool) -> Meter {
+        if snap.problem != nil || snap.status?.circuitOpen == true { return .stopped }
+        if snap.settings == nil { return .noLimits }
+        let priced = keys.filter { snap.prices[$0] != nil }
+        if priced.isEmpty { return .noPrice }
+        if freeOnly && !priced.contains(where: { SpendRules.paidRefusal($0, snap.prices[$0]) == nil }) { return .notFree }
+        return .open
+    }
+
+    private static func voice(_ v: VoiceState, _ m: Meter) -> (CheckState, String) {
+        if v == .cloud, let why = refusal(m) { return (.needsYou, why) }
         switch v {
         case .automatic: return (.good, "I'm using the iPhone's voice.")
         case .chosen: return (.good, "Your chosen voice is on this iPhone.")
@@ -219,7 +248,9 @@ enum SelfCheck {
         case .noFolder?: return (.broken, "There is no shared folder for screen pictures. Reinstall me with iloader.")
         case .never?, .ended?: return (.offByChoice, "Installed, but not sharing. Tap Screen when you want me to look.")
         case .starting?: return (.cantTell, "Sharing is just starting. Check again in a moment.")
-        case .noPicture?, .lost?, .unseen?: return (.needsYou, "No picture reaches me. Stop sharing, then start it again.")
+        case .noPicture?: return (.needsYou, "No picture reaches me. Stop sharing, then start it again.")
+        case .lost?: return (.offByChoice, "Screen sharing stopped by itself. Tap Screen to start it again.")
+        case .unseen?: return (.offByChoice, "Your screen is recorded or mirrored, but not to me. Tap Screen to share it.")
         case .live?: return (.good, "I can see your screen.")
         case nil: return (.cantTell, "I can't tell whether screen sharing works.")
         }
@@ -334,15 +365,20 @@ enum SelfCheck {
         f.online = net == "checking" ? nil : net != "offline"
 
         f.othersMayStepIn = s.useOtherServices
+        // Reads the meter's files, so off the main thread.
+        let spend = await Task.detached { Spending.shared.snapshot() }.value
         f.services = Provider.allCases.map { p in
             let chosen = p == s.provider
             let model = (chosen ? s.modelList.first : p.models.first) ?? ""
             let ready = p == .custom ? !s.baseURL.isEmpty : Keychain.has("key." + p.rawValue)
             return Service(provider: p, ready: ready, chosen: chosen,
-                           mayCharge: s.freeOnly && !SpendRules.canBeFree(Spending.modelKey(p, model)))
+                           mayCharge: s.freeOnly && !SpendRules.canBeFree(Spending.modelKey(p, model)),
+                           // As ModelChoice does: a service stepping in is asked with its first model only.
+                           meter: meter((chosen ? s.modelList : [model]).map { Spending.modelKey(p, $0) }, spend, freeOnly: s.freeOnly))
         }
 
         if let p = CloudProvider(rawValue: s.voiceEngine) {
+            f.voiceMeter = meter([Spending.voiceKey(p, CloudVoice.model(p))], spend, freeOnly: s.freeOnly)
             if s.freeOnly && !SpendRules.canBeFree(Spending.voiceKey(p, "")) { f.voice = .mayCharge }
             else { f.voice = Keychain.has(p.keyAccount) ? .cloud : .noKey }
         } else {

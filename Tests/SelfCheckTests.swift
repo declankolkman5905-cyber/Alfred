@@ -1,4 +1,5 @@
 import XCTest
+import UltronKit
 @testable import Jarvis
 
 /// "Check yourself": what the states say, the short spoken line and which sentences ask for it.
@@ -36,6 +37,11 @@ final class SelfCheckTests: XCTestCase {
         for s: ShareState in [.noExtension, .noFolder, .never, .starting, .noPicture, .ended, .lost, .unseen, .live(still: 1)] {
             var f = SelfCheck.Facts(); f.screen = s; all.append(f)
         }
+        for m in SelfCheck.Meter.allCases {
+            var f = allGood(); f.voice = .cloud; f.voiceMeter = m
+            f.services = [.init(provider: .gemini, ready: true, chosen: true, mayCharge: false, meter: m)]
+            all.append(f)
+        }
         for u: OwnerKeyStatus in [.ready, .needsReset, .notSetUp, .unavailable] { var f = SelfCheck.Facts(); f.ultron = u; all.append(f) }
         for n in [-1.0, 0, 0.1, 0.5, 1, 100, 200_000, 600_000] { var f = SelfCheck.Facts(); f.freeGB = n; f.signingLeft = n; all.append(f) }
         for f in all {
@@ -68,6 +74,57 @@ final class SelfCheckTests: XCTestCase {
                       .init(provider: .anthropic, ready: true, chosen: false, mayCharge: true)]
         XCTAssertEqual(row("ai.gemini", f).state, .needsYou)
         XCTAssertEqual(row("ai.anthropic", f).state, .offByChoice)
+    }
+
+    func testAServiceTheMeterWouldRefuseIsNeverCalledGood() {
+        for m in SelfCheck.Meter.allCases where m != .open {
+            var f = allGood()
+            f.services = [.init(provider: .gemini, ready: true, chosen: true, mayCharge: false, meter: m),
+                          .init(provider: .openrouter, ready: true, chosen: false, mayCharge: false, meter: m)]
+            f.voice = .cloud; f.voiceMeter = m
+            XCTAssertEqual(row("ai.gemini", f).state, .needsYou)
+            XCTAssertEqual(row("ai.openrouter", f).state, .offByChoice)
+            XCTAssertEqual(row("voice", f).state, .needsYou)
+            XCTAssertTrue(SelfCheck.summary(SelfCheck.results(f)).hasPrefix("Two things need you"))
+        }
+    }
+
+    func testTheMeterIsReadAsItWouldAnswerACall() throws {
+        let keys = ["gemini:a", "gemini:b"]
+        let free = ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0)
+        let paid = ModelPrice(inputMicrosPerMillion: 5, outputMicrosPerMillion: 5)
+        var snap = SpendSnapshot()
+        func seen(freeOnly: Bool = true) -> SelfCheck.Meter { SelfCheck.meter(keys, snap, freeOnly: freeOnly) }
+        XCTAssertEqual(seen(), .noLimits)
+        snap.settings = try MeterSettings(capMicros: 1_000_000, windowSecs: 3600, maxConcurrentCalls: 4,
+                                          maxInputTokens: 1000, maxOutputTokens: 1000)
+        XCTAssertEqual(seen(), .noPrice)
+        snap.prices = ["gemini:b": paid]
+        XCTAssertEqual(seen(), .notFree)
+        XCTAssertEqual(seen(freeOnly: false), .open)
+        snap.prices["gemini:a"] = free
+        XCTAssertEqual(seen(), .open)
+        snap.problem = "Damaged."
+        XCTAssertEqual(seen(), .stopped)
+    }
+
+    /// A new install has no cap, so neither the pasted key nor the online voice can be used yet.
+    @MainActor func testOnANewInstallWhatIsReadSaysTheMeterRefuses() async {
+        let s = Settings.shared
+        let was = (s.voiceEngine, s.providerRaw)
+        defer { (s.voiceEngine, s.providerRaw) = was }
+        (s.voiceEngine, s.providerRaw) = ("elevenlabs", "gemini")
+        let f = await SelfCheck.read()
+        XCTAssertEqual(f.services.first { $0.chosen }?.meter, .noLimits)
+        XCTAssertEqual(f.voiceMeter, .noLimits)
+    }
+
+    func testAShareThatIsNotOnIsNeverToldToStop() {
+        for s: ShareState in [.lost, .unseen] {
+            var f = allGood(); f.screen = s
+            XCTAssertEqual(row("screen", f).state, .offByChoice)
+            XCTAssertFalse(row("screen", f).sentence.contains("Stop sharing"), row("screen", f).sentence)
+        }
     }
 
     func testAllWellIsSaidOnlyWhenNothingIsWrongOrUnknown() {
