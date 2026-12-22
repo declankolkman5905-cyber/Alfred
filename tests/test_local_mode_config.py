@@ -28,7 +28,7 @@ def test_cloud_defaults_remain_opt_in_for_automatic_collaboration():
     assert settings.claude_collaboration_enabled is False
 
 
-def test_enabling_collaboration_requires_anthropic_key():
+def test_enabling_collaboration_requires_anthropic_provider_opt_in():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
         claude_collaboration_enabled=True,
@@ -38,7 +38,7 @@ def test_enabling_collaboration_requires_anthropic_key():
     except ValueError as exc:
         assert "ANTHROPIC_ENABLED" in str(exc)
     else:
-        raise AssertionError("Claude collaboration must require an Anthropic API key.")
+        raise AssertionError("Claude collaboration must require explicit Anthropic enablement.")
 
 
 
