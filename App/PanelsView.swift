@@ -125,8 +125,6 @@ struct SettingsView: View {
     @State private var keyFor = Settings.shared.provider
     @State private var helperName = ""
     @State private var helperAbout = ""
-    @State private var testResult = ""
-    @State private var testing = false
 
     var body: some View {
         NavigationStack {
@@ -303,19 +301,11 @@ struct SettingsView: View {
                         Text("Signing date unknown")
                             .accessibilityLabel("Signing date unknown")
                     }
+                    NavigationLink("Self-check") { SelfCheckView() }
                     NavigationLink("Owner key") { OwnerKeyView() }
                     NavigationLink("Action log") { ActionLogView() }
                     Button("Grant all permissions") { grantAll() }
                         .accessibilityHint("Lets Alfred use your calendar, reminders, photos, contacts, location and notifications")
-                    Button(testing ? "Testing…" : "Run self-test") {
-                        testing = true
-                        Task {
-                            testResult = await Assistant.shared.selfTest()
-                            testing = false
-                        }
-                    }
-                    .disabled(testing)
-                    if !testResult.isEmpty { Text(testResult).font(.footnote) }
                 }
             }
             .navigationTitle("Settings")

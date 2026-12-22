@@ -537,6 +537,8 @@ final class Assistant: ObservableObject {
 
     private func process(_ text: String, image: ImageInput?) async -> AgentOutcome {
         if let quick = localCommand(text) { return AgentOutcome(text: quick, actions: []) }
+        // Needs no AI service and opens nothing.
+        if SelfCheck.isRequest(Self.nameless(text)) { return AgentOutcome(text: SelfCheck.summary(await SelfCheck.current()), actions: []) }
         do {
             await MemoryStore.shared.compact { history in
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
@@ -836,7 +838,7 @@ final class Assistant: ObservableObject {
     }
 
     /// `text` in lowercase words without punctuation, wake words or `also`.
-    private static func nameless(_ text: String, also: [String] = ["please", "master"]) -> String {
+    static func nameless(_ text: String, also: [String] = ["please", "master"]) -> String {
         // Longest first, so "hey alfred" goes whole; a wake word may be several words.
         let ignored = (["alfred", "jarvis", "ultron"] + also + shared.voice.variants().keys).map(plain).sorted { $0.count > $1.count }
         var words = " \(plain(text)) "
@@ -986,28 +988,5 @@ final class Assistant: ObservableObject {
     }
     private func updateJob(_ id: UUID, status: String) {
         if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].status = status }
-    }
-
-    // MARK: diagnostics
-    func selfTest() async -> String {
-        var lines: [String] = []
-        lines.append(settings.apiKey.isEmpty && settings.provider != .custom ? "❌ No API key saved" : "✅ API key saved")
-        if case .go(let stops) = LLM.plan("") {
-            for stop in stops.dropFirst() { lines.append("✅ \(stop.service.short) can step in (\(stop.models.first ?? "?"))") }
-        }
-        do {
-            let r = try await LLM.quick("Reply with exactly one word: Online")
-            lines.append("✅ AI brain (\(settings.modelList.first ?? "?")): \(r.prefix(30))")
-        } catch {
-            lines.append("❌ AI brain: \((error as? JarvisError)?.message ?? error.localizedDescription)")
-        }
-        lines.append((await Web.search("weather today")).hasPrefix("1.") ? "✅ Web search" : "⚠️ Web search limited (Wikipedia fallback)")
-        lines.append((await Web.news("")).hasPrefix("Top") ? "✅ News" : "⚠️ News unavailable")
-        lines.append(SFSpeechRecognizer.authorizationStatus() == .authorized ? "✅ Speech recognition" : "⚠️ Speech recognition not allowed")
-        lines.append(AVAudioApplication.shared.recordPermission == .granted ? "✅ Microphone" : "⚠️ Microphone not allowed")
-        let sharing = SharedScreen.state
-        lines.append(([.noExtension, .noFolder, .noPicture, .lost, .unseen].contains(sharing) ? "⚠️ " : "✅ Screen sharing can connect. ") + sharing.line)
-        lines.append(voice.isRunning ? "✅ Listening for: \(settings.wakeList.joined(separator: ", "))" : "⏸ Not listening right now")
-        return lines.joined(separator: "\n")
     }
 }
