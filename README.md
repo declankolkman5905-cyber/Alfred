@@ -19,7 +19,7 @@ The v0.4 foundation adds authenticated saved-memory create/list/delete endpoints
 
 1. Use Python 3.12 or newer.
 2. Copy `.env.example` to `.env`.
-3. Set the Gemini and/or Anthropic API key. Generate separate high-entropy API keys for each client application.
+3. Set the Gemini and/or Anthropic API key. Generate separate high-entropy API keys for each client application. The service validates configuration at startup and refuses to start without at least one client key and the credential for the selected default provider.
 4. Install the project and run the API:
 
 ```bash
