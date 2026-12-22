@@ -3,6 +3,7 @@
 from typing import Any
 
 from google import genai
+from google.genai import types
 
 from alfred_brain.providers.base import ProviderResult
 
@@ -20,7 +21,13 @@ def _serialize_step(step: Any) -> dict[str, Any]:
 class GeminiProvider:
     def __init__(self, *, api_key: str, model: str) -> None:
         self.model = model
-        self._client = genai.Client(api_key=api_key)
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=60_000,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
 
     async def generate_reply(
         self,
@@ -70,6 +77,7 @@ class GeminiProvider:
                 "max_output_tokens": max_output_tokens,
                 "thinking_level": "low",
             },
+            automatic_continuation=False,
         )
         reply = (interaction.output_text or "").strip()
         if not reply:
