@@ -26,7 +26,7 @@ async def require_client(
         )
 
     token = authorization.removeprefix("Bearer ").strip()
-    if not token:
+    if not token or not token.isascii():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials.")
 
     try:
