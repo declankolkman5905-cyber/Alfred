@@ -10,7 +10,7 @@
 - Existing database rows migrate to app-private scope by default; old history is never retroactively shared.
 - Gemini and Anthropic provider keys are read from server environment configuration, not source files.
 - Provider selection is constrained to configured provider names; missing credentials fail closed.
-- Gemini interactions use `store=False`; conversation history is retained in the ALFRED Brain SQLite store.
+- Gemini interactions use `store=False`; conversation history and the provider-specific step metadata needed for stateless continuation are retained in the ALFRED Brain SQLite store and are never returned in the public API response.
 - The initial assistant has no shell, filesystem, browser, or general-purpose tool execution.
 - Provider errors are returned generically rather than exposing stack traces or credentials.
 
@@ -26,7 +26,7 @@ Client bearer keys authenticate the calling application, not the individual end 
 4. Ensure the hosting platform injects `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
 5. Add per-client rate limits, request quotas, and abuse monitoring.
 6. Implement key rotation and revocation without requiring a source-code change.
-7. Configure database encryption/volume protection, backups, retention, and deletion workflows.
+7. Configure database encryption/volume protection, backups, retention, and deletion workflows. The database contains message content and Gemini continuation metadata, so treat it as sensitive data.
 8. Define user consent, privacy notices, and a policy for shared memory.
 9. Add request IDs, structured audit events, and metrics while excluding secrets and private message bodies.
 10. Restrict CORS to exact trusted origins if browser clients are introduced.
