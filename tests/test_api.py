@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from alfred_brain import main
 from alfred_brain.config import Settings
+from alfred_brain.providers.base import ProviderResult
 
 
 class FakeProvider:
@@ -149,3 +150,64 @@ def test_previous_turn_is_passed_to_selected_provider(api_client) -> None:
         "Remember the blue folder.",
         "claude reply: Remember the blue folder.",
     ]
+
+
+
+def test_api_persists_provider_state_without_exposing_it(api_client) -> None:
+    client, api_key = api_client
+
+    class StatefulProvider(FakeProvider):
+        async def generate_reply(
+            self,
+            *,
+            system_instruction: str,
+            history: list[dict],
+            user_message: str,
+            max_output_tokens: int,
+        ) -> ProviderResult:
+            self.last_history = history
+            return ProviderResult(
+                text=f"stateful reply: {user_message}",
+                provider_data={
+                    "gemini_interaction_steps": [
+                        {"type": "thought", "signature": "private-signature"},
+                        {
+                            "type": "model_output",
+                            "content": [{"type": "text", "text": "private continuation"}],
+                        },
+                    ]
+                },
+            )
+
+    provider = StatefulProvider("gemini")
+    main.app.state.providers["gemini"] = provider
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    first = client.post(
+        "/v1/chat",
+        json=chat_payload(message="First turn"),
+        headers=headers,
+    )
+    second = client.post(
+        "/v1/chat",
+        json=chat_payload(message="Second turn"),
+        headers=headers,
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert "provider_data" not in first.json()
+    assert "private-signature" not in first.text
+    assert provider.last_history[-1]["provider_data"]["gemini_interaction_steps"][0][
+        "signature"
+    ] == "private-signature"
+
+
+def test_chat_rejects_non_ascii_bearer_tokens(api_client) -> None:
+    client, _ = api_client
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(),
+        headers={"Authorization": f"Bearer {'é' * 64}"},
+    )
+    assert response.status_code == 401
