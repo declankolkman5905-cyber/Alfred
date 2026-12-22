@@ -195,10 +195,18 @@ struct HUDView: View {
             Theme.background
                 .ignoresSafeArea()
             VStack(spacing: 10) {
-                HStack {
-                    Text(settings.name.uppercased()).font(.system(.title2, design: .monospaced).bold()).tracking(6).lineLimit(1).minimumScaleFactor(0.6)
-                    Spacer()
-                    TelemetryBar()
+                // Two rows where one would squeeze the readings away.
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        nameLabel
+                        Spacer()
+                        TelemetryBar()
+                    }
+                    VStack(alignment: .leading) {
+                        nameLabel
+                        TelemetryBar()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .foregroundStyle(Theme.accent)
@@ -209,17 +217,16 @@ struct HUDView: View {
 
                 Text(a.phase.rawValue.uppercased())
                     .font(.system(.caption, design: .monospaced)).tracking(4).foregroundStyle(Theme.accent)
-                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .lineLimit(1).minimumScaleFactor(0.3)   // the tracking does not shrink with the letters
                 if !voice.heard.isEmpty && (a.phase == .heard || a.phase == .listening) {
                     Text("“\(voice.heard)”").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
-                // At the accessibility sizes the whole message counts for more than the waveform and the figure.
+                // At the accessibility sizes the message scrolls in its share, and the waveform gives up its room.
                 if !voice.problem.isEmpty && typeSize.isAccessibilitySize {
                     ViewThatFits(in: .vertical) {
                         wholeProblem
                         ScrollView { wholeProblem }
                     }
-                    .layoutPriority(1)
                 } else {
                     if !voice.problem.isEmpty { problemLabel }
                     Waveform(level: voice.level).accessibilityHidden(true)
@@ -268,7 +275,20 @@ struct HUDView: View {
         showPilot = true
     }
 
-    private func tapCore() { a.faceTap() }
+    private func tapCore() {
+        if a.phase.tapStops { a.faceTap() } else { announcingRepeat { a.faceTap() } }
+    }
+
+    /// `onChange` is silent when a new try ends in the same fault, so that one is announced here.
+    private func announcingRepeat(_ attempt: () -> Void) {
+        let before = voice.problem
+        attempt()
+        if !before.isEmpty && voice.problem == before { AccessibilityNotification.Announcement(before).post() }
+    }
+
+    private var nameLabel: some View {
+        Text(settings.name.uppercased()).font(.system(.title2, design: .monospaced).bold()).tracking(6).lineLimit(1).minimumScaleFactor(0.6)
+    }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
@@ -322,7 +342,7 @@ struct HUDView: View {
     }
 
     @ViewBuilder private var controlsRowOne: some View {
-        Button { a.listenNow(greet: false) } label: { Label("Talk", systemImage: "mic.fill") }
+        Button { announcingRepeat { a.listenNow(greet: false) } } label: { Label("Talk", systemImage: "mic.fill") }
         Button { a.cancelCurrent() } label: { Label("Stop", systemImage: "stop.fill") }
             .accessibilityLabel("Stop Alfred")
         Button { showCamera = true } label: { Label("Look", systemImage: "camera.fill") }
