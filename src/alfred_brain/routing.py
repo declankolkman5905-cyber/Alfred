@@ -1,8 +1,5 @@
-"""Deterministic task routing policy for ALFRED Core.
-
-This module chooses a cost-aware route; it does not pretend to be a language model.
-Provider execution is handled by the service layer.
-"""
+"""Transparent, cost-aware request routing policy for ALFRED Core."""
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -19,55 +16,84 @@ class RouteDecision:
     reason: str
 
 
-# Explicitly complex/high-stakes work should receive independent model review.
 _COLLABORATIVE_MARKERS = (
-    "security audit", "threat model", "architecture review", "production incident",
-    "data migration", "privacy review", "critical bug", "race condition",
-    "cryptography", "authentication design", "authorization design",
-    "review this entire repository", "design the system",
+    "security audit",
+    "threat model",
+    "architecture review",
+    "production incident",
+    "data migration",
+    "privacy review",
+    "critical bug",
+    "race condition",
+    "cryptography",
+    "authentication design",
+    "authorization design",
+    "review this entire repository",
+    "design the system",
+    "penetration test",
 )
 _GEMINI_MARKERS = (
-    "debug", "debugging", "write code", "refactor", "compare", "analyze",
-    "analyse", "research", "summarize this", "summarise this", "plan a project",
-    "explain in detail", "multiple steps", "trade-offs", "tradeoffs",
+    "debug",
+    "debugging",
+    "write code",
+    "write a program",
+    "refactor",
+    "compare",
+    "analyze",
+    "analyse",
+    "research",
+    "summarize",
+    "summarise",
+    "plan a project",
+    "explain",
+    "step by step",
+    "multiple steps",
+    "trade-offs",
+    "tradeoffs",
+    "implement",
+    "build me",
+    "create a",
+    "fix this",
+    "review this",
+    "design a",
+    "programming",
+    "code review",
 )
-_LOCAL_MARKERS = (
-    "hello", "hi", "hey", "thanks", "thank you", "good morning",
-    "good afternoon", "good evening", "what time", "convert ",
-)
+
+
+def _contains_marker(text: str, markers: tuple[str, ...]) -> bool:
+    """Match whole words/phrases so short fragments do not trigger false positives."""
+    return any(re.search(rf"\b{re.escape(marker)}\b", text) for marker in markers)
 
 
 def classify_task(message: str) -> RouteDecision:
-    """Classify a request conservatively, using transparent rules rather than keywords alone."""
+    """Route simple prompts locally and escalate only when complexity signals appear."""
     normalized = " ".join(message.casefold().split())
     if not normalized:
         return RouteDecision(TaskTier.LOCAL, "Empty input; no model work is needed.")
 
-    if any(marker in normalized for marker in _COLLABORATIVE_MARKERS):
+    if _contains_marker(normalized, _COLLABORATIVE_MARKERS):
         return RouteDecision(
             TaskTier.COLLABORATIVE,
             "The request indicates high-impact engineering, security, or system-level work.",
         )
 
-    if len(normalized) > 1800 or normalized.count("?") >= 4:
+    word_count = len(normalized.split())
+    if len(normalized) > 1_000 or word_count > 100 or normalized.count("?") >= 3:
         return RouteDecision(
             TaskTier.GEMINI,
-            "The request is long or contains several questions and benefits from a capable model.",
+            "The request is long or contains several questions and benefits from deeper analysis.",
         )
 
-    if any(marker in normalized for marker in _GEMINI_MARKERS):
+    if _contains_marker(normalized, _GEMINI_MARKERS):
         return RouteDecision(
             TaskTier.GEMINI,
-            "The request involves analysis, coding, research, or multi-step planning.",
+            "The request involves coding, research, comparison, or multi-step reasoning.",
         )
 
-    if any(marker in normalized for marker in _LOCAL_MARKERS) and len(normalized) < 240:
-        return RouteDecision(TaskTier.LOCAL, "A short conversational or deterministic request.")
-
-    # Default to the local tier to avoid spending API credits on routine prompts.
     return RouteDecision(
         TaskTier.LOCAL,
-        "No complexity signal was detected; use the local tier and escalate if needed.",
+        "A routine request with no strong signal for more expensive model routing.",
     )
 
 
@@ -78,19 +104,19 @@ def resolve_available_tier(
     gemini_available: bool,
     claude_available: bool,
 ) -> RouteDecision:
-    """Choose a safe available route without silently invoking a paid fallback."""
+    """Choose an available route and disclose every downgrade or fallback."""
     if decision.tier is TaskTier.COLLABORATIVE:
         if local_available and claude_available:
             return decision
         if gemini_available:
             return RouteDecision(
                 TaskTier.GEMINI,
-                "Collaborative providers are unavailable; using Gemini without claiming a review.",
+                "Collaboration is unavailable or disabled; using Gemini instead.",
             )
         if local_available:
             return RouteDecision(
                 TaskTier.LOCAL,
-                "Paid providers are unavailable; using the local model only.",
+                "Cloud providers are unavailable; using the local model only.",
             )
         raise RuntimeError("No AI provider is configured.")
 
