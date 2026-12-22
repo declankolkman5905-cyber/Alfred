@@ -89,6 +89,10 @@ class MemoryStore:
             )
             await db.commit()
 
+        if not self._use_uri:
+            # Conversation and model continuation data are private credentials-adjacent data.
+            Path(self.database_path).chmod(0o600)
+
     async def close(self) -> None:
         """Close the anchor connection used to keep an in-memory database alive."""
         if self._anchor_connection is not None:
