@@ -77,7 +77,7 @@ struct CreatureMotion {
 }
 
 /// One frame of the butler at a given time, in seconds. Same inputs, same picture.
-/// `still` shows the settled picture for the mode, for Reduce Motion; his mouth still moves.
+/// `still` shows the settled picture for the mode, for Reduce Motion; his mouth still follows the voice.
 struct CreatureDrawing: View {
     var phase: Assistant.Phase
     var level: Float
@@ -91,6 +91,8 @@ struct CreatureDrawing: View {
         let zoom = m.zoom(in: phase, at: time)
         let loud = Double(min(max(level, 0), 1))
         let dim = Self.dimming(m.from) + (Self.dimming(phase) - Self.dimming(m.from)) * change
+        // His lips move only while he speaks. The level is the microphone's, which may hear nothing of him.
+        let lips = phase != .speaking ? 0 : loud > 0.02 ? loud : still ? 0.2 : Self.chatter(at: time)
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
             let size = pow(ButlerCard.closeUp, zoom)
@@ -113,7 +115,7 @@ struct CreatureDrawing: View {
                         .offset(x: dx * along, y: dy * along)
                 }
                 if faceIn > 0 {
-                    face(loud: loud, soft: min(1, (1 - zoom) / 0.08), w: w, h: h)
+                    face(open: lips, soft: min(1, (1 - zoom) / 0.08), w: w, h: h)
                         .scaleEffect(size / ButlerCard.closeUp, anchor: ButlerCard.headCloseUp)
                         .offset(x: dx * (along - 1), y: dy * (along - 1))
                         .opacity(faceIn)
@@ -124,6 +126,16 @@ struct CreatureDrawing: View {
             .clipShape(RoundedRectangle(cornerRadius: w * 0.06, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: w * 0.06, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1.5))
         }
+    }
+
+    /// A talking rhythm from the time alone: about four uneven openings a second. A 0 in the list is a short rest.
+    private static func chatter(at time: Double) -> Double {
+        let peaks = [0.45, 0.9, 0.2, 0.45, 0, 0.9, 0.45, 0.2, 0.9, 0.45, 0, 0.2, 0.45, 0.9, 0.2, 0.45, 0, 0.9, 0.2]
+        let beat = time * 4.6 + 0.35 * sin(time * 2.3) // the sine makes some syllables longer than others
+        let part = beat - beat.rounded(.down)
+        if part < 0.12 || part > 0.88 { return 0 }
+        let peak = peaks[Int(beat) % peaks.count]
+        return part < 0.3 || part > 0.7 ? min(peak, 0.2) : peak
     }
 
     private static func dimming(_ phase: Assistant.Phase) -> Double { phase == .sleeping ? 0.32 : 0 }
@@ -160,13 +172,13 @@ struct CreatureDrawing: View {
         }
     }
 
-    /// His face, close up: the mouth opens with the voice, and he blinks between words.
+    /// His face, close up: the mouth opens as far as `open` says, and he blinks between words.
     /// `soft` fades the lower edge of the picture into his body while the view moves.
-    private func face(loud: Double, soft: Double, w: CGFloat, h: CGFloat) -> some View {
+    private func face(open: Double, soft: Double, w: CGFloat, h: CGFloat) -> some View {
         let fw = w * 1.04, fh = fw / ButlerCard.faceRatio
         let t = still ? 0 : time
         let blinking = !still && t.truncatingRemainder(dividingBy: 4.3) < 0.15
-        let mouth = loud < 0.08 ? (blinking ? "blink" : "talk-closed") : loud < 0.3 ? "talk-small" : loud < 0.6 ? "talk-medium" : "talk-wide"
+        let mouth = open < 0.08 ? (blinking ? "blink" : "talk-closed") : open < 0.3 ? "talk-small" : open < 0.6 ? "talk-medium" : "talk-wide"
         return Group {
             if soft > 0 {
                 ButlerArt.image(mouth).resizable()
