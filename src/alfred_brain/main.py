@@ -463,7 +463,7 @@ async def chat(
     )
     system_instruction = (
         build_system_instruction(payload.persona)
-        + "\\n\\n"
+        + "\n\n"
         + task_plan.as_prompt()
     )
 
