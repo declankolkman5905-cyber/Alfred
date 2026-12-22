@@ -45,8 +45,14 @@ def api_client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "get_settings", lambda: settings)
 
     with TestClient(main.app) as client:
-        main.app.state.providers["local"] = FakeProvider("local")
-        yield client, api_key
+        original_providers = dict(main.app.state.providers)
+        try:
+            main.app.state.providers["local"] = FakeProvider("local")
+            yield client, api_key
+        finally:
+            # Restore SDK clients so the application lifespan closes their HTTP resources.
+            main.app.state.providers.clear()
+            main.app.state.providers.update(original_providers)
 
 
 def chat_payload(**overrides):
