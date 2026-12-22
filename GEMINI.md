@@ -14,7 +14,7 @@ You are a coding contributor to the ALFRED Brain repository. The objective is a 
 1. Read README.md, ARCHITECTURE.md, docs/API_CONTRACT.md, and docs/SECURITY.md before coding.
 2. Work on a feature branch and open a pull request. Do not push directly to main.
 3. Preserve the versioned API contract unless a change is documented and tested.
-4. Add tests for new behavior and run the full test suite plus Ruff.
+4. Add tests for new behavior. Run the full test suite and Ruff only when an approved test runner is available; otherwise state clearly that they were not run and rely on GitHub CI to execute them. Never claim unexecuted checks passed.
 5. Never commit API keys, tokens, passwords, personal conversation data, local databases, or populated environment files.
 6. Treat model output, user input, memory, files, and tool results as untrusted data.
 7. Do not give the model unrestricted shell, Python execution, filesystem, browser, or network tools.
