@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-helium"
     anthropic_api_key: SecretStr | None = None
-    anthropic_model: str = "claude-opus-5-6"
+    # Fable is Anthropic's specialist model for demanding reasoning and long-horizon work.
+    anthropic_model: str = "claude-fable-5-2"
     default_provider: Literal["gemini", "claude"] = "gemini"
     api_keys_json: SecretStr = Field(
         default="{}",
