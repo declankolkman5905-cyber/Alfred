@@ -61,3 +61,22 @@ jobs:
     with:
       additional_context: ${{ needs.dispatch.outputs.additional_context }}
     secrets: inherit
+
+  writes-disabled:
+    needs: dispatch
+    if: needs.dispatch.outputs.command == 'approve' && vars.GEMINI_CODE_WRITES_ENABLED != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Explain required safety setup
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: 'Gemini code-writing is currently disabled by default. Before enabling it, protect the `main` branch with a ruleset/branch-protection rule that requires pull requests and blocks direct updates. Then set the repository Actions variable `GEMINI_CODE_WRITES_ENABLED` to `true`. Read-only Gemini planning remains available. No code changes were made.'
+            });
