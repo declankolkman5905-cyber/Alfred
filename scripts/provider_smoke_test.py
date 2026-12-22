@@ -45,12 +45,17 @@ async def check_gemini() -> bool:
 
 async def check_claude() -> bool:
     api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-fable-5-2").strip()
+    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-6").strip()
     if not api_key:
         print("Claude: FAIL (ANTHROPIC_API_KEY is missing)")
         return False
 
-    client = AsyncAnthropic(api_key=api_key, timeout=45.0, max_retries=0)
+    client = AsyncAnthropic(
+        api_key=api_key,
+        timeout=45.0,
+        max_retries=0,
+        default_headers={"anthropic-version": "2026-10-21"},
+    )
     try:
         response = await client.messages.create(
             model=model,
