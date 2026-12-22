@@ -81,3 +81,38 @@ def test_enabled_anthropic_requires_positive_monthly_limit():
         assert "ANTHROPIC_MONTHLY_REQUEST_LIMIT" in str(exc)
     else:
         raise AssertionError("A zero cloud request cap must prevent enabling Anthropic.")
+
+
+def test_local_llama_backend_can_be_selected_without_cloud_keys():
+    settings = Settings(
+        api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+        local_provider_backend="llama_cpp",
+        llama_cpp_model_path="./models/local.gguf",
+        llama_cpp_n_threads=2,
+    )
+    settings.validate_runtime()
+    assert settings.local_provider_backend == "llama_cpp"
+    assert settings.llama_cpp_model_path == "./models/local.gguf"
+    assert settings.gemini_enabled is False
+    assert settings.anthropic_enabled is False
+
+
+def test_ollama_backend_rejects_remote_endpoint_by_default():
+    settings = Settings(
+        api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+        ollama_base_url="https://example.com:11434",
+    )
+    try:
+        settings.validate_runtime()
+    except ValueError as exc:
+        assert "localhost" in str(exc)
+    else:
+        raise AssertionError("Remote inference endpoints must be rejected by default.")
+
+
+def test_ollama_backend_accepts_local_loopback_endpoint():
+    settings = Settings(
+        api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+        ollama_base_url="http://127.0.0.1:11434",
+    )
+    settings.validate_runtime()
