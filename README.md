@@ -74,8 +74,9 @@ Every client request must include:
 and an optional provider override: `auto`, `local`, `gemini`, `claude`, or `collaborative`.
 A disabled or exhausted cloud provider is rejected rather than used unexpectedly.
 
-`GET /v1/usage` returns the current UTC-month Gemini and Anthropic request counters and limits.
-It requires client bearer authentication.
+`GET /v1/usage` returns current UTC-month cloud request counters and limits. `GET /v1/status`
+reports whether the configured Ollama model is installed and ready, plus cloud enablement and
+usage information. Both require client bearer authentication.
 
 ## Saved memory and security
 
