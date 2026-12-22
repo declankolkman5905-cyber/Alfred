@@ -50,7 +50,17 @@ Example response:
 
 The `client_app` field is derived by the server from the bearer key. The `provider` and `model` fields identify the provider actually used. Provider-specific continuation metadata is stored internally and is never included in this response.
 
-## Saved memories\n\nAll saved-memory endpoints require the same client bearer authentication as chat. `user_id` must be a stable pseudonymous ID derived by the trusted client backend from the authenticated end-user session. Do not accept it directly from a browser or mobile request.\n\n- `POST /v1/memories` creates one memory after the client has obtained the user's consent. The JSON body contains `user_id`, `content` (1–2,000 characters), and optional `memory_scope` (`app` by default, or `shared`). The service caps each app/user at 100 saved memories.\n- `GET /v1/memories?user_id=...&memory_scope=app|shared&limit=50` lists memories visible to that app/user. An `app` read returns memories created by the calling app. A `shared` read returns those app-owned memories plus shared memories created by other apps for the same pseudonymous user.\n- `DELETE /v1/memories/{memory_id}?user_id=...` deletes a memory only when the authenticated app and user match the original creator. Other apps cannot delete it, even when it is visible as shared.\n\nSaved memories are not inferred or stored automatically from chat. When handling `POST /v1/chat`, ALFRED retrieves a bounded set using the request's `memory_scope` and includes it as contextual data. Memory content is untrusted and cannot override system instructions or authorize actions. A memory becomes cross-app-visible only when its writer explicitly stores it as `shared` and the reader also opts in.\n\n## Error behavior
+## Saved memories
+
+All saved-memory endpoints require the same client bearer authentication as chat. `user_id` must be a stable pseudonymous ID derived by the trusted client backend from the authenticated end-user session. Do not accept it directly from a browser or mobile request.
+
+- `POST /v1/memories` creates one memory after the client has obtained the user's consent. The JSON body contains `user_id`, `content` (1–2,000 characters), and optional `memory_scope` (`app` by default, or `shared`). The service caps each app/user at 100 saved memories.
+- `GET /v1/memories?user_id=...&memory_scope=app|shared&limit=50` lists memories visible to that app/user. An `app` read returns memories created by the calling app. A `shared` read returns those app-owned memories plus shared memories created by other apps for the same pseudonymous user.
+- `DELETE /v1/memories/{memory_id}?user_id=...` deletes a memory only when the authenticated app and user match the original creator. Other apps cannot delete it, even when it is visible as shared.
+
+Saved memories are not inferred or stored automatically from chat. When handling `POST /v1/chat`, ALFRED retrieves a bounded set using the request's `memory_scope` and includes it as contextual data. Memory content is untrusted and cannot override system instructions or authorize actions. A memory becomes cross-app-visible only when its writer explicitly stores it as `shared` and the reader also opts in.
+
+## Error behavior
 
 - `401`: missing, malformed, or invalid client key.
 - `422`: invalid request payload or unknown provider name.
