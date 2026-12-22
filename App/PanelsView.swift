@@ -304,6 +304,8 @@ struct SettingsView: View {
                     NavigationLink("Self-check") { SelfCheckView() }
                     NavigationLink("Owner key") { OwnerKeyView() }
                     NavigationLink("Action log") { ActionLogView() }
+                    Button("Make a problem note") { Assistant.shared.problemNoteAsked = true }
+                        .accessibilityHint("Shows a short report you can read, then share or copy")
                     Button("Grant all permissions") { grantAll() }
                         .accessibilityHint("Lets Alfred use your calendar, reminders, photos, contacts, location and notifications")
                 }

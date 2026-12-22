@@ -56,6 +56,9 @@ final class Assistant: ObservableObject {
     @Published var pendingPhoto: UIImage?
     /// Goes up when the owner asks to share; the Screen button then opens iOS's sheet itself.
     @Published private(set) var sharingSheet = 0
+    /// The problem note was asked for; while it is up, no question can be shown over it.
+    @Published var problemNoteAsked = false
+    var problemNoteOpen = false
     /// Whether the pilot sheet is open (the HUD keeps it current).
     var pilotOpen = false
     /// The pilot that waits or runs, so a spoken "stop" reaches it.
@@ -151,7 +154,7 @@ final class Assistant: ObservableObject {
 
     /// Whether a new prompt could be shown right now.
     private var canAsk: Bool {
-        UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil
+        UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil && !problemNoteOpen
     }
 
     /// Whether `requestConsent` would show its sheet now.
@@ -508,6 +511,7 @@ final class Assistant: ObservableObject {
             return "Very good. The pilot has stopped."
         }
         // Must also work when no AI service answers.
+        if t == "make a problem note" { return askForProblemNote() }
         if Self.stopsSharing(t) {
             let waited = pilot?.waiting == true, running = SharedScreen.state.isRunning
             if waited { pilot?.stop() }   // it would start as soon as a share began

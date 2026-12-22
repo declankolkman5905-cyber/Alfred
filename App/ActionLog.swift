@@ -123,6 +123,16 @@ final class ActionLogStore: ObservableObject {
         queue.async { self.flush() }
     }
 
+    /// The entries, newest first, for the problem note. A locked or damaged file gives only what waits in memory.
+    func snapshot() async -> [ActionLogEntry] {
+        await withCheckedContinuation { done in
+            queue.async {
+                self.flush()
+                done.resume(returning: self.pending.reversed() + self.held)
+            }
+        }
+    }
+
     /// Empties the log, after the owner confirms. Also clears a damaged-file notice.
     func clear() {
         queue.async {
