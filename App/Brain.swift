@@ -20,6 +20,8 @@ final class Conversation {
     var steps = 0
     var modelIndex = 0
     var plain = false
+    /// Thinking used up all the room once, so it is kept short now.
+    var brief = false
     var noTools = false
     /// The service every call of this conversation goes to; its history is written for that service only.
     let stop: ModelChoice.Stop
@@ -109,19 +111,23 @@ enum LLM {
         var i = c.modelIndex
         var gone = false
         var failed: JarvisError?
+        var slow = false
         while i < models.count {
+            let before = c.msgs.count
             do {
                 let r: LLMReply
                 switch service {
-                case .gemini: r = try usable(try await gemini(c, model: models[i], key: key))
-                case .anthropic: r = try usable(try await anthropic(c, model: models[i], key: key))
-                default: r = try usable(try await openai(c, model: models[i], key: key))
+                case .gemini: r = try usable(try await gemini(c, model: models[i], key: key), first: c.steps == 0)
+                case .anthropic: r = try usable(try await anthropic(c, model: models[i], key: key), first: c.steps == 0)
+                default: r = try usable(try await openai(c, model: models[i], key: key), first: c.steps == 0)
                 }
                 c.modelIndex = i
                 if gone && c.stop.kind == .everyday && service == s.provider && models[i] != s.model { let m = models[i]; onMain { s.model = m } }
                 return r
             } catch let e as JarvisError {
-                if e.next && c.steps == 0 && i + 1 < models.count {
+                c.msgs.removeLast(max(0, c.msgs.count - before))
+                if mayTryNext(e, steps: c.steps, service: service, slow: slow) && i + 1 < models.count {
+                    slow = slow || e.why == Net.tooSlow
                     if e.gone { gone = true }
                     if failed == nil && e.why != nil { failed = e }
                     i += 1; continue
@@ -134,6 +140,12 @@ enum LLM {
         throw JarvisError(message: "No AI model answered.")
     }
 
+    /// Another Gemini model can carry on after tools have run: it gets their results, so nothing is done twice.
+    /// After one that was too slow, a second slow one ends it, as the owner is waiting.
+    static func mayTryNext(_ e: JarvisError, steps: Int, service: Provider, slow: Bool) -> Bool {
+        e.next && (steps == 0 || service == .gemini) && !(slow && e.why == Net.tooSlow)
+    }
+
     /// What the service says about how its answer ended: Gemini's finishReason, OpenAI's finish_reason, Anthropic's stop_reason.
     static func ending(_ reason: Any?) -> LLMEnding? {
         switch (reason as? String)?.lowercased() {
@@ -143,7 +155,11 @@ enum LLM {
         }
     }
     /// A declined answer is an error, and so is a cut-off one with actions in it: half an action is never run.
-    static func usable(_ r: LLMReply) throws -> LLMReply {
+    /// `first`: nothing was done yet, so an empty answer is a failure and another model may try.
+    static func usable(_ r: LLMReply, first: Bool = false) throws -> LLMReply {
+        if first && r.ending == nil && r.text.isEmpty && r.calls.isEmpty {
+            throw JarvisError(message: "The AI service gave an empty answer. Please ask me again.", next: true, why: "gave an empty answer")
+        }
         if r.ending == .declined { throw JarvisError(message: "The AI service declined to answer that one.") }
         if r.ending == .cutOff && !r.calls.isEmpty { throw cutOff }
         return r
@@ -188,7 +204,7 @@ enum LLM {
             body["tools"] = [["functionDeclarations": decls]]
         }
         var generation: [String: Any] = [:]
-        if !c.plain { generation["thinkingConfig"] = ["thinkingLevel": "low"] }
+        if !c.plain { generation["thinkingConfig"] = ["thinkingLevel": c.brief ? "low" : ModelChoice.effort(c.stop.kind)] }
         let ticket = try Spending.shared.begin(model: Spending.modelKey(.gemini, model), inputTokens: try Spending.inputTokens(body, provider: .gemini))
         generation["maxOutputTokens"] = NSNumber(value: ticket.maxOutputTokens)
         body["generationConfig"] = generation
@@ -209,7 +225,9 @@ enum LLM {
         let cand = (j["candidates"] as? [[String: Any]])?.first
         let parts = (cand?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
         let blocked = (j["promptFeedback"] as? [String: Any])?["blockReason"] != nil, how = blocked ? LLMEnding.declined : ending(cand?["finishReason"])
-        if parts.isEmpty { return LLMReply(text: cand == nil ? "Gemini returned nothing for that." : "", calls: [], ending: how) }
+        let answered = parts.contains { ($0["thought"] as? Bool) != true && ($0["text"] != nil || $0["functionCall"] != nil) }
+        if how == .cutOff && !answered && !c.brief && ModelChoice.effort(c.stop.kind) != "low" { c.brief = true; return try await gemini(c, model: model, key: key) }
+        if parts.isEmpty { return LLMReply(text: "", calls: [], ending: how) }
         c.msgs.append(["role": "model", "parts": parts]) // sent back unchanged so Gemini's thought signatures survive
         let text = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
         let calls = parts.compactMap { p -> ToolCall? in
@@ -231,7 +249,7 @@ enum LLM {
             }
             body["tool_choice"] = "auto"
         }
-        if p == .openai && (model.hasPrefix("gpt-5") || model.hasPrefix("o")) && !c.plain { body["reasoning_effort"] = "low" }
+        if p == .openai && (model.hasPrefix("gpt-5") || model.hasPrefix("o")) && !c.plain { body["reasoning_effort"] = ModelChoice.effort(c.stop.kind) == "low" ? "low" : "medium" }
         var headers: [String: String] = [:]
         if !key.isEmpty { headers["Authorization"] = "Bearer " + key }
         if p == .openrouter { headers["X-Title"] = "Alfred" }
@@ -283,7 +301,7 @@ enum LLM {
         if !c.noTools {
             body["tools"] = c.tools.map { t -> [String: Any] in ["name": t.name, "description": t.description, "input_schema": t.params] }
         }
-        let hard = c.stop.kind == .hard
+        let hard = ModelChoice.effort(c.stop.kind) != "low"
         // Thinking counts toward max_tokens, so it is kept short.
         if !c.plain { body["output_config"] = ["effort": hard ? "medium" : "low"] }
         let ticket = try Spending.shared.begin(model: Spending.modelKey(.anthropic, model), inputTokens: try Spending.inputTokens(body, provider: .anthropic),
@@ -548,6 +566,7 @@ enum Agent {
                 }
             }
             if [.named, .opinion, .fallback].contains(stop.kind) { lead += ModelChoice.asked }
+            if ModelChoice.effort(stop.kind) != "low" { lead += ModelChoice.workItOut }
             c.msgs.append(LLM.user(lead + preface + request, image: image, for: stop.service))
             return c
         }
@@ -558,7 +577,12 @@ enum Agent {
             let r: LLMReply
             do { r = try await model(c) } catch let e as JarvisError {
                 // Another service only when this one failed before anything was done, and never with a picture.
-                guard let why = e.why, c.steps == 0, image == nil else { throw e }
+                guard let why = e.why, c.steps == 0, image == nil else {
+                    if used.isEmpty { throw e }
+                    // What was done stays done and is remembered, so asking again doesn't do it twice.
+                    final = "I only got part of the way; what I had already done stays done. " + e.message
+                    break
+                }
                 failed.append((service: c.stop.service, why: why))
                 guard at + 1 < route.count else {
                     throw failed.count == 1 ? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + ".")
@@ -574,7 +598,8 @@ enum Agent {
                 if r.ending == .cutOff && final.isEmpty && env.actions.isEmpty { final = "I ran out of room before I could answer. Could you ask for something smaller?" }
                 break
             }
-            if image == nil && !restarted && mayLook && s.screenMode != "never" && r.calls.contains(where: { $0.name == "look_at_screen" }) {
+            // Starting over with the picture would forget what was already done.
+            if image == nil && !restarted && used.isEmpty && mayLook && s.screenMode != "never" && r.calls.contains(where: { $0.name == "look_at_screen" }) {
                 if !screenConsentResolved {
                     screenConsentGranted = !requestSession.screenAccessDenied ? await screenConsent() : false
                     screenConsentResolved = screenConsentGranted || !env.askedWhileBusy
@@ -589,6 +614,7 @@ enum Agent {
             if !r.text.isEmpty { final = r.text }
             var results: [ToolResult] = []
             for call in r.calls {
+                try Task.checkCancellation()
                 used.insert(call.name)
                 let out = await LLM.$current.withValue(c.stop.service) { await Tools.run(call.name, call.args, env: env) }
                 results.append(ToolResult(id: call.id, name: call.name, output: String(out.prefix(9000))))

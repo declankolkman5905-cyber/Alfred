@@ -37,10 +37,15 @@ enum Net {
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+        } catch let e as URLError where e.code == .cancelled {
+            throw CancellationError()
+        } catch let e as URLError where e.code == .timedOut {
+            throw JarvisError(message: "The service took too long to answer. Please try again.", next: true, why: tooSlow)
         } catch {
             throw JarvisError(message: "I can't reach the internet right now.")
         }
     }
+    static let tooSlow = "took too long"
 
     /// Sends a prepared request and returns the status and raw bytes (cloud voice audio).
     static func send(_ req: URLRequest) async throws -> (Int, Data) {

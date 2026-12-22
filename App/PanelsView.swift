@@ -168,6 +168,13 @@ struct SettingsView: View {
                             : charges ? "Key saved. It stays unused while “Only free services” is on, under Spending."
                             : "Key saved. Now enter its price under Spending."
                     }
+                    if s.provider.choices.count > 1 {
+                        Picker("Model", selection: $s.model) {
+                            Text("Automatic").tag("")
+                            ForEach(s.provider.choices, id: \.self) { Text($0).tag($0) }
+                            if !s.model.isEmpty && !s.provider.choices.contains(s.model) { Text(s.model).tag(s.model) }
+                        }
+                    }
                     TextField("Model (blank = \(s.provider.models.first ?? "required"))", text: $s.model)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     if s.provider == .custom {

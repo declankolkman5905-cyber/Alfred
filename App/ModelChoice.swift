@@ -13,12 +13,19 @@ extension Provider {
     }
     /// For clearly hard questions; used only once the owner has entered its price.
     var hardModel: String? { self == .anthropic ? "claude-sonnet-5-6" : nil }
+    /// Chosen in Settings, these are not swapped for `hardModel`.
+    var strong: Set<String> { self == .anthropic ? ["claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"] : [] }
 }
 
 /// Which AI service answers a request. Pure: no settings, keys, files or network here, so it is tested on its own.
 /// It reads the owner's own words only, never a model's.
 enum ModelChoice {
-    enum Kind { case everyday, hard, named, opinion, fallback }
+    /// `careful`: the everyday service, given more time to think.
+    enum Kind { case everyday, careful, hard, named, opinion, fallback }
+
+    /// How long the model may think: more only when the question needs it, as the owner is waiting.
+    static func effort(_ kind: Kind) -> String { kind == .hard ? "high" : kind == .careful ? "medium" : "low" }
+    static let workItOut = "[This one needs care. Work it out fully and check it before you answer. Say the answer first, then the main reason.]\n"
 
     /// One service to try, with its models in order.
     struct Stop: Equatable {
@@ -35,7 +42,7 @@ enum ModelChoice {
     }
 
     enum Want: Equatable {
-        case everyday, hard
+        case everyday, careful, hard
         case named(Provider)
         /// "What does Claude think"
         case opinion(Provider)
@@ -77,8 +84,15 @@ enum ModelChoice {
             return .second(named(in: s))
         }
         let hard = "\\b(?:think (?:really |very )?(?:hard|carefully)|think (?:it|this|that) through|in depth|pros and cons|analy[sz]e)\\b"
-        return t.range(of: hard, options: .regularExpression) != nil ? .hard : .everyday
+        if t.range(of: hard, options: .regularExpression) != nil { return .hard }
+        return t.range(of: careful, options: .regularExpression) != nil ? .careful : .everyday
     }
+
+    /// Words of a question that takes some working out.
+    private static let careful = "\\b(?:step by step|in detail|compare|evaluate|weigh up|implications|differences? between|(?:key|main) factors|what caused|how should i|from scratch|trade ?offs?|advantages|better for me|which (?:one |of these )?(?:is|would be) (?:the )?(?:better|best|cheaper|cheapest|safer)"
+        + "|should i .{3,} or|work(?:ing)? out (?:how|if|whether|what|why|the)|figure out|solve|calculate|prove|equation|puzzle|riddle|homework|best move|checkmate|strategy"
+        + "|help me (?:plan|decide|choose|write|understand|prepare|design|draft|outline|create|troubleshoot)|what would happen if|explain (?:how|why|the)|plan (?:a|an|my|our|the) .{0,30}(?:trip|week|holiday|vacation|budget|menu|workout|party|wedding)"
+        + "|write (?:me )?(?:a|an|my) (?:\\w+ ){0,3}(?:essay|speech|letter|story|poem|report|plan|complaint)|how do(?:es)? .{12,} (?:work|use|affect|control|influence))\\b"
 
     private static func named(in s: String) -> Provider? {
         if s.contains("claud") || s.contains("cloud") { return .anthropic }
@@ -98,7 +112,7 @@ enum ModelChoice {
         /// `first`, then the everyday service, then the others.
         func route(_ first: Stop) -> Plan {
             var stops = [first]
-            if first.service != home { stops.append(stop(home, .fallback)) } else if first.kind != .everyday { stops.append(stop(home, .everyday)) }
+            if first.service != home { stops.append(stop(home, .fallback)) } else if first.models != homeModels { stops.append(stop(home, .everyday)) }
             stops += order.filter { ready($0) && $0 != first.service }.map { stop($0, .fallback) }
             return .go(stops)
         }
@@ -115,9 +129,12 @@ enum ModelChoice {
         switch want(words, names: names) {
         case .everyday:
             return route(stop(home, .everyday))
+        case .careful:
+            return route(stop(home, .careful))
         case .hard:
+            if let own = homeModels.first, home.strong.contains(own) { return route(stop(home, .hard)) }
             let best = ([home] + order).first { p in (p == home || mayJoin(p)) && p.hardModel.map { usable(p, $0) } == true }
-            guard let best, let model = best.hardModel else { return route(stop(home, .everyday)) }
+            guard let best, let model = best.hardModel else { return route(stop(home, .hard)) }
             return route(Stop(service: best, models: [model], kind: .hard))
         case .named(let p):
             if let why = missing(p) { return .say(why) }
@@ -159,7 +176,7 @@ enum ModelChoice {
         switch kind {
         case .fallback: return own
         case .opinion: return own || (isLast && !isPrivate)
-        case .everyday, .hard, .named: return own || !isPrivate
+        case .everyday, .careful, .hard, .named: return own || !isPrivate
         }
     }
 

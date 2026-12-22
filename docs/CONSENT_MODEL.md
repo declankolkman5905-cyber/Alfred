@@ -60,6 +60,8 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. He then gets no memories and nothing of what was said before, and does not read out the agenda or look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen. Memories cannot be saved or deleted either. He says to unlock it first. Questions, news, timers and new reminders still work, and so does the weather where the iPhone is or in a place you name, never in your saved home city. iOS counts an iPhone as locked from about ten seconds after it locks. Without a passcode iOS never counts as locked.
 
 ## Which AI service answers
+- Everyday questions get a quick answer. A question that needs working out ("compare", "help me plan", "step by step") gets more thinking time from the same service, and "think hard" the most.
+- Each Gemini model has its own free daily limit. When one is used up, the next takes over, also halfway through a request.
 - The provider in Settings answers everyday questions. Another one takes part only when the owner has saved its key and entered its price, and "Use my other AI services too" is on.
 - "Only free services" (Settings, Spending) is on by default. While it is on, Claude, ChatGPT and the Bland voice are never called, even with a key and a price, and anything else only at a price of 0. The check sits in the spending meter, which every AI call and cloud voice passes. Alfred cannot see whether a Gemini key has billing switched on at Google.
 - "Ask Claude" (or Gemini, ChatGPT) at the start of a request picks one. "Think hard", "think carefully", "in depth", "pros and cons" or "analyse" picks Claude's stronger model.

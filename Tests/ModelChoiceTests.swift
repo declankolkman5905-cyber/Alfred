@@ -15,9 +15,8 @@ final class ModelChoiceTests: XCTestCase {
     private func said(_ p: ModelChoice.Plan) -> String? { if case .say(let s) = p { return s } else { return nil } }
 
     func testOnlyFreeServicesKeepsEveryQuestionWithTheFreeOne() {
-        for words in ["Hello", "Think hard about chess"] {
-            XCTAssertEqual(plan(words, freeOnly: true, priced: []), .go([Stop(service: .gemini, models: models)]), words)
-        }
+        XCTAssertEqual(plan("Hello", freeOnly: true, priced: []), .go([Stop(service: .gemini, models: models)]))
+        XCTAssertEqual(plan("Think hard about chess", freeOnly: true, priced: []), .go([Stop(service: .gemini, models: models, kind: .hard)]))
         XCTAssertTrue(said(plan("Ask Claude about tea", freeOnly: true, priced: []))?.contains("charges for every question") == true)
         XCTAssertTrue(said(plan("What does ChatGPT think?", freeOnly: true, priced: []))?.contains("only free services") == true)
         XCTAssertTrue(said(plan("Second opinion", freeOnly: true, priced: []))?.contains("no other free AI service") == true)
@@ -51,9 +50,10 @@ final class ModelChoiceTests: XCTestCase {
     }
 
     func testWithOneKeyEveryQuestionGoesToTheServiceInSettings() {
-        for words in ["What's the weather?", "Think hard about chess", "Ask Gemini what a quark is", "What does Gemini think of tea?"] {
+        for words in ["What's the weather?", "Ask Gemini what a quark is", "What does Gemini think of tea?"] {
             XCTAssertEqual(plan(words, priced: []), .go([Stop(service: .gemini, models: models)]), words)
         }
+        XCTAssertEqual(plan("Think hard about chess", priced: []), .go([Stop(service: .gemini, models: models, kind: .hard)]))
     }
 
     func testAnotherServiceNeedsAKeyAndAPrice() {
@@ -66,14 +66,18 @@ final class ModelChoiceTests: XCTestCase {
         for words in ["Think hard: which is safer?", "Alfred, give me the pros and cons", "Analyse this plan", "analyze it", "Explain it in-depth", "Think it through"] {
             XCTAssertEqual(ModelChoice.want(words, names: ["alfred"]), .hard, words)
         }
-        for words in ["Compare these two", "Explain it step by step", "I think it's hard", "Give me my morning briefing: greet me, today's date", String(repeating: "word ", count: 200)] {
+        for words in ["Compare these two", "Explain it step by step"] {
+            XCTAssertEqual(ModelChoice.want(words, names: ["alfred"]), .careful, words)
+        }
+        for words in ["I think it's hard", "Give me my morning briefing: greet me, today's date", String(repeating: "word ", count: 200)] {
             XCTAssertEqual(ModelChoice.want(words, names: ["alfred"]), .everyday, words)
         }
     }
 
     func testAHardQuestionGoesToClaudeOnlyWithThePriceOfThatModel() {
         XCTAssertEqual(plan("Think hard about it"), .go([Stop(service: .anthropic, models: ["claude-sonnet-5-6"], kind: .hard), Stop(service: .gemini, models: models, kind: .fallback)]))
-        XCTAssertEqual(plan("Think hard about it", priced: ["claude-haiku-5-5"]), plan("Hello", priced: ["claude-haiku-5-5"]))
+        XCTAssertEqual(plan("Think hard about it", priced: ["claude-haiku-5-5"]),
+                       .go([Stop(service: .gemini, models: models, kind: .hard), Stop(service: .anthropic, models: ["claude-haiku-5-5"], kind: .fallback)]))
         XCTAssertEqual(plan("Think hard about it", home: .anthropic, priced: ["claude-sonnet-5-6"]),
                        .go([Stop(service: .anthropic, models: ["claude-sonnet-5-6"], kind: .hard), Stop(service: .anthropic, models: Provider.anthropic.models)]))
     }
@@ -93,7 +97,7 @@ final class ModelChoiceTests: XCTestCase {
     }
 
     func testWhenOffOnlyTheServiceInSettingsIsUsed() {
-        XCTAssertEqual(plan("Think hard about it", others: false), .go([Stop(service: .gemini, models: models)]))
+        XCTAssertEqual(plan("Think hard about it", others: false), .go([Stop(service: .gemini, models: models, kind: .hard)]))
         XCTAssertTrue(said(plan("Ask Claude about it", others: false))?.contains("only Gemini") == true)
     }
 
@@ -148,6 +152,17 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertEqual(names(.gemini, [.gemini]), Provider.gemini.models.map { "gemini:" + $0 })
         XCTAssertEqual(names(.gemini, [.gemini, .anthropic, .openai]),
                        Provider.gemini.models.map { "gemini:" + $0 } + ["anthropic:claude-haiku-5-5", "openai:gpt-5.4-mini", "anthropic:claude-sonnet-5-6"])
-        XCTAssertEqual(names(.anthropic, [.anthropic]), ["anthropic:claude-haiku-5-5", "anthropic:claude-sonnet-5-5", "anthropic:claude-sonnet-5-6"])
+        XCTAssertEqual(names(.anthropic, [.anthropic]), ["anthropic:claude-haiku-5-5", "anthropic:claude-sonnet-5-6"])
+    }
+
+    func testTheModelsToPickFrom() {
+        for p in Provider.allCases {
+            XCTAssertEqual(Set(p.choices).count, p.choices.count, p.label)
+            XCTAssertEqual(Array(p.choices.prefix(p.models.count)), p.models, p.label)
+        }
+        XCTAssertTrue(Set(Provider.anthropic.choices).isSuperset(of: ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"]))
+        // A model without a free tier is offered but never tried by itself.
+        XCTAssertFalse(Provider.gemini.models.contains { $0.contains("pro") })
+        XCTAssertFalse(Provider.anthropic.models.contains("claude-opus-5-6"))
     }
 }

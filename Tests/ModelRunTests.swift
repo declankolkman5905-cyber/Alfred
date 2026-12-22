@@ -443,4 +443,77 @@ final class ModelRunTests: XCTestCase {
         XCTAssertEqual(v.commandStart("alfred call mum", from: 0), 6)
         XCTAssertEqual(v.commandStart("play jazz no alfred call mum", from: 0), 19)
     }
+
+    // MARK: thinking time, limits halfway, summaries
+
+    func testQuestionsThatNeedWorkingOutGetMoreTime() {
+        func kind(_ w: String, _ home: Provider = .gemini, _ models: [String] = ["a"]) -> ModelChoice.Kind? {
+            guard case .go(let stops) = ModelChoice.plan(w, names: ["alfred"], home: home, homeModels: models, others: true, last: nil, usable: { _, _ in false }) else { return nil }
+            XCTAssertEqual(stops.count, 1, w)   // no second round with the same models
+            XCTAssertEqual(stops[0].models, models, w)
+            return stops[0].kind
+        }
+        for w in ["compare a lease with a loan", "Alfred, help me plan a week in Rome", "should I rent or buy", "what's my best move", "how do central banks use interest rates"] { XCTAssertEqual(kind(w), .careful, w) }
+        for w in ["what's the weather in Leeds and do I need a coat", "tell Mum I'll be late", "what's the plan for today", "how does he do it"] { XCTAssertEqual(kind(w), .everyday, w) }
+        XCTAssertEqual(kind("think hard about this"), .hard)
+        XCTAssertEqual(kind("think hard about this", .anthropic, ["claude-opus-5-6"]), .hard, "the owner's own stronger choice stays")
+        XCTAssertEqual([.everyday, .careful, .hard].map(ModelChoice.effort), ["low", "medium", "high"])
+        XCTAssertTrue(ModelChoice.getsMemories(.careful))
+    }
+
+    func testWhatWasDoneBeforeALimitIsKept() async {
+        let r = await run { _, n in
+            if n == 2 { throw self.limit }
+            return LLMReply(text: "", calls: [ToolCall(id: "1", name: "no_such_tool", args: [:])])
+        }
+        XCTAssertNil(r.error)
+        XCTAssertTrue(r.out?.text.contains("part of the way") == true)
+        XCTAssertEqual(r.out?.service, .gemini)
+    }
+
+    func testWhenAnotherModelOfTheServiceMayGoOn() {
+        let late = JarvisError(message: "", next: true, why: Net.tooSlow)
+        XCTAssertTrue(LLM.mayTryNext(limit, steps: 0, service: .anthropic, slow: false))
+        XCTAssertFalse(LLM.mayTryNext(limit, steps: 1, service: .anthropic, slow: false))
+        XCTAssertTrue(LLM.mayTryNext(limit, steps: 1, service: .gemini, slow: true))
+        XCTAssertTrue(LLM.mayTryNext(late, steps: 0, service: .gemini, slow: false))
+        XCTAssertFalse(LLM.mayTryNext(late, steps: 0, service: .gemini, slow: true))
+        XCTAssertFalse(LLM.mayTryNext(JarvisError(message: "no"), steps: 0, service: .gemini, slow: false))
+    }
+
+    func testAnEmptyFirstAnswerLetsAnotherModelTry() {
+        let empty = LLMReply(text: "", calls: [])
+        XCTAssertNotNil(try? LLM.usable(empty))
+        do { _ = try LLM.usable(empty, first: true); XCTFail("accepted") } catch { XCTAssertEqual((error as? JarvisError)?.next, true) }
+        XCTAssertNotNil(try? LLM.usable(LLMReply(text: "", calls: [], ending: .cutOff), first: true))
+    }
+
+    func testStopEndsTheRemainingActions() async {
+        let store = MemoryStore.shared, facts = store.facts
+        defer { store.facts = facts; store.save() }
+        store.facts = []
+        let r = await Task { await self.run { _, _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return LLMReply(text: "", calls: [ToolCall(id: "1", name: "remember", args: ["fact": "I like tea"])])
+        } }.value
+        XCTAssertTrue(r.error is CancellationError)
+        XCTAssertTrue(store.facts.isEmpty)
+    }
+
+    func testExchangesAreKeptUntilTheyAreSummedUp() async {
+        let store = MemoryStore.shared, diary = store.diary, share = Settings.shared.shareContextWithAI
+        defer { store.clearHistory(); store.diary = diary; store.save(); Settings.shared.shareContextWithAI = share }
+        Settings.shared.shareContextWithAI = true
+        store.clearHistory()
+        func add(_ n: Int) { for i in 0..<n { store.addTurn("q\(i)", "a", outside: false, service: Settings.shared.provider, isPrivate: false, memories: false) } }
+        add(41)
+        await store.compact { _ in "" }
+        XCTAssertEqual(store.turns.count, 41)
+        await store.compact { _ in store.clearHistory(); return "gone" }
+        XCTAssertEqual(store.turns.count, 41, "not again at once")
+        add(6)
+        await store.compact { _ in "Talked about tea" }
+        XCTAssertEqual(store.turns.count, 22)
+        XCTAssertEqual(store.diary.last?.text, "Talked about tea")
+    }
 }

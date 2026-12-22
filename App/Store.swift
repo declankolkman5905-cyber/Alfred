@@ -18,13 +18,23 @@ enum Provider: String, CaseIterable, Identifiable {
         case .custom: return "Other (OpenAI-compatible)"
         }
     }
+    /// Tried in this order. On Gemini's free tier every model has a daily limit of its own, so more of them last longer.
     var models: [String] {
         switch self {
-        case .gemini: return ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+        case .gemini: return ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]
         case .openai: return ["gpt-5.4-mini"]
-        case .anthropic: return ["claude-haiku-5-5", "claude-sonnet-5-5"]
+        case .anthropic: return ["claude-haiku-5-5", "claude-sonnet-5-6"]
         case .openrouter: return ["openrouter/auto"]
         case .custom: return []
+        }
+    }
+    /// What Settings offers to pick from; any other name can be typed.
+    var choices: [String] {
+        switch self {
+        case .gemini: return models + ["gemini-3.1-pro-preview"]
+        case .openai: return models + ["gpt-5.4", "gpt-5.5"]
+        case .anthropic: return models + ["claude-opus-5-6", "claude-fable-5-2"]
+        case .openrouter, .custom: return models
         }
     }
     var baseURL: String {
@@ -422,14 +432,20 @@ final class MemoryStore: ObservableObject {
         }
         return (out.joined(separator: "\n\n"), outside)
     }
+    private var waitUntil = 0
     /// Called occasionally: folds old turns into a short diary summary (session summaries).
     func compact(summarize: (String) async -> String) async {
-        guard turns.count > 40 else { return }
+        guard turns.count > max(40, waitUntil) else { return }
         let old = Array(turns.prefix(25))
         // The service in Settings writes the summary; it doesn't get what was private to another one.
         let home = Settings.shared.provider, told = old.filter { $0.mayGo(to: home) }
         // With sharing off nothing is sent to the AI; the local topic line below stands in.
         var sum = Settings.shared.shareContextWithAI && !told.isEmpty ? await summarize(told.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n")) : ""
+        // Cleared or already summed up meanwhile.
+        guard Array(turns.prefix(old.count)) == old else { return }
+        // No summary (limit reached, offline, stopped): the exchanges are kept and it is tried again a little later.
+        if sum.isEmpty && Settings.shared.shareContextWithAI && !told.isEmpty && turns.count < 120 { waitUntil = turns.count + 5; return }
+        waitUntil = 0
         let outside = !sum.isEmpty && told.contains { $0.carriesOthersWords || $0.answeredBy != home } // the topic line is the owner's words only
         // What is kept belongs to one service: the one in Settings, or the one everything here was private to.
         let owner = told.isEmpty ? old[0].answeredBy : home, kept = told.isEmpty ? old.filter { $0.mayGo(to: owner) } : told
@@ -441,7 +457,7 @@ final class MemoryStore: ObservableObject {
             if diary.count > 60 { diary.removeFirst(diary.count - 60) }
             save()
         }
-        turns.removeFirst(min(25, turns.count)) // clearHistory may have run during the await
+        turns.removeFirst(old.count)
         Files.write("history.json", turns)
     }
     func clearAll() { onMain { facts = []; diary = []; save() } }
