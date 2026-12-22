@@ -28,7 +28,9 @@ hardware, electricity, storage, and time. Local model download/storage is requir
 Ollama's current macOS app requires macOS 14 or newer. Install [Ollama](https://ollama.com/download),
 then run:
 
-    ollama pull qwen2.5:3b
+    ollama pull qwen3:0.6b
+
+The official Ollama tag is approximately 523 MB (Q4_K_M), just over half a gigabyte.
 
 Keep `LOCAL_PROVIDER_BACKEND=ollama` in `.env.example` / your local `.env`.
 
@@ -43,27 +45,28 @@ Install Xcode Command Line Tools, then from the repository:
 
     CMAKE_ARGS="-DGGML_METAL=OFF" pip install -e ".[dev,local-llama]"
 
-Download the Qwen2.5 3B Instruct Q4_K_M GGUF model from the official
-[Qwen GGUF repository](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF) and save it as
-`./models/qwen2.5-3b-instruct-q4_k_m.gguf`. The file is roughly 2.1 GB:
+Download the Qwen3 0.6B Q4_K_M GGUF model from
+[TensorBlock's quantized Qwen3 repository](https://huggingface.co/tensorblock/Qwen_Qwen3-0.6B-GGUF).
+The listed file size is approximately 484 MB. The model is Apache-2.0 licensed. Save it as
+`./models/Qwen3-0.6B-Q4_K_M.gguf`:
 
+    pip install -U huggingface_hub
     mkdir -p models
-    curl -L "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf" -o models/qwen2.5-3b-instruct-q4_k_m.gguf
+    hf download tensorblock/Qwen_Qwen3-0.6B-GGUF Qwen3-0.6B-Q4_K_M.gguf --local-dir models
 
-The `models/` directory and `*.gguf` files are git-ignored so large model weights are not
-accidentally pushed to GitHub. Review the model's published Qwen Research License before
-redistribution or commercial use.
+The `models/` directory and `*.gguf` files are git-ignored so model weights are not
+accidentally pushed to GitHub.
 
 Set these values in your local `.env`:
 
     LOCAL_PROVIDER_BACKEND=llama_cpp
-    LLAMA_CPP_MODEL_PATH=./models/qwen2.5-3b-instruct-q4_k_m.gguf
+    LLAMA_CPP_MODEL_PATH=./models/Qwen3-0.6B-Q4_K_M.gguf
     LLAMA_CPP_N_CTX=4096
     LLAMA_CPP_N_THREADS=4
 
 This fallback avoids a paid inference API, but compiling native bindings on Catalina is an
 experiment, not a guarantee. An older Intel Mac may also be too slow or memory-constrained for a
-3B model.
+0.6B model.
 
 ## Install and run
 
@@ -83,10 +86,14 @@ exports.
 
 ## Provider routing and cloud limits
 
-With `DEFAULT_PROVIDER=auto`, routine requests use the configured local model. The Gemini tier
-and local+Claude collaborative tier are available only after explicit cloud enablement, API-key
-configuration, and a positive monthly request limit. Claude collaboration also requires
-`CLAUDE_COLLABORATION_ENABLED=true`.
+With `DEFAULT_PROVIDER=auto`, routine requests use the configured local model. This compact
+model is intended for everyday conversation and straightforward requests, not difficult coding
+or deep analysis. Gemini and Claude are never enabled just because their keys exist.
+
+For occasional Claude use, enable Anthropic with a positive monthly request limit but leave
+`CLAUDE_COLLABORATION_ENABLED=false`; then select `provider="claude"` only for requests that
+genuinely need it. Turning collaboration on allows the router to send selected high-impact tasks
+to Claude automatically. Leave it off to keep Claude as a deliberate, manual escalation.
 
 To keep API usage at zero, leave these settings unchanged:
 
