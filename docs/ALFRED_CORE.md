@@ -83,6 +83,28 @@ and kind for sensitive topics, and to keep jokes affectionate rather than cruel.
 - Model outputs are untrusted data; the orchestrator does not grant tools or permissions.
 - Responses identify the provider, model, and routing reason.
 
+## Agent runtime and local tools
+
+Each `/v1/chat` request is processed by a bounded agent engine. The server builds an explainable
+task plan (general assistance, engineering, research, planning, or security review), attaches it
+as guidance, and asks the selected provider for an answer. The model can request one of three
+local tools using a complete JSON envelope:
+
+- `calculator`: AST-validated Decimal arithmetic only; no Python evaluation or executable names.
+- `current_time`: local timezone-aware clock using an IANA timezone identifier.
+- `search_memory`: token-overlap search over saved memories already retrieved for the authenticated
+  app/user and the explicitly selected memory scope. It cannot query another user's memory.
+
+The agent executes at most `AGENT_MAX_TOOL_CALLS` calls per answer (default 2, range 0–3), then
+asks the selected provider to complete the answer. Each additional Gemini or Anthropic model
+round trip reserves another slot in that provider's monthly request ledger. Local tool calls do
+not use API credits. Unknown tools and malformed arguments are rejected. There is no shell,
+filesystem, browser, network, message-sending, purchasing, or other external-action capability.
+Tool execution traces are saved as internal provider metadata, not returned as model-authored facts.
+
+These components make ALFRED a small tool-using orchestration agent; they do not constitute a
+newly trained foundation model, autonomous general intelligence, or unrestricted computer-use agent.
+
 ## Implemented in this branch
 
 - Deterministic task classifier and availability resolver.
@@ -91,7 +113,9 @@ and kind for sensitive topics, and to keep jokes affectionate rather than cruel.
 - Two-model collaborative provider: local + Claude analyses in parallel, local synthesis.
 - Automatic routing in `POST /v1/chat`, including explicit provider overrides.
 - Atomic monthly request ceilings and authenticated status/usage reporting.
-- Tests for route decisions, local provider serialization, collaboration, readiness, and usage accounting.
+- Task decomposition, bounded agent/tool loop, strict local tool allowlist, and per-extra-turn cloud-budget reservations.
+- Configurable user persona controls (sarcasm and chaos, each 0–5).
+- Tests for route decisions, local provider serialization, collaboration, readiness, usage accounting, planner behavior, tool validation, and agent limits.
 
 ## Remaining work
 
