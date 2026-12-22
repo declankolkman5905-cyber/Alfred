@@ -21,11 +21,11 @@ jobs:
       pull-requests: read
       issues: write
     env:
-      ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
-      ANTHROPIC_MODEL: \${{ vars.ANTHROPIC_MODEL || 'claude-fable-5-2' }}
-      GITHUB_TOKEN: \${{ github.token }}
-      GITHUB_REPOSITORY: \${{ github.repository }}
-      PR_NUMBER: \${{ inputs.pr_number }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL || 'claude-fable-5-2' }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      PR_NUMBER: ${{ inputs.pr_number }}
     steps:
       - name: Check out the implementation branch
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
