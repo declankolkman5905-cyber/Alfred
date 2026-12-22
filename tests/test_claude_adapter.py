@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from alfred_brain.providers.base import ProviderResult
 from alfred_brain.providers.claude import ClaudeProvider
 
 
@@ -36,7 +37,9 @@ async def test_claude_uses_async_messages_api_and_preserves_history() -> None:
         max_output_tokens=500,
     )
 
-    assert reply == "Claude response"
+    assert isinstance(reply, ProviderResult)
+    assert reply.text == "Claude response"
+    assert reply.provider_data is None
     assert messages.arguments["model"] == "claude-test-model"
     assert messages.arguments["max_tokens"] == 500
     assert messages.arguments["system"] == "Be helpful."
