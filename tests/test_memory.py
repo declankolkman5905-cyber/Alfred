@@ -3,7 +3,7 @@ import asyncio
 import pytest
 import aiosqlite
 
-from alfred_brain.memory import MemoryStore
+from alfred_brain.memory import MemoryStore, compact_working_summary
 
 
 @pytest.mark.asyncio
@@ -583,3 +583,88 @@ async def test_retrieve_memories_empty_query_uses_recency_and_unmatched_query_re
     assert unmatched == []
     assert older["id"] != newer["id"]
     await store.close()
+
+
+def test_compact_working_summary_is_bounded_extractive_and_filters_obvious_credentials() -> None:
+    summary = compact_working_summary(
+        "",
+        (
+            "Our project needs a strict zero-dollar budget. "
+            "Please keep the local model small. API_KEY=secret-value"
+        ),
+        "Next step: persist compact working context in SQLite. "
+        "Do not enable paid cloud services.",
+    )
+
+    assert len(summary) <= 2_400
+    assert "User: Our project needs a strict zero-dollar budget." in summary
+    assert "ALFRED: Next step: persist compact working context in SQLite." in summary
+    assert "secret-value" not in summary
+
+
+@pytest.mark.asyncio
+async def test_working_summary_is_persistent_and_isolated_by_app_user_conversation_and_scope(
+    tmp_path,
+) -> None:
+    database = str(tmp_path / "working-summaries.db")
+    store = MemoryStore(database)
+    await store.initialize()
+
+    saved = await store.update_working_summary(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+        user_message="I prefer short technical explanations.",
+        assistant_message="I will keep the explanation concise.",
+    )
+    assert "short technical explanations" in saved
+
+    same_scope = await store.get_working_summary(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+    )
+    other_app = await store.get_working_summary(
+        client_app="ultron",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+    )
+    other_user = await store.get_working_summary(
+        client_app="jarvis",
+        user_id="user-2",
+        conversation_id="conversation-1",
+        memory_scope="app",
+    )
+    other_conversation = await store.get_working_summary(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-2",
+        memory_scope="app",
+    )
+    other_scope = await store.get_working_summary(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="shared",
+    )
+
+    assert same_scope == saved
+    assert other_app == ""
+    assert other_user == ""
+    assert other_conversation == ""
+    assert other_scope == ""
+    await store.close()
+
+    reopened = MemoryStore(database)
+    await reopened.initialize()
+    persisted = await reopened.get_working_summary(
+        client_app="jarvis",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+    )
+    assert persisted == saved
+    await reopened.close()
