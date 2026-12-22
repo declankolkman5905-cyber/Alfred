@@ -12,7 +12,7 @@ def test_gemini_is_default_provider() -> None:
 
 def test_claude_defaults_to_current_reasoning_specialist() -> None:
     settings = Settings()
-    assert settings.anthropic_model == "claude-fable-5-2"
+    assert settings.anthropic_model == "claude-sonnet-5-6"
 
 
 def test_anthropic_model_can_be_overridden() -> None:
