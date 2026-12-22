@@ -1,10 +1,8 @@
 name: CI
 
+# Manual-only to avoid consuming hosted-runner minutes on every private-repo commit.
+# Run focused checks locally during development; use workflow_dispatch only when requested.
 on:
-  push:
-    branches: [main, feature/alfred-core-intelligence-router]
-  pull_request:
-    branches: [main, feature/brain-v1-foundation]
   workflow_dispatch:
 
 # Avoid duplicate push + pull_request runs for the same feature branch.
