@@ -45,8 +45,14 @@ Install Xcode Command Line Tools, then from the repository:
 
 Download the Qwen2.5 3B Instruct Q4_K_M GGUF model from the official
 [Qwen GGUF repository](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF) and save it as
-`./models/qwen2.5-3b-instruct-q4_k_m.gguf`. The file is roughly 2.1 GB. Review the model's
-published Qwen Research License before redistribution or commercial use.
+`./models/qwen2.5-3b-instruct-q4_k_m.gguf`. The file is roughly 2.1 GB:
+
+    mkdir -p models
+    curl -L "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf" -o models/qwen2.5-3b-instruct-q4_k_m.gguf
+
+The `models/` directory and `*.gguf` files are git-ignored so large model weights are not
+accidentally pushed to GitHub. Review the model's published Qwen Research License before
+redistribution or commercial use.
 
 Set these values in your local `.env`:
 
