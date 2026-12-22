@@ -145,6 +145,9 @@ final class Assistant: ObservableObject {
         UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil
     }
 
+    /// Whether `requestConsent` would show its sheet now.
+    var canShowPrompt: Bool { canAsk && !pilotOpen }
+
     /// Presents what was kept for a better moment, the action first. True if something started.
     @discardableResult
     func runWaiting() -> Bool {
@@ -562,7 +565,7 @@ final class Assistant: ObservableObject {
     }
 
     /// After a "no": whether the app left the screen meanwhile, so nobody actually refused.
-    private func leftScreen(since backgrounds: Int) async -> Bool {
+    func leftScreen(since backgrounds: Int) async -> Bool {
         let active = await waitUntilActive()
         return !active || backgroundCount != backgrounds
     }

@@ -153,6 +153,8 @@ final class ToolEnv {
     }
     /// Set by `fail` when a tool refuses; read by `Tools.run` for the action log.
     var failureCode: String?
+    /// Goes with "needs_approval": Alfred was on screen but something else was open, so the sentence differs.
+    var askedWhileBusy = false
     init(userText: String, session: ToolSession = ToolSession()) {
         self.userText = userText
         self.session = session
@@ -324,18 +326,22 @@ enum Tools {
         r == CalendarService.noAccess || r.hasPrefix("Couldn't")
     }
 
-    /// Shows the sheet. Off screen nothing can be asked, which is not the owner declining.
+    /// Shows the sheet. One that can't be shown, off screen or with something else open, is not the owner declining.
     /// `spokenYes`: a clear "yes" counts too; only for the owner's own request, with nothing on the sheet he must see first.
-    private static func askOwner(_ env: ToolEnv, _ title: String, _ message: String, approve: String = "Allow",
+    @MainActor private static func askOwner(_ env: ToolEnv, _ title: String, _ message: String, approve: String = "Allow",
                                  phase: Assistant.Phase = .approving, spokenYes: Bool = false) async -> Bool {
-        let trips = await MainActor.run { UIApplication.shared.applicationState == .active ? Assistant.shared.backgroundCount : -1 }
-        guard trips >= 0 else {
+        env.askedWhileBusy = false
+        env.failureCode = nil // the screen sheet is asked outside `run`: an earlier tool's code must not pass for this answer
+        // Main actor, so nothing gets in between this check and the prompt.
+        guard Assistant.shared.canShowPrompt else {
+            env.askedWhileBusy = UIApplication.shared.applicationState != .background // Face ID makes it .inactive
             env.failureCode = "needs_approval"
             return false
         }
+        let trips = Assistant.shared.backgroundCount
         if await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase, spokenYes: spokenYes) { return true }
         // Leaving the app closes the sheet; that is not the owner saying no.
-        if await MainActor.run(body: { Assistant.shared.backgroundCount != trips }) { env.failureCode = "needs_approval" }
+        if await Assistant.shared.leftScreen(since: trips) { env.failureCode = "needs_approval" }
         return false
     }
 
@@ -360,16 +366,24 @@ enum Tools {
         }
         let decision = await env.decide(env.tool)
         if decision != .run {
-            await MainActor.run { Assistant.shared.phase = .preparing }
             // Deleting can't be undone, so what goes must be seen, not just agreed to aloud.
+            // Research then searches the web with no further sheet: after private data its question must be seen too.
+            let mustSee = env.tool == "forget" || (env.tool == "deep_research" && env.session.sawPrivateData)
             guard await askOwner(env, title, message, approve: approve, phase: .approving,
-                                 spokenYes: decision == .ask && env.tool != "forget") else { return false }
+                                 spokenYes: decision == .ask && !mustSee) else { return false }
         }
         if decision == .askWithOwnerCheck {
-            await MainActor.run { Assistant.shared.phase = .approving }
+            let before = await MainActor.run { () -> Assistant.Phase in
+                defer { Assistant.shared.phase = .approving }
+                return Assistant.shared.phase
+            }
             let reason = ActionGate.reason(assistant: Settings.shared.name, label: action)
+            let trips = await MainActor.run { Assistant.shared.backgroundCount }
             guard await Assistant.shared.ownerConfirms(reason) else {
-                env.failureCode = "not_confirmed"
+                // Leaving the app ends the Face ID prompt; that is not a failed check.
+                env.failureCode = await Assistant.shared.leftScreen(since: trips) ? "needs_approval" : "not_confirmed"
+                // Nothing else would clear it, and returning to the app does nothing while it says approving.
+                await MainActor.run { if Assistant.shared.phase == .approving { Assistant.shared.phase = before } }
                 return false
             }
         }
@@ -386,7 +400,8 @@ enum Tools {
             return env.fail("not_confirmed", "I couldn't verify the device owner, master. Nothing has been changed.")
         }
         if env.failureCode == "needs_approval" {
-            return env.fail("needs_approval", "I need you to open Alfred to approve that, master. I haven't \(action).")
+            let why = env.askedWhileBusy ? "I can't ask you while something else is open, master. Ask me again in a moment." : "I need you to open Alfred to approve that, master."
+            return env.fail("needs_approval", "\(why) I haven't \(action).")
         }
         return env.fail("consent_denied", "I haven't \(action), master. You didn't approve it.")
     }
@@ -675,6 +690,8 @@ enum Tools {
         case "start_pilot":
             let goal = s(a, "goal").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
+            // An open pilot blocks every sheet, so say so instead of asking.
+            if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail(ActionLog.unknown, "The pilot is already open.") }
             guard await askAction(env, "Start the screen pilot?", "Alfred will open the screen pilot for this goal. The pilot may read on-screen information that you choose to share:\n\n\(goal)", approve: "Open pilot", action: "start screen pilot") else {
                 return consentDenied(env, "started the screen pilot")
             }
@@ -683,7 +700,7 @@ enum Tools {
                 Assistant.shared.pilotRequest = goal
                 return true
             }
-            return opened ? "Opening the pilot." : "The pilot is already open."
+            return opened ? "Opening the pilot." : env.fail(ActionLog.unknown, "The pilot is already open.")
         case "directions":
             let mode = ["walking": "w", "transit": "r"][s(a, "mode")] ?? "d"
             return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))")
