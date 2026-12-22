@@ -449,10 +449,11 @@ async def chat(
         memory_scope=payload.memory_scope,
         limit=settings.max_context_messages,
     )
-    saved_memories = await memory.get_memories(
+    saved_memories = await memory.retrieve_memories(
         client_app=client_app,
         user_id=payload.user_id,
         memory_scope=payload.memory_scope,
+        query=payload.message,
         limit=settings.max_context_memories,
     )
     user_message = build_user_message(payload.message, saved_memories)
