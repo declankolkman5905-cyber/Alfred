@@ -250,7 +250,11 @@ async def service_status(
     return {
         "status": "ready" if local_ready else "degraded",
         "local": {
-            "provider": "ollama",
+            "provider": (
+                "ollama"
+                if settings.local_provider_backend == "ollama"
+                else "llama.cpp"
+            ),
             "backend": settings.local_provider_backend,
             "model": (
                 settings.ollama_model
