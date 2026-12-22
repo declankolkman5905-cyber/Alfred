@@ -470,7 +470,7 @@ class MemoryStore:
                 counts[term] = counts.get(term, 0) + 1
             document_counts.append(counts)
 
-        unique_query_terms = set(query_terms)
+        unique_query_terms = sorted(set(query_terms))
         document_frequency = {
             term: sum(1 for counts in document_counts if term in counts)
             for term in unique_query_terms
