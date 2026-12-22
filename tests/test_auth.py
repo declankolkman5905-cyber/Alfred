@@ -28,3 +28,22 @@ def test_rejects_short_or_malformed_client_keys() -> None:
         pass
     else:
         raise AssertionError("Short API keys must be rejected.")
+
+
+
+def test_rejects_duplicate_client_api_keys() -> None:
+    settings = Settings(
+        api_keys_json=json.dumps(
+            {
+                "alfred": "a" * 64,
+                "jarvis": "a" * 64,
+            }
+        )
+    )
+
+    try:
+        _ = settings.client_api_keys
+    except ValueError as exc:
+        assert "unique" in str(exc).lower()
+    else:
+        raise AssertionError("Duplicate client API keys must be rejected.")
