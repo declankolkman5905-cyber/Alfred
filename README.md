@@ -37,8 +37,7 @@ Gemini is the default when no provider is specified. A client may send `"provide
 
 ## Independent Claude review
 
-The implementation branch includes a manual GitHub Actions review workflow. Select the `feature/brain-v1-foundation` branch, open **Actions → Claude read-only pull-request review**, choose **Run workflow**, and enter the pull-request number. The workflow reads `ANTHROPIC_API_KEY` from repository Actions secrets, sends a redacted PR diff to Claude, and posts a review comment. It has read-only repository access plus permission to post a comment; it cannot edit files, push commits, merge, or deploy. The review is on-demand and may incur Anthropic API usage.
-
+The on-demand Claude review tool is staged in draft PRs #1 and #4. GitHub only exposes a `workflow_dispatch` action after its workflow file exists on the default branch. Merge the small workflow-enablement PR #4 first; that does not merge the Brain service. Then open **Actions → Claude read-only pull-request review**, select the `feature/brain-v1-foundation` ref, choose **Run workflow**, and enter the PR number (currently `1`). The workflow reads `ANTHROPIC_API_KEY` from repository Actions secrets, sends a redacted PR diff to Claude, and posts a review comment. It has read-only repository access plus permission to post a comment; it cannot edit files, push commits, merge, or deploy. The review is on-demand and may incur Anthropic API usage.
 ## Client applications
 
 The API authenticates each client using a distinct bearer key. The authenticated key determines the client identity; clients cannot claim to be another application in the request body.
