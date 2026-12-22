@@ -86,6 +86,7 @@ final class Assistant: ObservableObject {
     private var voiceAnswer: (id: UUID, spokenYes: Bool, again: Bool)?
 
     init() {
+        Backup.finishInterrupted()   // before anything reads the files
         _ = MemoryStore.shared   // marks older text with today's service before another can be chosen
         voice.onWake = { [weak self] in
             guard let self = self, self.consentPrompt == nil else { return }   // an open sheet keeps its phase

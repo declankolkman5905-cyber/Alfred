@@ -81,6 +81,9 @@ Text from pages, news, the screen, pictures, contacts, the calendar, memories an
 ## The log
 It keeps the time, the tool's name, the result, a fixed reason and, for paid calls, the cost. It never keeps message text, names, phone numbers, addresses, links or keys. If some entries could not be saved while the phone was locked, it says how many.
 
+## Backup and restore
+Only the owner starts these, in Settings, and each needs Face ID or the passcode. A backup is one file locked with the owner's password. It never holds keys or what was spent, and holds home only when that is ticked. A restore checks the whole file before it writes anything, and never changes what Alfred may hear, see, send or spend: those settings stay as they are on this iPhone. Replacing also asks first. The state from before can be put back once.
+
 ## Where it is in the code
 - App/ModelChoice.swift: which AI service answers and what may go along; Tests/ModelChoiceTests.swift
 - App/ActionGate.swift: ConsentPolicy.decide, the rules as one pure function
@@ -90,5 +93,6 @@ It keeps the time, the tool's name, the result, a fixed reason and, for paid cal
 - App/Assistant.swift: requestConsent, spoken answers and waiting actions
 - App/HUDView.swift: the sheet
 - App/ActionLog.swift: the log
+- App/Backup.swift and App/BackupView.swift: backup and restore; Tests/BackupTests.swift
 
 To change a rule, change decide and its tests together.
