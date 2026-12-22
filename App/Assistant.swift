@@ -425,7 +425,7 @@ final class Assistant: ObservableObject {
         return photo.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) }
     }
 
-    func run(_ text: String, speak: Bool, image: ImageInput? = nil) {
+    func run(_ text: String, speak: Bool, image: ImageInput? = nil, appPrompt: Bool = false) {
         keepSpeakingAction()
         turn += 1
         current?.cancel()
@@ -434,7 +434,7 @@ final class Assistant: ObservableObject {
         phase = .thinking
         current = Task { [weak self] in
             guard let self = self else { return }
-            let out = await self.process(text, image: image)
+            let out = await self.process(text, image: image, appPrompt: appPrompt)
             if Task.isCancelled { return }
             if !out.text.isEmpty { self.addLog(self.settings.name, out.text) }
             if speak && !out.text.isEmpty { self.respond(out) } else { self.finish(out, spoken: false) }
@@ -535,13 +535,15 @@ final class Assistant: ObservableObject {
         return nil
     }
 
-    private func process(_ text: String, image: ImageInput?) async -> AgentOutcome {
-        if let quick = localCommand(text) ?? Tutor.shared.heard(Self.nameless(text)) { return AgentOutcome(text: quick, actions: []) }
+    private func process(_ text: String, image: ImageInput?, appPrompt: Bool = false) async -> AgentOutcome {
+        if let quick = localCommand(text) ?? (appPrompt ? nil : Tutor.shared.heard(Self.nameless(text))) { return AgentOutcome(text: quick, actions: []) }
         do {
             await MemoryStore.shared.compact { history in
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
             }
-            let out = try await Agent.run(text, image: image)
+            let session = ToolSession()
+            session.appPrompt = appPrompt
+            let out = try await Agent.run(text, image: image, session: session)
             Tutor.shared.answered(out.text)
             // A line Alfred says without asking any service is no exchange: saved, it would hide what came before it.
             if out.service != nil {
@@ -952,7 +954,7 @@ final class Assistant: ObservableObject {
         UserDefaults.standard.set(todayKey, forKey: "lastBriefing")
         let topics = settings.newsTopics.isEmpty ? "the top stories" : settings.newsTopics
         addLog("you", "Morning briefing")
-        run("Give me my morning briefing: greet me, today's date, the weather here, my calendar for today, reminders due today, and two or three headlines about \(topics). Keep it under 45 seconds when spoken.", speak: true)
+        run("Give me my morning briefing: greet me, today's date, the weather here, my calendar for today, reminders due today, and two or three headlines about \(topics). Keep it under 45 seconds when spoken.", speak: true, appPrompt: true)
     }
 
     // MARK: background tasks you can watch and cancel

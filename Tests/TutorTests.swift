@@ -39,6 +39,59 @@ final class TutorTests: XCTestCase {
         XCTAssertTrue(t.tutoring)
     }
 
+    func testOrdinaryWaysOfStopping() {
+        for words in ["stop tutoring me", "stop tutoring me now", "stop the tutoring", "stop the tutor mode", "turn off the tutor mode",
+                      "quit tutor mode", "stop teaching me"] {
+            let t = fresh("tutor mode")
+            _ = t.heard(words, at: start)
+            XCTAssertFalse(t.on, words)
+        }
+        for words in ["stop the quiz", "stop quizzing me", "quit the quiz", "end this quiz", "cancel the quiz", "stop this quiz"] {
+            let t = fresh("quiz me on rome")
+            _ = t.heard(words, at: start)
+            XCTAssertFalse(t.on, words)
+        }
+    }
+
+    func testJustTellMeInAQuizKeepsTheQuiz() {
+        let t = fresh("quiz me on rome")
+        XCTAssertNil(t.heard("just tell me", at: start))
+        XCTAssertTrue(t.quizzing)
+    }
+
+    func testCasualRequestsDoNotStartLessons() {
+        for words in ["teach me something", "teach me something new", "teach me a joke", "teach me a new word"] {
+            XCTAssertFalse(fresh(words).on, words)
+        }
+        XCTAssertTrue(fresh("teach me something about fractions").tutoring)
+    }
+
+    func testTheMarkHasALabelAndDisappears() {
+        XCTAssertNil(Tutor().markLabel)
+        let t = fresh("tutor mode")
+        XCTAssertEqual(t.markLabel, "Tutor mode is on")
+        _ = t.heard("quiz me on rome", at: start)
+        XCTAssertEqual(t.markLabel, "The quiz is on")
+        t.end()
+        XCTAssertNil(t.markLabel)
+    }
+
+    func testTheBriefingIsNotAQuestionOfTheOwners() async throws {
+        let a = Assistant.shared
+        let last = UserDefaults.standard.string(forKey: "lastBriefing")
+        defer { a.cancelCurrent(); Tutor.shared.end(); UserDefaults.standard.set(last, forKey: "lastBriefing") }
+        _ = Tutor.shared.heard("tutor mode", at: Date() - 3500)
+        a.runBriefing()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        Tutor.shared.expire(at: Date() + 200)
+        XCTAssertFalse(Tutor.shared.on, "the briefing restarted the hour")
+        _ = Tutor.shared.heard("tutor mode")
+        let session = ToolSession()
+        session.appPrompt = true
+        let asked = await prompt(session)
+        XCTAssertFalse(asked.contains("TUTOR MODE"))
+    }
+
     func testTheQuizStartsAndStops() {
         let t = fresh("quiz me on capitals")
         XCTAssertTrue(t.quizzing && t.note.hasPrefix("QUIZ"))

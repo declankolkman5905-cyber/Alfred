@@ -647,7 +647,7 @@ enum Agent {
         let (earlier, earlierOutside) = includePrivateContext ? MemoryStore.shared.earlierNote(for: stop.service) : ("", false)
         if !memory.isEmpty || !earlier.isEmpty { session.memoryAttached = true; session.savedContext = true }
         if earlierOutside { session.outsideInHistory = true }
-        let lesson = session.agent || session.background ? "" : await Tutor.shared.note
+        let lesson = session.agent || session.background || session.appPrompt ? "" : await Tutor.shared.note
         return """
         You are \(s.name), a personal AI butler living on the user's iPhone.\(others.isEmpty ? "" : " The user may also call you " + others.joined(separator: " or ") + ".") Personality: \(s.personality)
         \(s.callMe.isEmpty ? "Address the user naturally, without gendered honorifics such as sir or madam unless they ask for one." : "Address the user as \"\(s.callMe)\".")

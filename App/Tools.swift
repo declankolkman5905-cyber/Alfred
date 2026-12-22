@@ -78,6 +78,8 @@ final class ToolSession {
     var screenWaiting = false
     var agent = false
     var background = false
+    /// The app's own words, such as the briefing: not a question of the owner's.
+    var appPrompt = false
     var personalText = false
     var sawContacts = false
     var sawPrivateData = false

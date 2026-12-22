@@ -12,6 +12,8 @@ final class Tutor: ObservableObject {
     private var lastQuestion = Date.distantPast
 
     var on: Bool { tutoring || quizzing }
+    /// What VoiceOver says of the mark; nil when there is no mark.
+    var markLabel: String? { quizzing ? "The quiz is on" : tutoring ? "Tutor mode is on" : nil }
 
     func end() {
         tutoring = false
@@ -35,19 +37,19 @@ final class Tutor: ObservableObject {
             (tutoring, quizzing) = (true, false)
             return "Tutor mode, master. What shall we work on?"
         }
-        if said("stop tutoring|(?:stop|end|exit|turn off|switch off) tutor mode|(?:turn )?tutor mode off") {
+        if said("(?:stop (?:the )?(?:tutoring|teaching)(?: me)?|(?:stop|end|exit|quit|cancel|turn off|switch off) (?:the )?tutor mode|(?:turn )?(?:the )?tutor mode off)(?: (?:for )?now)?") {
             let was = on
             end()
             return was ? "Very good, master. Tutor mode is off." : "Tutor mode is already off, master."
         }
         // These go on to the model: it has the thread, so it can answer or give the score.
         if said("just tell me(?: the answer)?") {
-            end()
-        } else if said("(?:stop|end) (?:the )?quiz") {
+            tutoring = false   // in a quiz it asks for one answer, and the quiz goes on
+        } else if said("(?:stop|end|quit|cancel) (?:(?:the|this|my) )?quiz|stop quizzing(?: me)?") {
             quizzing = false
         } else if said("quiz me (?:on|about) .+") {
             quizzing = true
-        } else if said("(?:help me learn|teach me) .+") && !said("teach me (?:a lesson|a thing or two)\\b.*") {
+        } else if said("(?:help me learn|teach me) .+") && !said("teach me (?:a lesson|a thing or two)\\b.*|teach me (?:a joke|a new word|something(?: new)?)(?: today)?") {
             (tutoring, quizzing) = (true, false)
         }
         return nil
@@ -74,7 +76,7 @@ struct TutorMark: View {
     @ObservedObject private var tutor = Tutor.shared
 
     var body: some View {
-        if tutor.on {
+        if let label = tutor.markLabel {
             Button { tutor.end() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "graduationcap.fill")
@@ -90,7 +92,7 @@ struct TutorMark: View {
             .buttonStyle(.plain)
             .foregroundStyle(Theme.accent)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .accessibilityLabel(tutor.quizzing ? "The quiz is on" : "Tutor mode is on")
+            .accessibilityLabel(label)
             .accessibilityHint("Ends it")
             // Takes the mark away once an hour has passed with no question.
             .task {
