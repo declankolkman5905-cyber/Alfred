@@ -36,6 +36,48 @@ def test_enabling_collaboration_requires_anthropic_key():
     try:
         settings.validate_runtime()
     except ValueError as exc:
-        assert "ANTHROPIC_API_KEY" in str(exc)
+        assert "ANTHROPIC_ENABLED" in str(exc)
     else:
         raise AssertionError("Claude collaboration must require an Anthropic API key.")
+
+
+
+def test_cloud_keys_alone_do_not_enable_paid_providers():
+    settings = Settings(
+        api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        gemini_api_key="g" * 64,
+        anthropic_api_key="c" * 64,
+    )
+    settings.validate_runtime()
+    assert settings.gemini_enabled is False
+    assert settings.anthropic_enabled is False
+
+
+def test_enabled_gemini_requires_positive_monthly_limit():
+    settings = Settings(
+        api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        gemini_api_key="g" * 64,
+        gemini_enabled=True,
+        gemini_monthly_request_limit=0,
+    )
+    try:
+        settings.validate_runtime()
+    except ValueError as exc:
+        assert "GEMINI_MONTHLY_REQUEST_LIMIT" in str(exc)
+    else:
+        raise AssertionError("A zero cloud request cap must prevent enabling Gemini.")
+
+
+def test_enabled_anthropic_requires_positive_monthly_limit():
+    settings = Settings(
+        api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        anthropic_api_key="c" * 64,
+        anthropic_enabled=True,
+        anthropic_monthly_request_limit=0,
+    )
+    try:
+        settings.validate_runtime()
+    except ValueError as exc:
+        assert "ANTHROPIC_MONTHLY_REQUEST_LIMIT" in str(exc)
+    else:
+        raise AssertionError("A zero cloud request cap must prevent enabling Anthropic.")
