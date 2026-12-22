@@ -4,7 +4,8 @@
 
 - Bearer authentication with a distinct configured key for each client application.
 - Server-derived client identity; clients cannot spoof another app in the request.
-- Constant-time comparison for configured API key values.
+- Constant-time comparison for configured API key values; client secrets must be unique, high-entropy-length, printable ASCII values, and non-ASCII bearer tokens are rejected.
+- Local SQLite database files are created with owner-only (0600) permissions on POSIX systems.
 - Request validation and bounded message/context/output sizes.
 - App-scoped memory by default; a turn is visible across clients only when its writer stores it with `memory_scope="shared"` and the reader also requests shared scope with matching IDs.
 - Existing database rows migrate to app-private scope by default; old history is never retroactively shared.
