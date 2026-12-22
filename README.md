@@ -44,7 +44,11 @@ Then open **Actions** and select the `feature/brain-v1-foundation` ref:
 - **Claude read-only pull-request review** accepts an open PR number, sends a redacted PR diff to Claude, and posts its findings as a comment. It can read repository/PR data and post a comment, but cannot edit files, push commits, merge, or deploy.
 
 Both workflows read their respective keys from repository Actions secrets. Their actual availability and validity are confirmed only when the workflows run.
-## Saved memory\n\nTrusted client backends can create a memory with `POST /v1/memories`, list visible memories with `GET /v1/memories`, and delete a memory they created with `DELETE /v1/memories/{memory_id}`. Memories are not extracted automatically from chat. `memory_scope="app"` keeps a memory within its creating app; `memory_scope="shared"` makes it visible to other apps only when those apps also request shared scope and use the same server-derived pseudonymous user ID. Deletion is limited to the creating app and user. The trusted client must obtain the user's consent before saving or sharing a memory.\n\n## Client applications
+## Saved memory
+
+Trusted client backends can create a memory with `POST /v1/memories`, list visible memories with `GET /v1/memories`, and delete a memory they created with `DELETE /v1/memories/{memory_id}`. Memories are not extracted automatically from chat. `memory_scope="app"` keeps a memory within its creating app; `memory_scope="shared"` makes it visible to other apps only when those apps also request shared scope and use the same server-derived pseudonymous user ID. Deletion is limited to the creating app and user. The trusted client must obtain the user's consent before saving or sharing a memory.
+
+## Client applications
 
 The API authenticates each client using a distinct bearer key. The authenticated key determines the client identity; clients cannot claim to be another application in the request body.
 
