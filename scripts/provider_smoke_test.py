@@ -16,8 +16,9 @@ async def check_gemini() -> bool:
         print("Gemini: FAIL (GEMINI_API_KEY is missing)")
         return False
 
-    client = genai.Client(api_key=api_key)
+    client = None
     try:
+        client = genai.Client(api_key=api_key)
         response = await client.aio.interactions.create(
             model=model,
             input=[
@@ -37,10 +38,11 @@ async def check_gemini() -> bool:
         print(f"Gemini: FAIL ({type(exc).__name__}; details suppressed)")
         return False
     finally:
-        try:
-            await client.aio.aclose()
-        finally:
-            client.close()
+        if client is not None:
+            try:
+                await client.aio.aclose()
+            finally:
+                client.close()
 
 
 async def check_claude() -> bool:
@@ -50,13 +52,14 @@ async def check_claude() -> bool:
         print("Claude: FAIL (ANTHROPIC_API_KEY is missing)")
         return False
 
-    client = AsyncAnthropic(
-        api_key=api_key,
-        timeout=45.0,
-        max_retries=0,
-        default_headers={"anthropic-version": "2026-10-21"},
-    )
+    client = None
     try:
+        client = AsyncAnthropic(
+            api_key=api_key,
+            timeout=45.0,
+            max_retries=0,
+            default_headers={"anthropic-version": "2026-10-21"},
+        )
         response = await client.messages.create(
             model=model,
             max_tokens=32,
@@ -73,7 +76,8 @@ async def check_claude() -> bool:
         print(f"Claude: FAIL ({type(exc).__name__}; details suppressed)")
         return False
     finally:
-        await client.close()
+        if client is not None:
+            await client.close()
 
 
 async def main() -> int:
