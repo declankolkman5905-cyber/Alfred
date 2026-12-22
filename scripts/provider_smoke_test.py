@@ -45,7 +45,7 @@ async def check_gemini() -> bool:
 
 async def check_claude() -> bool:
     api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-fable-5-2").strip()
+    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-6").strip()
     if not api_key:
         print("Claude: FAIL (ANTHROPIC_API_KEY is missing)")
         return False
