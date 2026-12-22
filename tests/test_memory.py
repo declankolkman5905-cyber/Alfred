@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 import aiosqlite
 
@@ -173,3 +175,85 @@ async def test_legacy_database_rows_remain_private_after_migration(tmp_path) -> 
     )
 
     assert context == []
+
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_data_is_retained_for_stateless_replay(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "provider-data.db"))
+    await store.initialize()
+    steps = [
+        {"type": "thought", "signature": "opaque-signature"},
+        {"type": "model_output", "content": [{"type": "text", "text": "Prior reply"}]},
+    ]
+    await store.append_turn(
+        client_app="alfred",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        user_message="Prior question",
+        assistant_message="Prior reply",
+        memory_scope="app",
+        provider_data={"gemini_interaction_steps": steps},
+    )
+    history = await store.get_context(
+        client_app="alfred",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+        limit=10,
+    )
+    assert history[-1]["provider_data"]["gemini_interaction_steps"] == steps
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_memory_store_supports_in_memory_database() -> None:
+    store = MemoryStore(":memory:")
+    await store.initialize()
+    await store.append_turn(
+        client_app="alfred",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        user_message="In-memory question",
+        assistant_message="In-memory response",
+        memory_scope="app",
+    )
+    history = await store.get_context(
+        client_app="alfred",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+        limit=10,
+    )
+    assert [item["content"] for item in history] == [
+        "In-memory question",
+        "In-memory response",
+    ]
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_initialization_serializes_schema_migrations(tmp_path) -> None:
+    database = str(tmp_path / "concurrent-init.db")
+    first = MemoryStore(database)
+    second = MemoryStore(database)
+
+    await asyncio.gather(first.initialize(), second.initialize())
+    await first.append_turn(
+        client_app="alfred",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        user_message="It initialized.",
+        assistant_message="Yes.",
+        memory_scope="app",
+    )
+    history = await second.get_context(
+        client_app="alfred",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+        limit=10,
+    )
+    assert history
+    await first.close()
+    await second.close()
