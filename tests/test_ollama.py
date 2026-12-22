@@ -67,3 +67,64 @@ async def test_ollama_rejects_empty_response():
             max_output_tokens=50,
         )
     await provider.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_ollama_readiness_requires_configured_model_to_be_installed():
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"models": [{"name": "qwen2.5:3b"}, {"name": "llama3:8b"}]},
+            )
+        ),
+        base_url="http://ollama.test",
+    )
+    provider = OllamaProvider(
+        base_url="http://ollama.test",
+        model="qwen2.5:3b",
+        client=client,
+    )
+
+    assert await provider.is_ready() is True
+    await provider.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ollama_readiness_is_false_when_model_is_missing():
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"models": [{"name": "llama3:8b"}]},
+            )
+        ),
+        base_url="http://ollama.test",
+    )
+    provider = OllamaProvider(
+        base_url="http://ollama.test",
+        model="qwen2.5:3b",
+        client=client,
+    )
+
+    assert await provider.is_ready() is False
+    await provider.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ollama_readiness_is_false_when_service_is_unavailable():
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(503, json={"error": "not ready"})
+        ),
+        base_url="http://ollama.test",
+    )
+    provider = OllamaProvider(
+        base_url="http://ollama.test",
+        model="qwen2.5:3b",
+        client=client,
+    )
+
+    assert await provider.is_ready() is False
+    await provider.aclose()
