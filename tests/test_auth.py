@@ -59,6 +59,16 @@ def test_rejects_non_ascii_client_keys() -> None:
 
 
 
+def test_rejects_unknown_client_names() -> None:
+    settings = Settings(api_keys_json=json.dumps({"unknown-app": "x" * 64}))
+    try:
+        _ = settings.client_api_keys
+    except ValueError as exc:
+        assert "alfred, jarvis, ultron" in str(exc)
+    else:
+        raise AssertionError("Unknown client names must be rejected.")
+
+
 def test_resolve_client_id_rejects_non_ascii_tokens() -> None:
     settings = Settings(api_keys_json=json.dumps({"jarvis": "a" * 64}))
     assert resolve_client_id("é" * 64, settings.client_api_keys) is None
