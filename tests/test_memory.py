@@ -457,3 +457,114 @@ async def test_zero_cloud_request_budget_blocks_every_reservation(tmp_path) -> N
     assert await store.reserve_provider_call(provider="anthropic", monthly_limit=0) is False
     assert await store.get_provider_usage() == {"gemini": 0, "anthropic": 0}
     await store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_retrieve_memories_ranks_request_relevance_over_recency(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "ranked-memories.db"))
+    await store.initialize()
+
+    relevant = await store.add_memory(
+        client_app="alfred",
+        user_id="user-1",
+        content="I prefer concise technical explanations with practical implementation examples.",
+        memory_scope="app",
+    )
+    await store.add_memory(
+        client_app="alfred",
+        user_id="user-1",
+        content="I enjoy weekend hiking trips and trying new coffee shops.",
+        memory_scope="app",
+    )
+
+    retrieved = await store.retrieve_memories(
+        client_app="alfred",
+        user_id="user-1",
+        memory_scope="app",
+        query="technical explanations",
+        limit=1,
+    )
+
+    assert [item["id"] for item in retrieved] == [relevant["id"]]
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_retrieve_memories_preserves_app_and_shared_scope_boundaries(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "ranked-memory-scopes.db"))
+    await store.initialize()
+
+    private = await store.add_memory(
+        client_app="jarvis",
+        user_id="user-1",
+        content="The private project codename is Cedar.",
+        memory_scope="app",
+    )
+    shared = await store.add_memory(
+        client_app="jarvis",
+        user_id="user-1",
+        content="The user approved sharing the preferred coding language: Python.",
+        memory_scope="shared",
+    )
+
+    app_results = await store.retrieve_memories(
+        client_app="ultron",
+        user_id="user-1",
+        memory_scope="app",
+        query="project codename Cedar",
+        limit=10,
+    )
+    shared_results = await store.retrieve_memories(
+        client_app="ultron",
+        user_id="user-1",
+        memory_scope="shared",
+        query="preferred coding language Python",
+        limit=10,
+    )
+
+    assert app_results == []
+    assert [item["id"] for item in shared_results] == [shared["id"]]
+    assert private["id"] not in {item["id"] for item in shared_results}
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_retrieve_memories_empty_query_uses_recency_and_unmatched_query_returns_none(
+    tmp_path,
+) -> None:
+    store = MemoryStore(str(tmp_path / "ranked-memory-fallback.db"))
+    await store.initialize()
+
+    older = await store.add_memory(
+        client_app="alfred",
+        user_id="user-1",
+        content="A note about keyboard shortcuts.",
+        memory_scope="app",
+    )
+    newer = await store.add_memory(
+        client_app="alfred",
+        user_id="user-1",
+        content="A note about gardening.",
+        memory_scope="app",
+    )
+
+    recent = await store.retrieve_memories(
+        client_app="alfred",
+        user_id="user-1",
+        memory_scope="app",
+        query="",
+        limit=1,
+    )
+    unmatched = await store.retrieve_memories(
+        client_app="alfred",
+        user_id="user-1",
+        memory_scope="app",
+        query="spaceship astrophysics",
+        limit=10,
+    )
+
+    assert [item["id"] for item in recent] == [newer["id"]]
+    assert unmatched == []
+    assert older["id"] != newer["id"]
+    await store.close()
