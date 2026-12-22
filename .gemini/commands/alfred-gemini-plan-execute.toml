@@ -37,7 +37,7 @@ If any condition is missing or inconsistent, stop and post a concise explanation
 3. Create a new feature branch before modifying files.
 4. When the approved request concerns PR #1, base the new branch on `feature/brain-v1-foundation`; do not base those changes on `main` because that branch does not contain the implementation yet. For unrelated work, use `main` only when the plan explicitly targets the default branch.
 5. Update only the files in the approved plan, with focused commits using Conventional Commit messages.
-6. Add or update tests and documentation in the approved scope.
+6. Add or update tests and documentation in the approved scope. For saved-memory changes, add regression tests for app isolation, cross-app shared opt-in, owner-only deletion, quota enforcement, and keeping memory text in untrusted user context rather than system instructions.
 7. Inspect your diff through GitHub tools. Do not claim to have executed tests, lint, dependency audit, or runtime checks; this workflow exposes no shell/test runner to you.
 8. Open a **draft pull request** against the same base branch used for the implementation branch. Never merge it.
 9. Post a final comment with a concise summary, changed files, pull request link, and checks that still need to run.
