@@ -36,10 +36,21 @@ enum ButlerCard {
     static let feetInFigure: CGFloat = 0.6         // the shoes' centre across the figure picture
     static let faceRatio: CGFloat = 196.0 / 272.0
     /// The middle of his head, full length and close up, and how much bigger it is close up.
-    /// The view travels between the two, so one picture hands over to the other without a double image.
+    /// The view travels between the two, so his head is in the same place when one picture replaces the other.
     static let head = UnitPoint(x: 0.501, y: 0.161)
+    /// In two poses he leans, so the view moves in on where his head really is.
+    static func head(in pose: String) -> UnitPoint {
+        switch pose {
+        case "listening": return UnitPoint(x: 0.446, y: 0.167)
+        case "yes": return UnitPoint(x: 0.418, y: 0.200)
+        default: return head
+        }
+    }
     static let headCloseUp = UnitPoint(x: 0.4875, y: 0.392)
     static let closeUp: Double = 5.6
+    /// How far in the close-up replaces the full figure, in one step: never both, never neither.
+    /// Any earlier and the lower edge of the close-up picture would show.
+    static let handOver = 0.92
 }
 
 /// When and from what the mode last changed.
@@ -92,41 +103,43 @@ struct CreatureDrawing: View {
         let loud = Double(min(max(level, 0), 1))
         let dim = Self.dimming(m.from) + (Self.dimming(phase) - Self.dimming(m.from)) * change
         // His lips move only while he speaks. The level is the microphone's, which may hear nothing of him.
-        let lips = phase != .speaking ? 0 : loud > 0.02 ? loud : still ? 0.2 : Self.chatter(at: time)
+        let lips = phase != .speaking ? 0 : loud >= Self.quiet ? loud : still ? 0.2 : Self.chatter(at: time)
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
             let size = pow(ButlerCard.closeUp, zoom)
             let along = (size - 1) / (ButlerCard.closeUp - 1)
-            let dx = (ButlerCard.headCloseUp.x - ButlerCard.head.x) * w, dy = (ButlerCard.headCloseUp.y - ButlerCard.head.y) * h
-            let faceIn = min(1, max(0, (zoom - 0.3) / 0.25))
+            // While the view moves in or out, he keeps one pose.
+            let pose = Self.pose(phase == .speaking ? m.from : phase), head = ButlerCard.head(in: pose)
+            let dx = (ButlerCard.headCloseUp.x - head.x) * w, dy = (ButlerCard.headCloseUp.y - head.y) * h
             ZStack {
                 ButlerArt.image("city").resizable()
                     .frame(width: w, height: h)
-                    .scaleEffect(1 + 0.3 * along, anchor: UnitPoint(x: 0.5, y: 0.6))
+                    .scaleEffect(1 + 0.3 * along, anchor: .bottom) // the whole moon leaves over the top edge
+                Color.black.opacity(dim) // the city sleeps, he stays clear
                 if phase == .listening {
                     // A soft light behind his head that grows with the owner's voice.
                     RadialGradient(colors: [Color(red: 1, green: 0.93, blue: 0.72).opacity(0.16 + 0.5 * loud), .clear],
                                    center: ButlerCard.head, startRadius: 0, endRadius: w * (0.34 + 0.16 * loud))
                         .blendMode(.screen).opacity(change)
                 }
-                if zoom < 0.995 {
-                    figure(from: m.from, change: change, w: w, h: h)
-                        .scaleEffect(size, anchor: ButlerCard.head)
+                if zoom < ButlerCard.handOver {
+                    figure(now: pose, from: m.from, change: change, w: w, h: h)
+                        .scaleEffect(size, anchor: head)
                         .offset(x: dx * along, y: dy * along)
-                }
-                if faceIn > 0 {
-                    face(open: lips, soft: min(1, (1 - zoom) / 0.08), w: w, h: h)
+                } else {
+                    face(open: lips, w: w, h: h)
                         .scaleEffect(size / ButlerCard.closeUp, anchor: ButlerCard.headCloseUp)
                         .offset(x: dx * (along - 1), y: dy * (along - 1))
-                        .opacity(faceIn)
                 }
-                Color.black.opacity(dim)
             }
             .frame(width: w, height: h)
             .clipShape(RoundedRectangle(cornerRadius: w * 0.06, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: w * 0.06, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1.5))
         }
     }
+
+    /// Below this level his mouth is drawn shut, so the talking rhythm takes over.
+    private static let quiet = 0.08
 
     /// A talking rhythm from the time alone: about four uneven openings a second. A 0 in the list is a short rest.
     private static func chatter(at time: Double) -> Double {
@@ -151,10 +164,9 @@ struct CreatureDrawing: View {
     }
 
     /// Full length. He breathes and sways a little; a new pose fades in over the old one.
-    private func figure(from old: Assistant.Phase, change: Double, w: CGFloat, h: CGFloat) -> some View {
+    private func figure(now: String, from old: Assistant.Phase, change: Double, w: CGFloat, h: CGFloat) -> some View {
         let fh = h * ButlerCard.figureHeight, fw = fh * ButlerCard.figureRatio
-        // While the view moves in or out, he keeps one pose.
-        let now = Self.pose(phase == .speaking ? old : phase), before = old == .speaking ? now : Self.pose(old)
+        let before = old == .speaking ? now : Self.pose(old)
         let t = still ? 0 : time
         return ZStack {
             Ellipse().fill(Color.black.opacity(0.4)).frame(width: w * 0.27, height: h * 0.018)
@@ -173,20 +185,12 @@ struct CreatureDrawing: View {
     }
 
     /// His face, close up: the mouth opens as far as `open` says, and he blinks between words.
-    /// `soft` fades the lower edge of the picture into his body while the view moves.
-    private func face(open: Double, soft: Double, w: CGFloat, h: CGFloat) -> some View {
+    private func face(open: Double, w: CGFloat, h: CGFloat) -> some View {
         let fw = w * 1.04, fh = fw / ButlerCard.faceRatio
         let t = still ? 0 : time
         let blinking = !still && t.truncatingRemainder(dividingBy: 4.3) < 0.15
-        let mouth = open < 0.08 ? (blinking ? "blink" : "talk-closed") : open < 0.3 ? "talk-small" : open < 0.6 ? "talk-medium" : "talk-wide"
-        return Group {
-            if soft > 0 {
-                ButlerArt.image(mouth).resizable()
-                    .mask(LinearGradient(colors: [.black, .black.opacity(1 - soft)], startPoint: UnitPoint(x: 0.5, y: 0.68), endPoint: UnitPoint(x: 0.5, y: 0.96)))
-            } else {
-                ButlerArt.image(mouth).resizable()
-            }
-        }
+        let mouth = open < Self.quiet ? (blinking ? "blink" : "talk-closed") : open < 0.3 ? "talk-small" : open < 0.6 ? "talk-medium" : "talk-wide"
+        return ButlerArt.image(mouth).resizable()
             .frame(width: fw, height: fh)
             .rotationEffect(.degrees(0.9 * sin(t * 2.1)), anchor: .bottom)
             .position(x: w * 0.5, y: h * 0.09 + fh * 0.5 + (still ? 0 : h * 0.008 * CGFloat(sin(t * 3.1))))
