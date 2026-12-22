@@ -7,9 +7,12 @@
 - Constant-time comparison for configured API key values; client secrets must be unique, at least 32 characters, printable ASCII values, and generated from a cryptographically secure random source, and non-ASCII bearer tokens are rejected.
 - Local SQLite database files are created with owner-only (0600) permissions on POSIX systems.
 - Request validation and bounded message/context/output sizes.
-- App-scoped conversation history and saved memories by default; content is visible across clients only when its writer stores it with `memory_scope="shared"` and the reader also requests shared scope with matching IDs.\n- Saved memories are never automatically extracted from chat. A trusted client must explicitly create them after obtaining user consent.\n- Saved-memory reads are scoped to the authenticated app and pseudonymous user; cross-app reads include only explicitly shared records. Deletion is restricted to the creating app and user.
+- App-scoped conversation history and saved memories by default; content is visible across clients only when its writer stores it with `memory_scope="shared"` and the reader also requests shared scope with matching IDs.
+- Saved memories are never automatically extracted from chat. A trusted client must explicitly create them after obtaining user consent.
+- Saved-memory reads are scoped to the authenticated app and pseudonymous user; cross-app reads include only explicitly shared records. Deletion is restricted to the creating app and user.
 - Existing database rows migrate to app-private scope by default; old history is never retroactively shared.
-- Gemini and Anthropic provider keys are read from server environment configuration, not source files.\n- The default Claude model is Sonnet 5.6. Claude Opus 5.6 and Fable 5.2 are Covered Models that require Anthropic's 30-day data-retention arrangement unless the organization qualifies for the applicable zero-data-retention exception.
+- Gemini and Anthropic provider keys are read from server environment configuration, not source files.
+- The default Claude model is Sonnet 5.6. Claude Opus 5.6 and Fable 5.2 are Covered Models that require Anthropic's 30-day data-retention arrangement unless the organization qualifies for the applicable zero-data-retention exception.
 - Provider selection is constrained to configured provider names; missing credentials fail closed.
 - Gemini interactions use `store=False`; conversation history and the provider-specific step metadata needed for stateless continuation are retained in the ALFRED Brain SQLite store and are never returned in the public API response.
 - The initial assistant has no shell, filesystem, browser, or general-purpose tool execution.
