@@ -284,3 +284,18 @@ async def test_context_window_never_starts_with_assistant(tmp_path) -> None:
     assert [item["role"] for item in context] == ["user", "assistant"]
     assert [item["content"] for item in context] == ["Question 2", "Answer 2"]
     await store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_database_file_permissions_are_private(tmp_path) -> None:
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file permissions are not available.")
+    database = tmp_path / "private.db"
+    store = MemoryStore(str(database))
+    await store.initialize()
+    assert stat.S_IMODE(database.stat().st_mode) == 0o600
+    await store.close()
