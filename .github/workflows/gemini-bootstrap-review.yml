@@ -2,11 +2,6 @@ name: One-time Gemini review of ALFRED Brain
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/gemini-cli-agent
-    paths:
-      - .github/workflows/gemini-bootstrap-review.yml
 
 permissions: {}
 
