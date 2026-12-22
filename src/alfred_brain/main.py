@@ -225,6 +225,39 @@ def choose_provider(
     return decision.tier.value, decision.reason
 
 
+@app.get("/v1/status")
+async def service_status(
+    request: Request,
+    client_app: str = Depends(require_client),
+) -> dict[str, object]:
+    """Return authenticated readiness and provider configuration without exposing secrets."""
+    settings: Settings = request.app.state.settings
+    providers: dict[str, ChatProvider] = request.app.state.providers
+    memory: MemoryStore = request.app.state.memory
+    local_provider = providers.get("local")
+    readiness_check = getattr(local_provider, "is_ready", None)
+    local_ready = bool(await readiness_check()) if callable(readiness_check) else False
+    usage = await memory.get_provider_usage()
+
+    return {
+        "status": "ready" if local_ready else "degraded",
+        "local": {
+            "provider": "ollama",
+            "model": settings.ollama_model,
+            "ready": local_ready,
+        },
+        "cloud": {
+            "gemini_enabled": settings.gemini_enabled,
+            "gemini_requests_used": usage["gemini"],
+            "gemini_monthly_request_limit": settings.gemini_monthly_request_limit,
+            "anthropic_enabled": settings.anthropic_enabled,
+            "anthropic_requests_used": usage["anthropic"],
+            "anthropic_monthly_request_limit": settings.anthropic_monthly_request_limit,
+            "claude_collaboration_enabled": settings.claude_collaboration_enabled,
+        },
+    }
+
+
 @app.get("/v1/usage")
 async def provider_usage(
     request: Request,
