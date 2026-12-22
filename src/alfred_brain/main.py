@@ -256,11 +256,7 @@ async def service_status(
                 else "llama.cpp"
             ),
             "backend": settings.local_provider_backend,
-            "model": (
-                settings.ollama_model
-                if settings.local_provider_backend == "ollama"
-                else settings.llama_cpp_model_path
-            ),
+            "model": getattr(local_provider, "model", settings.ollama_model),
             "ready": local_ready,
         },
         "cloud": {
