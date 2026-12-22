@@ -353,8 +353,11 @@ async def chat(
             and usage["anthropic"] >= settings.anthropic_monthly_request_limit
         ):
             route_reason = (
-                "Anthropic monthly request budget is exhausted; using the available "
-                "non-collaborative provider without claiming a Claude review."
+                "Anthropic monthly request budget is exhausted; using Gemini without "
+                "claiming a Claude review."
+                if provider_name == "gemini"
+                else "Anthropic monthly request budget is exhausted; using local inference "
+                "without claiming a Claude review."
             )
     provider = providers.get(provider_name)
     if provider is None:
