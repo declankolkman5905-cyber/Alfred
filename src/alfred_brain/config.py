@@ -4,7 +4,7 @@ from functools import lru_cache
 import json
 from typing import Any
 
-from pydantic import SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,10 +19,20 @@ class Settings(BaseSettings):
     app_name: str = "ALFRED Brain"
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-3.8-flash"
-    api_keys_json: str = "{}"
+    api_keys_json: str = Field(
+        default="{}",
+        validation_alias=AliasChoices("ALFRED_API_KEYS_JSON", "api_keys_json"),
+    )
     database_path: str = "./data/alfred.db"
     max_context_messages: int = 12
     max_output_tokens: int = 1200
+
+    @field_validator("gemini_api_key", mode="before")
+    @classmethod
+    def empty_gemini_key_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def client_api_keys(self) -> dict[str, str]:
