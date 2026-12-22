@@ -20,3 +20,7 @@ build/
 # Gemini CLI runtime context and Google credentials
 .gemini/
 gha-creds-*.json
+
+# Local model weights and downloaded inference assets
+models/
+*.gguf
