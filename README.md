@@ -7,7 +7,7 @@ API.
 ## What it provides
 
 - ALFRED Core automatic task routing and provider selection.
-- A local Ollama model for routine questions with no paid model API calls.
+- Local inference through Ollama or the optional in-process llama.cpp backend.
 - Optional Gemini for coding, research, and moderately complex analysis.
 - Optional local + Claude collaboration for selected complex work.
 - Conversation history and user-managed saved memories with application isolation.
@@ -18,37 +18,67 @@ API.
 disabled, collaboration is disabled, and both monthly cloud request limits are zero. Keeping
 provider keys in a secret store does not enable them. No automatic paid fallback is allowed.
 
-Ollama and the local model do not require paid model API credits. They do use your Mac's hardware,
-electricity, storage, and time. The whole service therefore has no guaranteed literal $0 cost in
-every environment, but its default inference path does not call paid AI APIs.
+Ollama and llama.cpp do not require paid model API credits. They do use the host computer's
+hardware, electricity, storage, and time. Local model download/storage is required once.
 
-## Quick start
+## Local model setup
+
+### Option A: Ollama on modern macOS
+
+Ollama's current macOS app requires macOS 14 or newer. Install [Ollama](https://ollama.com/download),
+then run:
+
+    ollama pull qwen2.5:3b
+
+Keep `LOCAL_PROVIDER_BACKEND=ollama` in `.env.example` / your local `.env`.
+
+### Option B: llama.cpp Python bindings (CPU-only)
+
+Use this route if Ollama cannot run on your host. It is an optional source-built Python backend;
+compatibility with macOS Catalina (10.15) has **not** been verified. It requires Python, a C/C++
+build toolchain, and enough RAM for the model. The prebuilt Metal backend is not used in this
+CPU-only setup.
+
+Install Xcode Command Line Tools, then from the repository:
+
+    CMAKE_ARGS="-DGGML_METAL=OFF" pip install -e ".[dev,local-llama]"
+
+Download the Qwen2.5 3B Instruct Q4_K_M GGUF model from the official
+[Qwen GGUF repository](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF) and save it as
+`./models/qwen2.5-3b-instruct-q4_k_m.gguf`. The file is roughly 2.1 GB. Review the model's
+published Qwen Research License before redistribution or commercial use.
+
+Set these values in your local `.env`:
+
+    LOCAL_PROVIDER_BACKEND=llama_cpp
+    LLAMA_CPP_MODEL_PATH=./models/qwen2.5-3b-instruct-q4_k_m.gguf
+    LLAMA_CPP_N_CTX=4096
+    LLAMA_CPP_N_THREADS=4
+
+This fallback avoids a paid inference API, but compiling native bindings on Catalina is an
+experiment, not a guarantee. An older Intel Mac may also be too slow or memory-constrained for a
+3B model.
+
+## Install and run
 
 1. Use Python 3.12 or newer.
-2. Install [Ollama](https://ollama.com/download) and pull the default local model:
-
-   ```bash
-   ollama pull qwen2.5:3b
-   ```
-
-3. Copy `.env.example` to `.env`.
-4. Generate at least one high-entropy client bearer key and add it to
+2. Copy `.env.example` to `.env` and create at least one high-entropy client bearer key in
    `ALFRED_API_KEYS_JSON`.
-5. Install and run the service:
+3. Select and install one local backend using the instructions above.
+4. Install project dependencies and run the API:
 
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   pip install -e ".[dev]"
-   uvicorn alfred_brain.main:app --reload
-   ```
+       python -m venv .venv
+       source .venv/bin/activate
+       pip install -e ".[dev]"
+       uvicorn alfred_brain.main:app --reload
 
-Never commit `.env`, API keys, tokens, database files, or personal conversation exports.
+Never commit `.env`, API keys, tokens, model weights, database files, or personal conversation
+exports.
 
-## Provider routing
+## Provider routing and cloud limits
 
-With `DEFAULT_PROVIDER=auto`, routine requests use local Ollama. The Gemini tier and
-local+Claude collaborative tier are available only after explicit cloud enablement, API-key
+With `DEFAULT_PROVIDER=auto`, routine requests use the configured local model. The Gemini tier
+and local+Claude collaborative tier are available only after explicit cloud enablement, API-key
 configuration, and a positive monthly request limit. Claude collaboration also requires
 `CLAUDE_COLLABORATION_ENABLED=true`.
 
@@ -61,8 +91,9 @@ To keep API usage at zero, leave these settings unchanged:
 - `ANTHROPIC_MONTHLY_REQUEST_LIMIT=0`
 
 These monthly ceilings count cloud requests, not dollars. The authenticated `GET /v1/usage`
-endpoint shows current-month counts. Failed cloud calls count against the ceiling because an
-upstream request may have been processed. No paid fallback occurs when local inference fails.
+endpoint shows current-month counts. `GET /v1/status` reports local backend/model readiness
+and cloud-provider state. Failed cloud calls count against the ceiling because an upstream
+request may have been processed. No paid fallback occurs when local inference fails.
 
 ## API
 
@@ -73,10 +104,6 @@ Every client request must include:
 `POST /v1/chat` accepts `user_id`, `conversation_id`, `message`, optional `memory_scope`,
 and an optional provider override: `auto`, `local`, `gemini`, `claude`, or `collaborative`.
 A disabled or exhausted cloud provider is rejected rather than used unexpectedly.
-
-`GET /v1/usage` returns current UTC-month cloud request counters and limits. `GET /v1/status`
-reports whether the configured Ollama model is installed and ready, plus cloud enablement and
-usage information. Both require client bearer authentication.
 
 ## Saved memory and security
 
