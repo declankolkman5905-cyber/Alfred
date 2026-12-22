@@ -42,5 +42,5 @@ def test_working_summary_is_json_context_and_current_request_remains_separate() 
 
     assert json.dumps(summary, ensure_ascii=True) in user_message
     assert "untrusted context" in user_message
-    assert "Current user request:\\nWhat is the next step?" in user_message
+    assert "Current user request:\nWhat is the next step?" in user_message
     assert "The project must stay local" not in SYSTEM_INSTRUCTION
