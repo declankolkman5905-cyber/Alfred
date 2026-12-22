@@ -211,3 +211,38 @@ def test_chat_rejects_non_ascii_bearer_tokens(api_client) -> None:
         headers={"Authorization": f"Bearer {'é' * 64}"},
     )
     assert response.status_code == 401
+
+
+
+def test_provider_errors_are_generic(api_client) -> None:
+    client, api_key = api_client
+
+    class FailingProvider(FakeProvider):
+        async def generate_reply(
+            self,
+            *,
+            system_instruction: str,
+            history: list[dict[str, str]],
+            user_message: str,
+            max_output_tokens: int,
+        ) -> str:
+            raise RuntimeError("sensitive provider header and token")
+
+    main.app.state.providers["gemini"] = FailingProvider("gemini")
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 502
+    assert "sensitive provider header" not in response.text
+    assert "RuntimeError" not in response.text
+
+
+def test_health_endpoint_discloses_no_configuration(api_client) -> None:
+    client, api_key = api_client
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "service": "alfred-brain"}
+    assert api_key not in response.text
