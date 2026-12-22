@@ -21,7 +21,7 @@ Context:
 ## Review process
 
 1. Identify the issue or pull request number from the context file.
-2. Read the full issue or PR diff and inspect relevant repository files. Start with GEMINI.md, README.md, ARCHITECTURE.md, docs/API_CONTRACT.md, and docs/SECURITY.md when present.
+2. Read the full issue or PR diff and inspect relevant repository files. Start with GEMINI.md, README.md, ARCHITECTURE.md, docs/API_CONTRACT.md, and docs/SECURITY.md when present. For saved-memory changes, inspect the `memories` schema and migration, per-app/per-user quota transaction, authenticated POST/GET/DELETE routes, owner-only deletion, writer-and-reader shared opt-in, and how retrieved memories enter model requests. Confirm saved memories remain ordinary untrusted user data and are never promoted into system instructions. Check that legacy conversation rows remain private.
 3. For implementation requests, check the current API contract, tests, CI workflow, and relevant dependencies before suggesting changes.
 4. For security reviews, report only actionable findings with severity, exact file and line references, realistic impact, and a concrete fix. Separate confirmed issues from items needing runtime verification.
 5. For a code-change request, prepare a small, ordered plan with files and acceptance checks. Do not perform the changes in this phase.
