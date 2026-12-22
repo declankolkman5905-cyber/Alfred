@@ -391,6 +391,7 @@ struct HUDView: View {
             .onChange(of: a.log.count) { _, _ in
                 if let last = a.log.last { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
+            .onAppear { if let last = a.log.last { proxy.scrollTo(last.id, anchor: .bottom) } }
         }
         .frame(maxHeight: .infinity)
         .padding(10)

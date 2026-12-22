@@ -11,7 +11,6 @@ struct PilotView: View {
     @State private var goal = ""
     @State private var presses = 0
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -19,12 +18,8 @@ struct PilotView: View {
                 Theme.background.ignoresSafeArea()
                 // Re-checks screen sharing every second.
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    // Large text needs more than one screen: it scrolls instead of being cut off.
-                    if typeSize >= .xLarge {
-                        ScrollView { content(SharedScreen.state) }
-                    } else {
-                        content(SharedScreen.state)
-                    }
+                    // Scrolls, because on a small iPhone the sharing help was cut off with dots.
+                    ScrollView { content(SharedScreen.state) }
                 }
             }
             // Pinned below the content, so no amount of text or Dynamic Type can push it off screen.
@@ -160,7 +155,7 @@ struct PilotView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(minHeight: 80, maxHeight: .infinity)
+        .frame(minHeight: 160, maxHeight: .infinity)
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.3)))
     }
