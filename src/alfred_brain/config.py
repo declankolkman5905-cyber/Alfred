@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-sonnet-5-6"
     default_provider: Literal["auto", "local", "gemini", "claude"] = "auto"
+    gemini_enabled: bool = False
+    anthropic_enabled: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b"
     ollama_timeout_seconds: float = Field(default=120.0, ge=1.0, le=600.0)
@@ -33,6 +35,8 @@ class Settings(BaseSettings):
     max_context_messages: int = Field(default=12, ge=0, le=100)
     max_context_memories: int = Field(default=12, ge=0, le=50)
     max_output_tokens: int = Field(default=1200, ge=1, le=8192)
+    gemini_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
+    anthropic_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
 
     @field_validator("gemini_api_key", "anthropic_api_key", mode="before")
     @classmethod
@@ -82,13 +86,25 @@ class Settings(BaseSettings):
                 "ALFRED_API_KEYS_JSON must configure at least one client key before startup."
             )
 
-        if self.default_provider == "gemini" and not self.gemini_api_key:
-            raise ValueError("GEMINI_API_KEY is required when DEFAULT_PROVIDER=gemini.")
-        if self.default_provider == "claude" and not self.anthropic_api_key:
-            raise ValueError("ANTHROPIC_API_KEY is required when DEFAULT_PROVIDER=claude.")
-        if self.claude_collaboration_enabled and not self.anthropic_api_key:
+        if self.gemini_enabled and not self.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY is required when GEMINI_ENABLED=true.")
+        if self.anthropic_enabled and not self.anthropic_api_key:
+            raise ValueError("ANTHROPIC_API_KEY is required when ANTHROPIC_ENABLED=true.")
+        if self.default_provider == "gemini" and not self.gemini_enabled:
+            raise ValueError("GEMINI_ENABLED=true is required when DEFAULT_PROVIDER=gemini.")
+        if self.default_provider == "claude" and not self.anthropic_enabled:
+            raise ValueError("ANTHROPIC_ENABLED=true is required when DEFAULT_PROVIDER=claude.")
+        if self.claude_collaboration_enabled and not self.anthropic_enabled:
             raise ValueError(
-                "ANTHROPIC_API_KEY is required when CLAUDE_COLLABORATION_ENABLED=true."
+                "ANTHROPIC_ENABLED=true is required when CLAUDE_COLLABORATION_ENABLED=true."
+            )
+        if self.gemini_enabled and self.gemini_monthly_request_limit == 0:
+            raise ValueError(
+                "GEMINI_MONTHLY_REQUEST_LIMIT must be above zero when Gemini is enabled."
+            )
+        if self.anthropic_enabled and self.anthropic_monthly_request_limit == 0:
+            raise ValueError(
+                "ANTHROPIC_MONTHLY_REQUEST_LIMIT must be above zero when Anthropic is enabled."
             )
 
 
