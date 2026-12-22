@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "aiosqlite>=0.20",
-  "anthropic>=0.80",
+  "anthropic>=2.24,<3.0",
   "fastapi>=0.115",
   "google-genai>=3.0,<4.0",
   "pydantic-settings>=2.5",
