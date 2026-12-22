@@ -1,11 +1,11 @@
 """Validated request and response contracts."""
-
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 USER_ID_PATTERN = r"^[A-Za-z0-9._:@/-]+$"
+ProviderChoice = Literal["auto", "local", "gemini", "claude", "collaborative"]
 
 
 class ChatRequest(BaseModel):
@@ -19,7 +19,7 @@ class ChatRequest(BaseModel):
     )
     message: str = Field(min_length=1, max_length=20_000)
     memory_scope: Literal["app", "shared"] = "app"
-    provider: Literal["gemini", "claude"] | None = None
+    provider: ProviderChoice | None = None
 
 
 class ChatResponse(BaseModel):
@@ -28,6 +28,7 @@ class ChatResponse(BaseModel):
     provider: str
     model: str
     reply: str
+    route_reason: str
 
 
 class MemoryCreateRequest(BaseModel):
