@@ -8,7 +8,7 @@ ALFRED Brain is a standalone backend shared by three separate clients:
 - **Jarvis** — an existing assistant client.
 - **Alfred Ultron** — a separate assistant client.
 
-The clients remain independent. They send authenticated requests to this service and receive a stable response contract. No client repository is changed as part of this foundation.
+The clients remain independent. They send authenticated requests to this service and receive a stable API contract. No client repository is changed as part of this foundation.
 
 ## High-level flow
 
@@ -29,7 +29,7 @@ FastAPI exposes a versioned API. Authentication maps a bearer token to a configu
 
 ### Model providers
 
-Gemini Helium is the default provider, using Google's current Interactions API through the official `google-genai` Python SDK. Claude Opus 5.6 is separately configured and may be selected per request using Anthropic's official asynchronous Python SDK. Provider adapters implement the same interface, so client applications do not need provider-specific SDK code.
+Gemini Helium is the default provider, using Google's Interactions API through the official `google-genai` Python SDK. Claude Fable 5.2 is separately configured as the specialist for demanding reasoning and long-horizon work; it may be selected per request using Anthropic's official asynchronous Python SDK. Claude's model ID can be overridden with `ANTHROPIC_MODEL`. Provider adapters implement the same interface, so client applications do not need provider-specific SDK code.
 
 Provider keys stay on the server and are never sent to clients. Gemini interaction state is not stored by Google's API in this implementation. ALFRED Brain stores conversation history plus the returned Gemini steps needed for stateless continuation without discarding thought signatures. This provider metadata is internal and is not returned in the chat response.
 
