@@ -31,6 +31,7 @@ def api_client(tmp_path, monkeypatch):
     api_key = "j" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": api_key}),
+        gemini_api_key="g" * 64,
         database_path=str(tmp_path / "api-test.db"),
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
@@ -353,6 +354,7 @@ def test_shared_saved_memories_require_writer_and_reader_opt_in(tmp_path, monkey
     ultron_key = "u" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": jarvis_key, "ultron": ultron_key}),
+        gemini_api_key="g" * 64,
         database_path=str(tmp_path / "shared-memory-api.db"),
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
