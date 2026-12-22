@@ -2,24 +2,20 @@ import SwiftUI
 import XCTest
 @testable import Jarvis
 
-/// Alfred's zoom when a second mode change arrives while the view is still moving.
+/// Alfred's pose and zoom when his mode changes, also while the view is still moving.
 final class CreatureMotionTests: XCTestCase {
     private func interrupted(_ a: Assistant.Phase, _ b: Assistant.Phase, after gap: Double) -> (before: CreatureMotion, after: CreatureMotion) {
         let m = CreatureMotion(settledIn: a).changing(from: a, at: 1000)
         return (m, m.changing(from: b, at: 1000 + gap))
     }
 
-    func testAnInterruptedZoomNeverFadesTwoPoses() {
-        for gap in [0.05, 0.15, 0.25] {
+    func testTheNewPoseShowsAtOnceAndMovingInKeepsTheOldOne() {
+        for gap in [0.05, 0.15, 0.25, 1] {
             for b in [Assistant.Phase.sleeping, .preparing, .thinking] {
-                XCTAssertNil(interrupted(.speaking, b, after: gap).after.fadingPose, "\(b.rawValue), \(gap) s")
+                XCTAssertEqual(interrupted(.speaking, b, after: gap).after.pose(in: .listening), "listening", "\(b.rawValue), \(gap) s")
+                XCTAssertEqual(interrupted(.listening, b, after: gap).after.pose(in: .speaking), CreatureDrawing.pose(b), "\(b.rawValue), \(gap) s")
             }
         }
-    }
-
-    func testAtFullLengthTheOldPoseStillFades() {
-        XCTAssertEqual(CreatureMotion(settledIn: .thinking).changing(from: .thinking, at: 1000).fadingPose, "thinking")
-        XCTAssertEqual(interrupted(.speaking, .thinking, after: 1).after.fadingPose, "thinking")
     }
 
     func testAnInterruptionNeverMovesHisHeadAtOnce() {

@@ -6,7 +6,7 @@ struct CreatureView: View {
     var phase: Assistant.Phase
     var level: Float
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// When the mode last changed, so the next picture blends from there.
+    /// When the mode last changed, so the view and the light move on from there.
     @State private var motion: CreatureMotion?
 
     var body: some View {
@@ -84,9 +84,6 @@ struct CreatureMotion {
     /// While the view moves in or out, he keeps one pose.
     func pose(in phase: Assistant.Phase) -> String { CreatureDrawing.pose(phase == .speaking ? from : phase) }
 
-    /// The pose that fades out. None once the view moves: two enlarged drawings would stand side by side.
-    var fadingPose: String? { from == .speaking || headAtChange != nil ? nil : CreatureDrawing.pose(from) }
-
     /// The place of his head at full length. After an interrupted move it glides to the new pose's place.
     func head(in phase: Assistant.Phase, at time: Double) -> UnitPoint {
         let end = ButlerCard.head(in: pose(in: phase)), p = progress(at: time)
@@ -138,7 +135,7 @@ struct CreatureDrawing: View {
                         .blendMode(.screen).opacity(change)
                 }
                 if zoom < ButlerCard.handOver {
-                    figure(now: pose, before: m.fadingPose ?? pose, change: change, w: w, h: h)
+                    figure(pose, w: w, h: h)
                         .scaleEffect(size, anchor: drawn)
                         .offset(x: (head.x - drawn.x) * w + dx * along, y: (head.y - drawn.y) * h + dy * along)
                 } else {
@@ -178,23 +175,19 @@ struct CreatureDrawing: View {
         }
     }
 
-    /// Full length. He breathes and sways a little; a new pose fades in over the old one.
-    private func figure(now: String, before: String, change: Double, w: CGFloat, h: CGFloat) -> some View {
+    /// Full length. He breathes and sways a little. A new pose replaces the old one in one step, as in a drawn
+    /// cartoon: fading one over the other would show him see-through with two heads.
+    private func figure(_ pose: String, w: CGFloat, h: CGFloat) -> some View {
         let fh = h * ButlerCard.figureHeight, fw = fh * ButlerCard.figureRatio
         let t = still ? 0 : time
         return ZStack {
             Ellipse().fill(Color.black.opacity(0.4)).frame(width: w * 0.27, height: h * 0.018)
                 .position(x: w * ButlerCard.feet.x, y: h * (ButlerCard.feet.y - 0.004))
-            ZStack {
-                if now != before && change < 1 {
-                    ButlerArt.image(before).resizable().opacity(1 - max(0, (change - 0.3) / 0.7))
-                }
-                ButlerArt.image(now).resizable().opacity(now == before ? 1 : min(1, change / 0.7))
-            }
-            .frame(width: fw, height: fh)
-            .scaleEffect(x: 1, y: 1 + 0.004 * sin(t * 1.7), anchor: .bottom)
-            .rotationEffect(.degrees(0.35 * sin(t * 0.8)), anchor: UnitPoint(x: ButlerCard.feetInFigure, y: 1))
-            .position(x: w * ButlerCard.feet.x + fw * (0.5 - ButlerCard.feetInFigure), y: h * ButlerCard.feet.y - fh * 0.494)
+            ButlerArt.image(pose).resizable()
+                .frame(width: fw, height: fh)
+                .scaleEffect(x: 1, y: 1 + 0.004 * sin(t * 1.7), anchor: .bottom)
+                .rotationEffect(.degrees(0.35 * sin(t * 0.8)), anchor: UnitPoint(x: ButlerCard.feetInFigure, y: 1))
+                .position(x: w * ButlerCard.feet.x + fw * (0.5 - ButlerCard.feetInFigure), y: h * ButlerCard.feet.y - fh * 0.494)
         }
     }
 
