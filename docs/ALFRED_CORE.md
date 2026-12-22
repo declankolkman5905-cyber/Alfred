@@ -49,6 +49,18 @@ storage, and time.
    (`provider="claude"`). Set it to true only when automatic Claude collaboration is wanted.
    Claude requests use Anthropic API capacity and may incur charges.
 
+## Configurable butler personality
+
+The chat request accepts user-selected persona levels:
+
+- **Sarcasm:** 0–5, from none to theatrical deadpan and gleefully unhinged banter.
+- **Chaos:** 0–5, from composed to surreal, eccentric, and over-the-top while staying coherent.
+
+The default is sarcasm 3 / chaos 2. Clients should persist their user's choices in client settings
+and send them with each chat request. These values alter style only; they do not affect routing,
+provider budgets, permissions, or tool access. The system prompt requires ALFRED to become plain
+and kind for sensitive topics, and to keep jokes affectionate rather than cruel.
+
 ## Routing and cost controls
 
 - No OpenAI API key or ChatGPT subscription is required.
