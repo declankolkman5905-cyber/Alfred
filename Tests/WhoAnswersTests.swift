@@ -298,6 +298,9 @@ final class WhoAnswersTests: XCTestCase {
                   "Define love, wake Sarah", "Define love wake Sarah up", "What is the capital of France. Dim the lamps", "What is the meaning of the note on the fridge"] {
             XCTAssertEqual(WhoAnswers.fit(w, names: ["alfred"]), .more, w)
         }
+        // Only a short object is taken to be a plain fact.
+        XCTAssertEqual(WhoAnswers.fit("Define love dim the lamps", names: []), .more)
+        XCTAssertNotEqual(WhoAnswers.fit("What is the meaning of the thing on the fridge", names: []), .everyday)
         for w in ["Define serendipity", "What is the meaning of life?", "What is a word for happy?", "What is the capital of the Ivory Coast?"] {
             XCTAssertEqual(WhoAnswers.fit(w, names: ["alfred"]), .everyday, w)
         }
