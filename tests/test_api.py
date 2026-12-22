@@ -758,3 +758,39 @@ def test_additional_gemini_agent_turn_is_charged_to_monthly_budget(api_client) -
     assert response.json()["reply"] == "The result is 45."
     assert usage.status_code == 200
     assert usage.json()["requests"]["gemini"]["used"] == 2
+
+
+def test_chat_reuses_working_summary_only_in_the_same_conversation(api_client) -> None:
+    client, api_key = api_client
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    first = client.post(
+        "/v1/chat",
+        json=chat_payload(
+            conversation_id="working-memory-conversation",
+            message="I prefer concise technical summaries for this project.",
+        ),
+        headers=headers,
+    )
+    second = client.post(
+        "/v1/chat",
+        json=chat_payload(
+            conversation_id="working-memory-conversation",
+            message="What response style should you use?",
+        ),
+        headers=headers,
+    )
+    separate = client.post(
+        "/v1/chat",
+        json=chat_payload(
+            conversation_id="separate-conversation",
+            message="What response style should you use?",
+        ),
+        headers=headers,
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert separate.status_code == 200
+    assert "concise technical summaries" in second.json()["reply"]
+    assert "concise technical summaries" not in separate.json()["reply"]
