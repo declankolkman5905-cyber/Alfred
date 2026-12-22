@@ -111,7 +111,7 @@ def resolve_available_tier(
         if gemini_available:
             return RouteDecision(
                 TaskTier.GEMINI,
-                "Collaboration is unavailable or disabled; using Gemini without claiming a second-model review.",
+                "Collaboration is unavailable or disabled; using Gemini without claiming a review from Claude.",
             )
         if local_available:
             return RouteDecision(
