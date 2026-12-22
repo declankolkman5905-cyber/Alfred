@@ -86,6 +86,10 @@ class Settings(BaseSettings):
             raise ValueError("GEMINI_API_KEY is required when DEFAULT_PROVIDER=gemini.")
         if self.default_provider == "claude" and not self.anthropic_api_key:
             raise ValueError("ANTHROPIC_API_KEY is required when DEFAULT_PROVIDER=claude.")
+        if self.claude_collaboration_enabled and not self.anthropic_api_key:
+            raise ValueError(
+                "ANTHROPIC_API_KEY is required when CLAUDE_COLLABORATION_ENABLED=true."
+            )
 
 
 @lru_cache(maxsize=1)
