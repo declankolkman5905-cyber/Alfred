@@ -50,7 +50,12 @@ async def check_claude() -> bool:
         print("Claude: FAIL (ANTHROPIC_API_KEY is missing)")
         return False
 
-    client = AsyncAnthropic(api_key=api_key, timeout=45.0, max_retries=0)
+    client = AsyncAnthropic(
+        api_key=api_key,
+        timeout=45.0,
+        max_retries=0,
+        default_headers={"anthropic-version": "2026-10-21"},
+    )
     try:
         response = await client.messages.create(
             model=model,
