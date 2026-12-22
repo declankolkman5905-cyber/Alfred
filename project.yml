@@ -48,6 +48,12 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.myjarvis.app.backup
+            UTTypeDescription: Alfred backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [alfredbackup]
         CFBundleURLTypes:
           - CFBundleURLName: com.myjarvis.app.alfred
             CFBundleURLSchemes: [alfred]

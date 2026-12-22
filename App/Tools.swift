@@ -909,8 +909,9 @@ enum CustomAgents {
     You plan the user's day or project. Check the calendar, reminders and weather, propose a realistic plan, and only add events or reminders the user clearly asked for.
     """
 
+    static let examples = [(file: "Researcher.md", text: researcher), (file: "Planner.md", text: planner)]
     static func ensureDefaults() {
-        for (file, text) in [("Researcher.md", researcher), ("Planner.md", planner)] {
+        for (file, text) in examples {
             let u = folder.appendingPathComponent(file)
             if !FileManager.default.fileExists(atPath: u.path) { try? text.write(to: u, atomically: true, encoding: .utf8) }
         }

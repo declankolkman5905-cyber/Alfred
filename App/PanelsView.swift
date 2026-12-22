@@ -292,6 +292,8 @@ struct SettingsView: View {
                     Text("Alfred can run these Shortcuts for you, e.g. a \"Jarvis Alarm\" shortcut with a Create Alarm action, or HomeKit scenes.")
                 }
 
+                Section { NavigationLink("Backup and restore") { BackupView() } }
+
                 Section("Diagnostics") {
                     if let expiryDate = ButlerReminders.cachedExpirationDate {
                         Text("Signed until \(expiryDate.formatted(.dateTime.year().month().day()))")

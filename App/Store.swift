@@ -348,18 +348,22 @@ struct Turn: Codable, Hashable, ServiceBound {
     var memories: Bool? = nil
     var mayRepeatMemories: Bool { memories != false }
 }
-private struct MemoryFile: Codable { var facts: [Fact]; var diary: [Diary] }
+struct MemoryFile: Codable { var facts: [Fact]; var diary: [Diary] }
 
 final class MemoryStore: ObservableObject {
     static let shared = MemoryStore()
+    static let maxFacts = 500, maxDiary = 60
     @Published var facts: [Fact] = []
     @Published var diary: [Diary] = []
     private(set) var turns: [Turn] = []
     // File name kept as-is so notes you already saved aren't lost.
     private var notesURL: URL { Files.root.appendingPathComponent("Jarvis Notes.md") }
 
-    init() {
-        if let m = Files.read("memory.json", as: MemoryFile.self) { facts = m.facts; diary = m.diary }
+    init() { reload() }
+    /// Also after a restore has changed the files.
+    func reload() {
+        let m = Files.read("memory.json", as: MemoryFile.self)
+        facts = m?.facts ?? []; diary = m?.diary ?? []
         turns = Files.read("history.json", as: [Turn].self) ?? []
         markOldText()
     }
@@ -389,7 +393,7 @@ final class MemoryStore: ObservableObject {
                 facts[i] = Fact(text: fact, date: Date())
             } else {
                 facts.append(Fact(text: fact, date: Date()))
-                if facts.count > 500 { facts.removeFirst(facts.count - 500) }
+                if facts.count > Self.maxFacts { facts.removeFirst(facts.count - Self.maxFacts) }
             }
             save()
         }
@@ -481,7 +485,7 @@ final class MemoryStore: ObservableObject {
         onMain {
             diary.append(Diary(text: String(sum.prefix(900)), period: period, outside: outside, service: owner.rawValue,
                                isPrivate: kept.contains { $0.staysPrivate }))
-            if diary.count > 60 { diary.removeFirst(diary.count - 60) }
+            if diary.count > Self.maxDiary { diary.removeFirst(diary.count - Self.maxDiary) }
             save()
         }
         turns.removeFirst(old.count)

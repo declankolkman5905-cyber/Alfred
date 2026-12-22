@@ -111,6 +111,13 @@ final class ActionLogStore: ObservableObject {
         .appendingPathComponent("ultron", isDirectory: true)
     private var fileURL: URL { directory.appendingPathComponent("action-log.json") }
 
+    /// Changed only by tests: a Mac with a locked screen refuses to write a file with complete protection.
+    #if os(iOS)
+    var writing: Data.WritingOptions = [.atomic, .completeFileProtection]
+    #else
+    var writing: Data.WritingOptions = [.atomic]
+    #endif
+
     private enum LoadResult { case ok, unreadable }
 
     /// Adds one line. Safe from any thread; never blocks it.
@@ -145,6 +152,53 @@ final class ActionLogStore: ObservableObject {
             self.dropped = 0
             self.loaded = true
             if self.write([]) { self.publish(notice: nil) }
+        }
+    }
+
+    // MARK: backup
+
+    /// The log without its paid calls: what was spent is told only by the iPhone that spent it. Nil while it can't be read.
+    func withoutSpending() async -> [ActionLogEntry]? {
+        await withCheckedContinuation { done in
+            queue.async {
+                self.flush()
+                done.resume(returning: self.loaded ? self.held.filter { !Self.isPaid($0) && $0.cost == nil } : nil)
+            }
+        }
+    }
+
+    /// Adds lines from a backup in the room that is left; every line already here stays. Returns the ids of the new ones,
+    /// or nil when they could not be saved.
+    func add(_ lines: [ActionLogEntry]) async -> [UUID]? {
+        await withCheckedContinuation { done in
+            queue.async {
+                self.flush()
+                guard !lines.isEmpty else { return done.resume(returning: []) }
+                guard self.loaded else { return done.resume(returning: nil) }
+                var ids = Set(self.held.map(\.id))
+                let new = lines.filter { !Self.isPaid($0) && $0.cost == nil && ids.insert($0.id).inserted }.map { e in
+                    ActionLogEntry(id: e.id, time: e.time, tool: ActionLog.toolNames[e.tool] == nil ? ActionLog.unknown : e.tool,
+                                   outcome: e.outcome, code: ActionLog.reasons[e.code] == nil ? ActionLog.unknown : e.code)
+                }.sorted { $0.time > $1.time }.prefix(max(0, Self.maxEntries - self.held.count))
+                guard !new.isEmpty else { return done.resume(returning: []) }
+                let all = (self.held + new).sorted { $0.time > $1.time }
+                guard self.write(all) else { return done.resume(returning: nil) }
+                self.held = all
+                self.publish(notice: nil, keepNotice: true)
+                done.resume(returning: new.map(\.id))
+            }
+        }
+    }
+
+    /// Takes the lines `add` added out again.
+    func remove(_ ids: [UUID]) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.flush()
+                let kept = self.held.filter { !ids.contains($0.id) }
+                if self.loaded, kept.count < self.held.count, self.write(kept) { self.held = kept; self.publish(notice: nil, keepNotice: true) }
+                done.resume()
+            }
         }
     }
 
@@ -230,11 +284,7 @@ final class ActionLogStore: ObservableObject {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             let data = try encoder.encode(list)
-            #if os(iOS)
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
-            #else
-            try data.write(to: fileURL, options: [.atomic])
-            #endif
+            try data.write(to: fileURL, options: writing)
             return true
         } catch {
             return false
