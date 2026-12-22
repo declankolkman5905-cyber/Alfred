@@ -54,6 +54,8 @@ class Settings(BaseSettings):
         for client, secret in data.items():
             if not isinstance(client, str) or not isinstance(secret, str):
                 raise ValueError("Each API key entry must map a client name to a string secret.")
+            if client not in {"alfred", "jarvis", "ultron"}:
+                raise ValueError("Client names must be one of: alfred, jarvis, ultron.")
             if (
                 not client
                 or len(secret) < 32
@@ -70,6 +72,22 @@ class Settings(BaseSettings):
         if len(set(parsed.values())) != len(parsed):
             raise ValueError("Each client application must use a unique API key.")
         return parsed
+
+    def validate_runtime(self) -> None:
+        """Fail startup when the service has no usable client or default provider."""
+        if not self.client_api_keys:
+            raise ValueError(
+                "ALFRED_API_KEYS_JSON must configure at least one client key before startup."
+            )
+
+        if self.default_provider == "gemini" and not self.gemini_api_key:
+            raise ValueError(
+                "GEMINI_API_KEY is required when DEFAULT_PROVIDER=gemini."
+            )
+        if self.default_provider == "claude" and not self.anthropic_api_key:
+            raise ValueError(
+                "ANTHROPIC_API_KEY is required when DEFAULT_PROVIDER=claude."
+            )
 
 
 @lru_cache(maxsize=1)
