@@ -31,24 +31,24 @@ authorized tool reports success. Ask before consequential actions when such tool
 async def lifespan(app: FastAPI):
     settings = get_settings()
     memory = MemoryStore(settings.database_path)
-    await memory.initialize()
-
     providers: dict[str, ChatProvider] = {}
-    if settings.gemini_api_key:
-        providers["gemini"] = GeminiProvider(
-            api_key=settings.gemini_api_key.get_secret_value(),
-            model=settings.gemini_model,
-        )
-    if settings.anthropic_api_key:
-        providers["claude"] = ClaudeProvider(
-            api_key=settings.anthropic_api_key.get_secret_value(),
-            model=settings.anthropic_model,
-        )
-
-    app.state.settings = settings
-    app.state.memory = memory
-    app.state.providers = providers
     try:
+        await memory.initialize()
+
+        if settings.gemini_api_key:
+            providers["gemini"] = GeminiProvider(
+                api_key=settings.gemini_api_key.get_secret_value(),
+                model=settings.gemini_model,
+            )
+        if settings.anthropic_api_key:
+            providers["claude"] = ClaudeProvider(
+                api_key=settings.anthropic_api_key.get_secret_value(),
+                model=settings.anthropic_model,
+            )
+
+        app.state.settings = settings
+        app.state.memory = memory
+        app.state.providers = providers
         yield
     finally:
         for provider_name, provider in providers.items():
@@ -66,6 +66,7 @@ async def lifespan(app: FastAPI):
             await memory.close()
         except Exception as exc:
             logger.warning("Memory store cleanup failed (%s).", type(exc).__name__)
+
 
 
 app = FastAPI(
