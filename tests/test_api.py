@@ -589,6 +589,46 @@ def test_status_endpoint_reports_local_readiness_without_exposing_secrets(api_cl
     assert "a" * 64 not in response.text
 
 
+def test_status_reports_llama_cpp_backend(tmp_path, monkeypatch) -> None:
+    api_key = "l" * 64
+    settings = Settings(
+        api_keys_json=json.dumps({"alfred": api_key}),
+        local_provider_backend="llama_cpp",
+        llama_cpp_model_path="./models/test.gguf",
+        database_path=str(tmp_path / "llama-status.db"),
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    class ReadyLlamaProvider:
+        model = "test.gguf"
+
+        def __init__(self, *, model_path, n_ctx, n_threads):
+            self.model_path = model_path
+            self.n_ctx = n_ctx
+            self.n_threads = n_threads
+
+        async def is_ready(self):
+            return True
+
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(main, "LlamaCppProvider", ReadyLlamaProvider)
+    with TestClient(main.app) as client:
+        response = client.get(
+            "/v1/status",
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["local"] == {
+        "provider": "llama.cpp",
+        "backend": "llama_cpp",
+        "model": "./models/test.gguf",
+        "ready": True,
+    }
+
+
 def test_usage_endpoint_requires_auth_and_discloses_only_counters(api_client) -> None:
     client, api_key = api_client
     unauthorized = client.get("/v1/usage")
