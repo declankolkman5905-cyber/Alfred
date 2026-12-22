@@ -14,7 +14,9 @@ class AgentBudgetExceeded(RuntimeError):
 ReserveExtraCall = Callable[[], Awaitable[None]]
 
 
-TOOL_SYSTEM_INSTRUCTIONS = """\n\nYou may use these local, read-only tools when genuinely useful:
+TOOL_SYSTEM_INSTRUCTIONS = """
+
+You may use these local, read-only tools when genuinely useful:
 1. calculator(expression: string) — basic arithmetic only.
 2. current_time(timezone?: string) — current time in an IANA timezone; defaults to UTC.
 3. search_memory(query: string) — search only the current user's saved memories already loaded
