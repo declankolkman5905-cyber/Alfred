@@ -84,6 +84,14 @@ experiment, not a guarantee. An older Intel Mac may also be too slow or memory-c
 Never commit `.env`, API keys, tokens, model weights, database files, or personal conversation
 exports.
 
+## Configurable butler personality
+
+ALFRED's chat API accepts optional user settings for **sarcasm** and **chaos**, each from 0 to 5.
+The defaults are 3 and 2. The desktop client should save the choices in its own settings and
+send them with each chat request using the `persona` object. These controls change the voice,
+not provider selection, safety policy, permissions, or tool access. Sensitive conversations
+automatically receive a plain, kind response, even when both sliders are set to maximum.
+
 ## Provider routing and cloud limits
 
 With `DEFAULT_PROVIDER=auto`, routine requests use the configured local model. This compact
