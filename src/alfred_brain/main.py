@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from alfred_brain.auth import require_client
 from alfred_brain.config import Settings, get_settings
 from alfred_brain.memory import MemoryStore
-from alfred_brain.providers.base import ChatProvider
+from alfred_brain.providers.base import ChatProvider, ProviderResult
 from alfred_brain.providers.claude import ClaudeProvider
 from alfred_brain.providers.gemini import GeminiProvider
 from alfred_brain.schemas import ChatRequest, ChatResponse
@@ -48,7 +48,24 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.memory = memory
     app.state.providers = providers
-    yield
+    try:
+        yield
+    finally:
+        for provider_name, provider in providers.items():
+            close = getattr(provider, "aclose", None)
+            if callable(close):
+                try:
+                    await close()
+                except Exception as exc:
+                    logger.warning(
+                        "%s provider cleanup failed (%s).",
+                        provider_name,
+                        type(exc).__name__,
+                    )
+        try:
+            await memory.close()
+        except Exception as exc:
+            logger.warning("Memory store cleanup failed (%s).", type(exc).__name__)
 
 
 app = FastAPI(
@@ -90,12 +107,23 @@ async def chat(
     )
 
     try:
-        reply = await provider.generate_reply(
+        generated = await provider.generate_reply(
             system_instruction=SYSTEM_INSTRUCTION,
             history=history,
             user_message=payload.message,
             max_output_tokens=settings.max_output_tokens,
         )
+        if isinstance(generated, ProviderResult):
+            reply = generated.text
+            provider_data = generated.provider_data
+        elif isinstance(generated, str):
+            # Backward-compatible with simple provider test doubles.
+            reply = generated
+            provider_data = None
+        else:
+            raise TypeError("Provider returned an unsupported result type.")
+        if not reply.strip():
+            raise RuntimeError("The AI provider returned an empty response.")
     except Exception as exc:
         logger.warning(
             "%s provider request failed (%s).",
@@ -114,6 +142,7 @@ async def chat(
         user_message=payload.message,
         assistant_message=reply,
         memory_scope=payload.memory_scope,
+        provider_data=provider_data,
     )
 
     return ChatResponse(
