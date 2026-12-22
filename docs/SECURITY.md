@@ -6,7 +6,8 @@
 - Server-derived client identity; clients cannot spoof another app in the request.
 - Constant-time comparison for configured API key values.
 - Request validation and bounded message/context/output sizes.
-- App-scoped memory by default; shared memory requires explicit opt-in and matching IDs.
+- App-scoped memory by default; a turn is visible across clients only when its writer stores it with `memory_scope="shared"` and the reader also requests shared scope with matching IDs.
+- Existing database rows migrate to app-private scope by default; old history is never retroactively shared.
 - Gemini and Anthropic provider keys are read from server environment configuration, not source files.
 - Provider selection is constrained to configured provider names; missing credentials fail closed.
 - Gemini interactions use `store=False`; conversation history is retained in the ALFRED Brain SQLite store.
