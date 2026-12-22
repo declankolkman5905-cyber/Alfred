@@ -557,6 +557,32 @@ def test_explicit_cloud_provider_returns_429_when_budget_is_exhausted(tmp_path, 
         assert response.status_code == 429
 
 
+def test_status_endpoint_reports_local_readiness_without_exposing_secrets(api_client) -> None:
+    client, api_key = api_client
+
+    class ReadyLocalProvider(FakeProvider):
+        async def is_ready(self) -> bool:
+            return True
+
+    main.app.state.providers["local"] = ReadyLocalProvider("local")
+    unauthorized = client.get("/v1/status")
+    assert unauthorized.status_code == 401
+
+    response = client.get(
+        "/v1/status",
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ready"
+    assert data["local"]["ready"] is True
+    assert data["cloud"]["gemini_enabled"] is True
+    assert data["cloud"]["claude_collaboration_enabled"] is True
+    assert "api_key" not in response.text.lower()
+    assert "g" * 64 not in response.text
+    assert "a" * 64 not in response.text
+
+
 def test_usage_endpoint_requires_auth_and_discloses_only_counters(api_client) -> None:
     client, api_key = api_client
     unauthorized = client.get("/v1/usage")
