@@ -287,6 +287,25 @@ async def chat(
         gemini_available=gemini_available,
         claude_available=claude_available,
     )
+    automatic_route = payload.provider in (None, "auto") and settings.default_provider == "auto"
+    if automatic_route:
+        task_tier = classify_task(payload.message).tier
+        if (
+            task_tier.value == "gemini"
+            and settings.gemini_enabled
+            and usage["gemini"] >= settings.gemini_monthly_request_limit
+        ):
+            route_reason = "Gemini monthly request budget is exhausted; using local Ollama."
+        elif (
+            task_tier.value == "collaborative"
+            and settings.anthropic_enabled
+            and settings.claude_collaboration_enabled
+            and usage["anthropic"] >= settings.anthropic_monthly_request_limit
+        ):
+            route_reason = (
+                "Anthropic monthly request budget is exhausted; using the available "
+                "non-collaborative provider without claiming a Claude review."
+            )
     provider = providers.get(provider_name)
     if provider is None:
         raise HTTPException(
@@ -296,7 +315,6 @@ async def chat(
 
     # Reserve cloud capacity atomically before contacting a paid provider.
     # Failed calls count too: a timeout does not prove the upstream did not process it.
-    automatic_route = payload.provider in (None, "auto") and settings.default_provider == "auto"
     if provider_name == "gemini":
         reserved = await memory.reserve_provider_call(
             provider="gemini",
