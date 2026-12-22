@@ -51,12 +51,18 @@ enum LocalBrain {
     /// Seconds for the whole answer. For tests.
     @TaskLocal static var patience: Double = 4
 
-    // "/no_think" is Qwen's own switch; thinking would use up the short answer.
-    static let system = "You are a courteous British butler making small talk. Your answer is spoken aloud: one or two short sentences of plain English, no lists and no symbols. "
-        + "Address the user as master. You cannot do things, look things up or remember anything, so never say that you did. If you are not sure of a fact, say so. /no_think"
+    /// Only a form of address goes along: what the owner is called may be a name.
+    static func system(callMe: String) -> String {
+        let wanted = callMe.trimmingCharacters(in: .whitespaces).lowercased()
+        let address = ["sir", "madam", "ma'am", "master", "miss", "my lord", "my lady", "boss"].first { $0 == wanted }
+        // "/no_think" is Qwen's own switch; thinking would use up the short answer.
+        return "You are a courteous British butler making small talk. Your answer is spoken aloud: one or two short sentences of plain English, no lists and no symbols. "
+            + (address.map { "Address the user as \($0)." } ?? "Use no honorific such as sir or madam.")
+            + " You cannot do things, look things up or remember anything, so never say that you did. If you are not sure of a fact, say so. /no_think"
+    }
 
     static func conversation(_ request: String, stop: ModelChoice.Stop, earlier: [Turn]) -> Conversation {
-        let c = Conversation(system: system, tools: [], stop: stop)
+        let c = Conversation(system: system(callMe: Settings.shared.callMe), tools: [], stop: stop)
         c.noTools = true
         for t in earlier.filter(isHarmless).suffix(3) {
             c.msgs.append(LLM.hist("user", String(t.u.prefix(300)), for: stop.service))

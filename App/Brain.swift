@@ -52,9 +52,11 @@ enum LLM {
         let s = settings, spend = Spending.shared.snapshot()
         let keys = Set(Provider.allCases.filter { Keychain.has("key." + $0.rawValue) })
         let room = spend.status.flatMap { $0.circuitOpen ? nil : Double($0.capMicros) - Double($0.windowSpendMicros) - Double($0.reservedMicros) }
+        let address = ServerAddress.problem(s.baseURL, keyed: keys.contains(.custom))
         return WhoAnswers.Facts(home: s.provider, homeModels: s.modelList, others: s.useOtherServices, freeOnly: s.freeOnly,
                                 claudeOn: s.claudeForHard, localOn: s.localForEveryday, localModel: s.localModel.trimmingCharacters(in: .whitespaces),
-                                localAddress: ServerAddress.problem(s.baseURL, keyed: keys.contains(.custom)) == nil, localRests: LocalBrain.rests,
+                                localAddress: address == nil, localKeyed: address == ServerAddress.keyNeedsHTTPS,
+                                localRests: LocalBrain.rests, screenAlways: s.screenMode == "always",
                                 keys: keys, prices: spend.prices, full: WhoAnswers.full(spend.prices, room: room))
     }
 
@@ -420,6 +422,8 @@ struct AgentOutcome {
     var isPrivate = false
     /// Saved memories or older chats were in front of the service (Turn.memories).
     var memories = false
+    /// The small local AI answered (Turn.local).
+    var local = false
 }
 
 enum Agent {
@@ -540,6 +544,8 @@ enum Agent {
             if useHistory {
                 let recent = MemoryStore.shared.sessionTurns()
                 if !recent.isEmpty { requestSession.memoryAttached = true }
+                // A local answer in between doesn't end what the answer before it brought in.
+                let followed = recent.lastIndex { $0.local != true || $0.carriesOthersWords }
                 for (i, t) in recent.enumerated() {
                     let isLast = i == recent.count - 1, own = t.answeredBy == stop.service
                     if locked { // even a plain request can tell something about the owner
@@ -557,9 +563,9 @@ enum Agent {
                     if t.staysPrivate { sentPrivate = true; requestSession.privateInHistory = true }
                     if t.mayRepeatMemories { sentMemories = true }
                     // Another model's answer is outside content for this one.
-                    if t.carriesOthersWords || !own {
+                    if t.isOutside(for: stop.service) {
                         requestSession.outsideInHistory = true
-                        if isLast { requestSession.followsOutside = true }
+                        if i == followed { requestSession.followsOutside = true }
                     }
                     guard own else { lead += ModelChoice.quoted(t.u, t.a, by: t.answeredBy); continue }
                     c.msgs.append(LLM.hist("user", lead + t.u, for: stop.service))
@@ -633,7 +639,7 @@ enum Agent {
                             sawOutsideContent: env.sawOutsideContent || env.hasImage,
                             carriesOthersWords: ConsentPolicy.carriesOthersWords(facts, usedTools: !used.isEmpty),
                             service: c.stop.service, isPrivate: ModelChoice.isPrivate(saw: facts.privateData, sentPrivate: sentPrivate, tools: used),
-                            memories: requestSession.savedContext || sentMemories)
+                            memories: requestSession.savedContext || sentMemories, local: c.stop.kind == .local)
     }
 
     static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession, mayLook: Bool = true,

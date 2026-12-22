@@ -544,7 +544,7 @@ final class Assistant: ObservableObject {
             let out = try await Agent.run(text, image: image)
             // A line Alfred says without asking any service is no exchange: saved, it would hide what came before it.
             if out.service != nil {
-                MemoryStore.shared.addTurn(text, out.text, outside: out.carriesOthersWords, service: out.service, isPrivate: out.isPrivate, memories: out.memories)
+                MemoryStore.shared.addTurn(text, out.text, outside: out.carriesOthersWords, service: out.service, isPrivate: out.isPrivate, memories: out.memories, local: out.local)
             }
             return out
         } catch is CancellationError {

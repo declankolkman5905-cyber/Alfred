@@ -7,7 +7,7 @@ struct WhoAnswersSection: View {
 
     /// Changes with every setting the lines depend on.
     private var settings: String {
-        "\(s.providerRaw)|\(s.model)|\(s.useOtherServices)|\(s.freeOnly)|\(s.claudeForHard)|\(s.localForEveryday)|\(s.localModel)|\(s.baseURL)"
+        "\(s.providerRaw)|\(s.model)|\(s.useOtherServices)|\(s.freeOnly)|\(s.claudeForHard)|\(s.localForEveryday)|\(s.localModel)|\(s.baseURL)|\(s.screenMode)"
     }
 
     var body: some View {

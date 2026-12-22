@@ -266,6 +266,57 @@ final class WhoAnswersTests: XCTestCase {
         XCTAssertTrue(r.text?.hasPrefix("Claude is over your spending limit, so Gemini answered") == true, r.text ?? "")
     }
 
+    @MainActor private func say(_ words: String, _ route: [Stop], history: Bool = true) async throws -> ToolSession {
+        let session = ToolSession()
+        let out = try await Agent.run(words, useHistory: history, session: session, route: route) { _ in LLMReply(text: "Very good.", calls: []) }
+        MemoryStore.shared.addTurn(words, out.text, outside: out.carriesOthersWords, service: out.service, isPrivate: out.isPrivate,
+                                   memories: out.memories, local: out.local)
+        return session
+    }
+
+    @MainActor func testALocalAnswerDoesNotMarkWhatFollows() async throws {
+        let store = MemoryStore.shared, was = Settings.shared.providerRaw
+        Settings.shared.providerRaw = "gemini"
+        store.clearHistory()
+        defer { Settings.shared.providerRaw = was; store.clearHistory() }
+        _ = try await say("Hello", [local, gemini])
+        for w in ["Call Mum", "Call Dad"] {
+            let s = try await say(w, [gemini])
+            XCTAssertFalse(s.followsOutside || s.outsideInHistory, w)
+            XCTAssertTrue(store.turns.last.map(LocalBrain.isHarmless) ?? false, w)
+        }
+        // Outside words stay in front through a local answer.
+        store.clearHistory()
+        store.addTurn("Any news?", "Someone wrote this", outside: true, service: .gemini, isPrivate: false, memories: false)
+        _ = try await say("Hello", [local, gemini])
+        let s = try await say("Call them", [gemini])
+        XCTAssertTrue(s.followsOutside && s.outsideInHistory)
+    }
+
+    func testASecondPartOrSomethingOfTheOwnersGoesToGemini() {
+        for w in ["Define love then wake Sarah up", "Spell Mississippi then whatsapp John", "What's the meaning of the letter from school", "What is the word for the wifi",
+                  "Define love, wake Sarah", "Define love wake Sarah up", "What is the capital of France. Dim the lamps", "What is the meaning of the note on the fridge"] {
+            XCTAssertEqual(WhoAnswers.fit(w, names: ["alfred"]), .more, w)
+        }
+        for w in ["Define serendipity", "What is the meaning of life?", "What is a word for happy?", "What is the capital of the Ivory Coast?"] {
+            XCTAssertEqual(WhoAnswers.fit(w, names: ["alfred"]), .everyday, w)
+        }
+    }
+
+    func testSettingsNameTheScreenAndTheKey() {
+        XCTAssertEqual(WhoAnswers.lines(all { $0.screenAlways = true })[0], "Everyday talk: Gemini, because Alfred is set to always look at the screen.")
+        XCTAssertTrue(WhoAnswers.lines(all { ($0.localAddress, $0.localKeyed) = (false, true) })[0].contains("a key is saved"))
+    }
+
+    func testTheLocalAICallsTheOwnerAsAsked() {
+        XCTAssertTrue(LocalBrain.system(callMe: "Madam").contains("as madam."))
+        for c in ["", "Zelda"] {
+            let text = LocalBrain.system(callMe: c)
+            XCTAssertTrue(text.contains("no honorific"), c)
+            XCTAssertFalse(text.contains("master") || text.contains("Zelda"), c)
+        }
+    }
+
     // MARK: addresses
 
     func testPlainHTTPOnlyOnTheOwnNetwork() {

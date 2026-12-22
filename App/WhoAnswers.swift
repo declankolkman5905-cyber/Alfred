@@ -17,8 +17,12 @@ enum WhoAnswers {
         var localModel = ""
         /// The local server has an address that may be used (ServerAddress).
         var localAddress = false
+        /// It is refused only because a key is saved for that server.
+        var localKeyed = false
         /// The local AI failed twice in a row a moment ago.
         var localRests = false
+        /// The screen goes along with every request, which the local AI doesn't get.
+        var screenAlways = false
         /// Services with a saved key.
         var keys: Set<Provider> = []
         /// The owner's prices by price key.
@@ -130,7 +134,9 @@ enum WhoAnswers {
         if !f.localOn { return "the small local AI is off" }
         if f.home == .custom { return "your own server already answers everything" }
         if !f.others { return othersOff }
+        if f.screenAlways { return "Alfred is set to always look at the screen" }
         if f.localModel.isEmpty { return "the small local AI has no model name yet" }
+        if f.localKeyed { return "a key is saved for “Other”, so its address needs https, or remove that key" }
         if !f.localAddress { return "the address of the small local AI is missing or not allowed" }
         guard let price = f.price(.custom, f.localModel) else { return "the small local AI has no price yet. Enter 0 under Spending" }
         if price.inputMicrosPerMillion > 0 || price.outputMicrosPerMillion > 0 { return "the small local AI has a price above 0" }
@@ -172,6 +178,8 @@ enum WhoAnswers {
         // What follows the colon is the owner's own text to work on, not a question about now or about them.
         if has("^(?:rephrase|reword|rewrite|say)(?: (?:this|the following|it))?(?: (?:sentence|text))?(?: (?:more )?(?:politely|nicely|formally|simply|shorter))? ?: ?\\S") { return .everyday }
         for start in ["tell me ", "how do you "] where t.hasPrefix(start) { t.removeFirst(start.count) }
+        // A second part may ask for anything.
+        guard !has("\\b(?:then|and)\\b|[,;.!?] *[a-z]") else { return .more }
         guard t.split(separator: " ").count <= 16, !has("\\b(?:\(refers))\\b"), !has("\\b(?:\(fresh))\\b"), !has("[0-9:]") else { return .more }
         if has("^(?:\(facts))") { return .everyday }
         return has("^(?:what|which|who|why|how|explain|describe|compare)\\b") ? .plain : .more
@@ -180,15 +188,17 @@ enum WhoAnswers {
     private static let greetings = "hello(?: there)?|hi(?: there)?|good (?:morning|afternoon|evening|night)|thanks a lot|thank you (?:very|so) much|well done|good job"
         + "|how are you(?: doing)?(?: today)?|how do you do|nice to meet you|sleep well|you are (?:very )?(?:kind|funny)|you're (?:very )?(?:kind|funny)|(?:tell me |i want )?(?:a|another) joke"
     private static let facts = "(?:a|another) (?:\\w+ )?(?:joke|pun|fun fact|tongue twister|limerick)\\b"
-        + "|what(?:'s| is| are| was) (?:the |a |another )?(?:capital|opposite|plural|past tense|meaning|definition|synonym|antonym|chemical symbol|word) (?:of|for) "
-        + "|what(?:'s| is) an? [a-z-]+(?: [a-z-]+)?[ ?.]*$|what does [a-z'\"-]+(?: [a-z'\"-]+)? mean[ ?.]*$|what rhymes with |define |spell "
+        + "|what(?:'s| is| are| was) (?:the |a |another )?(?:capital|opposite|plural|past tense|chemical symbol) (?:of|for) (?:the )?[a-z'-]+(?: [a-z'-]+){0,2}$"
+        // Only one word: "the letter from school" is something of the owner's.
+        + "|what(?:'s| is| are| was) (?:the |a |another )?(?:meaning|definition|synonym|antonym|word) (?:of|for) (?:an? )?[a-z'-]+$"
+        + "|what(?:'s| is) an? [a-z-]+(?: [a-z-]+)?[ ?.]*$|what does [a-z'\"-]+(?: [a-z'\"-]+)? mean[ ?.]*$|what rhymes with |(?:define|spell) (?:an? )?[a-z'-]+$"
         + "|who (?:wrote|painted|invented|discovered|composed) |how many [a-z]+ (?:are there |are |does |do )?(?:in|on|has|have|make) an? "
         + "|why (?:is|are) (?:the )?(?:sky|sea|ocean|grass|snow|blood|leaves|clouds|rainbows?)\\b|why do (?:cats|dogs|birds|people|bees|stars|leaves) "
     /// Something to do, or something of the owner's to look at.
     private static let acts = "call|ring|text|texts|send|message|messages|e-?mail|emails|mail|remind|reminders?|remember|forget|set|timers?|alarms?|play|pause|open|close|turn|switch|share|start|stop|add|create|schedule"
         + "|book|order|buy|save|notes?|delete|remove|cancel|search|look|find|google|browse|read|check|show|navigate|directions|copy|paste|clipboard|run|shortcuts?|agents?|download"
         + "|files?|folders?|photos?|pictures?|images?|videos?|screen|screenshots?|documents?|pdf|reports?|links?|website|page|calendar|appointments?|meetings?|events?|contacts?|lists?|briefing|agenda"
-        + "|camera|music|songs?|brightness|flashlight|torch|battery|location|research|debug|code|program|script|password|pin"
+        + "|camera|music|songs?|brightness|flashlight|torch|battery|location|research|debug|code|program|script|password|pin|wake|whatsapp|wi-?fi|letters?"
     /// Points at the owner, at somebody they know, or at something said before.
     private static let refers = "me|my|mine|our|ours|i|i'm|i'll|i've|i'd|we|us|he|she|they|him|her|his|their|them|it|its|it's|that|this|these|those|here|there's|again|earlier|before|more|else|continue|go on|you|your"
         + "|mum|mom|dad|wife|husband|boss|brother|sister|friend|and then|also|instead"
