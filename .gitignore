@@ -16,3 +16,7 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+# Gemini CLI runtime context and Google credentials
+.gemini/
+gha-creds-*.json
