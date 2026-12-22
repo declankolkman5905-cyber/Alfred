@@ -7,6 +7,8 @@ struct JarvisError: LocalizedError {
     /// Set only when the AI service itself failed, as words that follow its name: another service may then be asked.
     /// Never set for the network, a timeout or the spending limit.
     var why: String?
+    /// When resting models are why: the sentence saying when one is likely to work again.
+    var back: String?
     var errorDescription: String? { message }
 }
 

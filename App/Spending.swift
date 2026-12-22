@@ -154,6 +154,14 @@ final class Spending: @unchecked Sendable {
         return JarvisError(message: r.message, next: r.tryNextModel)
     }
 
+    /// Whether the price list and the owner's switch would let a call to this model go out. Reserves nothing.
+    func mayCall(_ model: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if stale && inFlight == 0 && meter?.hasUnwrittenLines != true { rebuildLocked() }
+        guard let price = prices.price(for: model) else { return false }
+        return !Settings.freeOnlyNow || SpendRules.paidRefusal(model, price) == nil
+    }
+
     // MARK: files
 
     /// Reads the files and builds a new meter. Leaves `stale` set if something may

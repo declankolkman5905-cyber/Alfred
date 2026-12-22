@@ -110,7 +110,8 @@ enum LLM {
         let models = c.stop.models
         // Models resting after a limit are passed over, where another model may take this conversation on.
         var queue = c.steps == 0 || service == .gemini
-            ? UsageToday.shared.queue(service, models, from: c.modelIndex, chosen: service == s.provider ? s.model : "")
+            ? UsageToday.shared.queue(service, models, from: c.modelIndex, chosen: service == s.provider ? s.ownersModel : "",
+                                      asks: { Spending.shared.mayCall(Spending.modelKey(service, $0)) })
             : Array(c.modelIndex..<models.count)
         var gone = false
         var failed: JarvisError?
@@ -126,7 +127,7 @@ enum LLM {
                 default: r = try usable(try await openai(c, model: models[i], key: key), first: c.steps == 0)
                 }
                 c.modelIndex = i
-                if gone && c.stop.kind == .everyday && service == s.provider && models[i] != s.model { let m = models[i]; onMain { s.model = m } }
+                if gone && c.stop.kind == .everyday && service == s.provider && models[i] != s.model { let m = models[i]; onMain { s.autoModel = m; s.model = m } }
                 return r
             } catch let e as JarvisError {
                 c.msgs.removeLast(max(0, c.msgs.count - before))
@@ -215,7 +216,7 @@ enum LLM {
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
         do {
-            (status, data) = try await UsageToday.shared.counted(.gemini, model) {
+            (status, data) = try await UsageToday.shared.counted(.gemini, model, retried: c.plain ? nil : "thinking") {
                 try await Net.postJSON("https://generativelanguage.googleapis.com/v1beta/models/\(urlEncode(model)):generateContent",
                                        headers: ["x-goog-api-key": key], body: body)
             }
@@ -275,7 +276,7 @@ enum LLM {
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
         do {
-            (status, data) = try await UsageToday.shared.counted(p, model) { try await Net.postJSON(base + "/chat/completions", headers: headers, body: body) }
+            (status, data) = try await UsageToday.shared.counted(p, model, retried: body["reasoning_effort"] == nil ? nil : "reasoning") { try await Net.postJSON(base + "/chat/completions", headers: headers, body: body) }
         } catch {
             Spending.shared.finish(ticket, usage: nil)
             throw error
@@ -316,7 +317,7 @@ enum LLM {
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
         do {
-            (status, data) = try await UsageToday.shared.counted(.anthropic, model) {
+            (status, data) = try await UsageToday.shared.counted(.anthropic, model, retried: c.plain ? nil : "effort") {
                 try await Net.postJSON("https://api.anthropic.com/v1/messages",
                                        headers: ["x-api-key": key, "anthropic-version": "2023-06-01"], body: body)
             }
@@ -466,6 +467,7 @@ enum Agent {
         /// An earlier answer that may repeat saved memories went along.
         var sentMemories = false
         var failed: [(service: Provider, why: String)] = []
+        var back: String?
         /// A private exchange went along.
         var sentPrivate = false
         /// What the service at `at` may use.
@@ -592,8 +594,9 @@ enum Agent {
                     break
                 }
                 failed.append((service: c.stop.service, why: why))
+                back = back ?? e.back
                 guard at + 1 < route.count else {
-                    throw failed.count == 1 ? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + ".")
+                    throw failed.count == 1 ? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + "." + (back.map { " " + $0 } ?? ""))
                 }
                 at += 1
                 c = await build()

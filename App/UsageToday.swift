@@ -22,6 +22,8 @@ final class UsageToday: @unchecked Sendable {
         var since: Date
         var until: Date
         var daily: Bool
+        /// From a limit, not from failures.
+        var limit = false
         /// A clock set back ends it, so no model is left resting for days by mistake.
         func holds(_ now: Date) -> Bool { now >= since.addingTimeInterval(-60) && now < until }
     }
@@ -81,14 +83,18 @@ final class UsageToday: @unchecked Sendable {
     // MARK: counting
 
     /// Every request to an AI model goes through here.
-    func counted(_ p: Provider, _ model: String, now: () -> Date = { Date() },
+    /// `retried`: a word in a 400 after which the caller asks again without the setting; that try is not a question.
+    func counted(_ p: Provider, _ model: String, retried: String? = nil, now: () -> Date = { Date() },
                  _ request: () async throws -> (Int, Data)) async throws -> (Int, Data) {
         let start = now(), day = day(p, start), key = Self.key(p, model)
         change(start) { $0.days[day, default: [:]][key, default: Tally()].sent += 1 }
         do {
             let reply = try await request()
             let end = now()
-            if reply.0 == 200 { answered(p, key, day, seconds: max(0, end.timeIntervalSince(start)), now: end) }
+            if reply.0 == 400, let retried, String(decoding: reply.1, as: UTF8.self).lowercased().contains(retried) {
+                change(end) { $0.days[day]?[key]?.sent -= 1 }
+            }
+            else if reply.0 == 200 { answered(p, key, day, seconds: max(0, end.timeIntervalSince(start)), now: end) }
             else { failed(p, key, day, Self.failure(reply.0, reply.1), now: end) }
             return reply
         } catch is CancellationError {
@@ -122,7 +128,7 @@ final class UsageToday: @unchecked Sendable {
                 t.limit += 1
                 if daily && t.limitAt == nil { t.limitAt = t.used - t.limit }
                 let short = min(max(retry ?? Self.shortRest, 1), Self.longestRest)
-                rest = Block(since: now, until: daily ? dayEnd : now.addingTimeInterval(short), daily: daily)
+                rest = Block(since: now, until: daily ? dayEnd : now.addingTimeInterval(short), daily: daily, limit: true)
             case .busy: t.busy += 1
             case .other: t.other += 1
             // Neither says anything about the model.
@@ -159,15 +165,22 @@ final class UsageToday: @unchecked Sendable {
     // MARK: leaving a used-up model alone
 
     /// The models worth asking, as places in `models`, in order. `chosen` is asked even when resting.
-    /// When all are resting, only the one free soonest is asked.
-    func queue(_ p: Provider, _ models: [String], from start: Int = 0, chosen: String = "", now: Date = Date()) -> [Int] {
+    /// When all are resting, only the one free soonest is asked. `asks`: false for a model the spend meter
+    /// would refuse, which is no way round a resting one.
+    func queue(_ p: Provider, _ models: [String], from start: Int = 0, chosen: String = "", now: Date = Date(),
+               asks: (String) -> Bool = { _ in true }) -> [Int] {
         let all = Array(start..<max(start, models.count))
         lock.lock(); defer { lock.unlock() }
         let blocks = readLocked(now).blocks
         func until(_ i: Int) -> Date? { blocks[Self.key(p, models[i])].flatMap { $0.holds(now) ? $0.until : nil } }
-        let free = all.filter { models[$0] == chosen || until($0) == nil }
+        let free = all.filter { models[$0] == chosen || (until($0) == nil && asks(models[$0])) }
         if !free.isEmpty { return free }
-        return all.min { until($0)! < until($1)! }.map { [$0] } ?? []
+        let resting = all.filter { until($0) != nil }
+        if let i = resting.filter({ asks(models[$0]) }).min(by: { until($0)! < until($1)! }) { return [i] }
+        // The meter takes none: the rest are tried so that it says why.
+        let others = all.filter { until($0) == nil }
+        if !others.isEmpty { return others }
+        return resting.min { until($0)! < until($1)! }.map { [$0] } ?? []
     }
 
     /// What to say instead of `e` when resting models are why nothing answered: when one is likely to work again.
@@ -175,13 +188,15 @@ final class UsageToday: @unchecked Sendable {
         lock.lock()
         let blocks = readLocked(now).blocks
         lock.unlock()
-        let untils = models.compactMap { m in blocks[Self.key(p, m)].flatMap { $0.holds(now) ? $0.until : nil } }
+        let resting = models.compactMap { m in blocks[Self.key(p, m)].flatMap { $0.holds(now) ? $0 : nil } }
+        let untils = resting.map(\.until)
         // Without `why`, a model refused by the spend meter must not hide the limit on the others.
         guard e.next, !e.gone, let soonest = untils.min(), untils.count == models.count || e.why == nil else { return e }
         let who = p.short.prefix(1).uppercased() + p.short.dropFirst()
         var out = e
         out.message = "\(who) can't take my questions just now, master. It is likely to work again at \(clock(soonest))."
-        out.why = e.why ?? "is at its usage limit"
+        out.why = e.why ?? (resting.contains(where: \.limit) ? "is at its usage limit" : "isn't working right now")
+        out.back = "\(who) is likely to work again at \(clock(soonest))."
         return out
     }
 
@@ -256,10 +271,11 @@ final class UsageToday: @unchecked Sendable {
 
     /// The answer to "how many questions have I used today" and "how many are left"; nil for anything else.
     /// `words`: lower case, without punctuation or the butler's name. Needs no internet.
-    func answer(to words: String, now: Date = Date()) -> String? {
-        func says(_ pattern: String) -> Bool { words.range(of: "^how many (?:ai )?(?:questions|requests) \(pattern)(?: so far)?(?: for)?(?: today)?$", options: .regularExpression) != nil }
+    func answer(to words: String, home: Provider = Settings.shared.provider, now: Date = Date()) -> String? {
+        func says(_ pattern: String) -> Bool { words.range(of: "^how many (?:more )?(?:ai )?(?:questions|requests) \(pattern)(?: so far)?(?: for)?(?: today)?$", options: .regularExpression) != nil }
         let left = says("(?:are |do i have |have i got |have we got |do we have )?(?:left|remaining)")
-        guard left || says("(?:have i|have we|have you|did i|did we|did you) (?:used|asked|use|ask)(?: up)?") else { return nil }
+            || says("(?:can|may) (?:i|we) (?:still )?(?:ask|use)(?: you)?")
+        guard left || says("(?:have i|have we|have you|did i|did we|did you) (?:used|asked|use|ask)(?: you)?(?: up)?") else { return nil }
         guard let lines = today(now: now) else { return "I can't read today's count just now, master." }
         var by: [(service: Provider, used: Int)] = []
         for l in lines where l.tally.used > 0 {
@@ -269,10 +285,13 @@ final class UsageToday: @unchecked Sendable {
         let total = by.reduce(0) { $0 + $1.used }
         var count = "I have sent \(total) question\(total == 1 ? "" : "s") today"
         if by.count > 1 { count += ": " + by.map { "\($0.used) to \($0.service.short)" }.joined(separator: ", ") }
-        let unknown = "Google doesn't publish what is left for this key."
+        let google = home == .gemini || by.contains { $0.service == .gemini }
+        let unknown = google ? "Google doesn't publish what is left for this key." : "I can't see what is left for this key."
         var out = left ? "I can't tell, master. \(unknown) \(count)." : "\(count), master. \(unknown)"
-        if let back = lines.compactMap({ $0.block?.daily == true ? $0.block?.until : nil }).min() {
-            out += " One model has reached its daily limit; it is back at \(clock(back))."
+        let backs = lines.compactMap { $0.block?.daily == true ? $0.block?.until : nil }
+        if let back = backs.min() {
+            out += backs.count == 1 ? " One model has reached its daily limit; it is back at \(clock(back))."
+                : " \(backs.count) models have reached their daily limit; the first is back at \(clock(back))."
         }
         return out
     }
