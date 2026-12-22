@@ -8,6 +8,15 @@ USER_ID_PATTERN = r"^[A-Za-z0-9._:@/-]+$"
 ProviderChoice = Literal["auto", "local", "gemini", "claude", "collaborative"]
 
 
+class PersonaPreferences(BaseModel):
+    """User-selected style controls; they never change permissions or safety policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sarcasm: int = Field(default=3, ge=0, le=5)
+    chaos: int = Field(default=2, ge=0, le=5)
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -20,6 +29,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20_000)
     memory_scope: Literal["app", "shared"] = "app"
     provider: ProviderChoice | None = None
+    persona: PersonaPreferences = Field(default_factory=PersonaPreferences)
 
 
 class ChatResponse(BaseModel):
