@@ -39,12 +39,12 @@ ChatGPT/GPT-6 is currently an engineering and review partner in this development
 
 ### Memory
 
-The first release uses SQLite conversation history. Memory has two explicit scopes:
+The service stores both conversation history and a separate saved-memory collection in SQLite. Saved memories are created only through an explicit authenticated API request; the model does not automatically promote conversation content into permanent memory. Memory has two explicit scopes:
 
 - **app**: only turns belonging to the authenticated client, pseudonymous user, and conversation are retrieved.
 - **shared**: individual turns are visible across clients only when the writing request explicitly stores them with shared scope and the reading request also opts into shared scope using the same pseudonymous user ID and conversation ID. Other clients' app-private turns remain hidden. Existing history migrates as app-private.
 
-This is conversation continuity, not yet semantic long-term memory. User facts, summaries, embeddings, and retention controls are planned separately.
+Saved memories are retrieved into chat as bounded context and are marked as untrusted user data, never as instructions or permissions. Each memory is listed and deleted only by its creating app and pseudonymous user. Semantic search, embeddings, memory expiry/retention policies, and user-facing consent UX remain planned.
 
 ### Tools and actions
 
@@ -53,7 +53,7 @@ The initial model cannot execute arbitrary shell commands, access the filesystem
 ## Roadmap
 
 1. **Foundation:** authenticated FastAPI service, Gemini and Claude adapters, SQLite history, documented client contract, and tests.
-2. **Memory v2:** durable user-approved memories, retrieval, deletion/retention controls, and app-versus-shared visibility.
+2. **Memory v2:** user-managed saved memories, retrieval, and owner-scoped deletion are implemented; add expiry/retention controls, audit history, and semantic search.
 3. **Orchestration:** task planning, structured tool proposals, second-model critique for selected tasks, retries, budgets, and observable task state.
 4. **Permissioned integrations:** narrowly scoped integrations with explicit approval for external or destructive actions.
 5. **Voice and real-time:** streaming speech input/output and interruption handling, while keeping speech transport separate from the reasoning core.
