@@ -101,3 +101,12 @@ def test_tool_parser_requires_a_complete_json_envelope():
     assert tools.parse_call(
         '<alfred_tool_call>{"name":"shell"}</alfred_tool_call> extra'
     ) is None
+
+
+def test_calculator_preserves_high_precision_decimal_results():
+    expression = "1.123456789012345678901234567890123456789 + 0"
+    result = SafeToolRegistry().execute({
+        "name": "calculator",
+        "arguments": {"expression": expression},
+    })
+    assert result["result"] == "1.123456789012345678901234567890123456789"
