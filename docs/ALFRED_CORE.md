@@ -22,15 +22,22 @@ Keeping Gemini or Anthropic keys in GitHub Secrets does not enable their use. AL
 construct their provider clients unless their separate enable flags are switched on. No paid
 provider is used as a fallback when local inference fails.
 
-Ollama software and local model inference do not require model API credits. The Mac still uses
-electricity, storage, memory, and processing time; a model download is required once. This is
-not a promise that the whole machine or deployment has literally zero operating cost.
+Local inference does not require model API credits. It still consumes host hardware, electricity,
+storage, and time.
+
+## Local backends
+
+- **Ollama:** the default backend, configured by `OLLAMA_BASE_URL` and `OLLAMA_MODEL`. The current
+  Ollama macOS app requires macOS 14 or newer. Pull a model with `ollama pull qwen2.5:3b`.
+- **llama.cpp Python bindings:** optional in-process CPU backend for GGUF files. Install the
+  optional dependency with `CMAKE_ARGS="-DGGML_METAL=OFF" pip install -e ".[dev,local-llama]"`,
+  then set `LOCAL_PROVIDER_BACKEND=llama_cpp` and `LLAMA_CPP_MODEL_PATH` to a local GGUF file.
+  Catalina compatibility has not been verified; compile from source with Xcode Command Line
+  Tools, and treat this as experimental on older Intel Macs.
 
 ## Provider tiers
 
-1. **Local tier:** Ollama serves the local model. Install Ollama and pull the model with
-   `ollama pull qwen2.5:3b`. It handles routine questions without sending prompts to a paid
-   model API.
+1. **Local tier:** use the configured Ollama or llama.cpp backend without paid inference calls.
 2. **Gemini tier:** optional. Enable only by setting `GEMINI_ENABLED=true`, providing
    `GEMINI_API_KEY`, and choosing a positive `GEMINI_MONTHLY_REQUEST_LIMIT`.
 3. **Collaborative tier:** optional. Enable Anthropic with `ANTHROPIC_ENABLED=true`, supply
@@ -50,6 +57,7 @@ not a promise that the whole machine or deployment has literally zero operating 
   provider may have processed the request.
 - `MAX_OUTPUT_TOKENS` caps generated output for each provider request.
 - The authenticated `GET /v1/usage` endpoint displays current-month request counts and caps.
+- The authenticated `GET /v1/status` endpoint reports local-model readiness and cloud settings.
 - These are request-count ceilings, not dollar-denominated billing meters. They do not account
   for differing input/output token prices or provider-side SDK retries.
 - When an automatic cloud route hits its configured request cap, ALFRED stays local. An
@@ -61,17 +69,17 @@ not a promise that the whole machine or deployment has literally zero operating 
 ## Implemented in this branch
 
 - Deterministic task classifier and availability resolver.
-- Ollama HTTP provider using the local `/api/chat` endpoint.
+- Ollama HTTP provider and local llama.cpp provider.
 - Gemini and Claude adapters, instantiated only after explicit enablement.
 - Two-model collaborative provider: local + Claude analyses in parallel, local synthesis.
 - Automatic routing in `POST /v1/chat`, including explicit provider overrides.
-- Atomic monthly request ceilings and authenticated usage reporting.
-- Tests for route decisions, local provider serialization, collaboration, and usage accounting.
+- Atomic monthly request ceilings and authenticated status/usage reporting.
+- Tests for route decisions, local provider serialization, collaboration, readiness, and usage accounting.
 
 ## Remaining work
 
 - Execute the complete CI suite on a working GitHub Actions runner and address any failures.
-- Add local model download/selection controls to the desktop client; authenticated Ollama readiness checks are implemented.
+- Add Ollama model selection/download controls in the desktop client.
 - Add stronger cost telemetry if cloud providers are ever enabled; request limits are not dollar
   budgets.
 - Integrate the service into the ALFRED desktop client with visible provider and cost controls.
