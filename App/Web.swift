@@ -7,6 +7,8 @@ struct JarvisError: LocalizedError {
     /// Set only when the AI service itself failed, as words that follow its name: another service may then be asked.
     /// Never set for the network, a timeout or the spending limit.
     var why: String?
+    /// No AI can be asked at all: no internet, no key, or a spending limit. OfflineBrain then does what it can.
+    var out = false
     var errorDescription: String? { message }
 }
 
@@ -42,7 +44,7 @@ enum Net {
         } catch let e as URLError where e.code == .timedOut {
             throw JarvisError(message: "The service took too long to answer. Please try again.", next: true, why: tooSlow)
         } catch {
-            throw JarvisError(message: "I can't reach the internet right now.")
+            throw JarvisError(message: "I can't reach the internet right now.", out: true)
         }
     }
     static let tooSlow = "took too long"

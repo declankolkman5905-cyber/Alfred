@@ -135,10 +135,10 @@ final class Spending: @unchecked Sendable {
         }
         // Every AI call and every cloud voice passes here, so nothing that charges gets past the owner's switch.
         if Settings.freeOnlyNow, let r = SpendRules.paidRefusal(model, prices.price(for: model)) {
-            throw JarvisError(message: r.message, next: r.tryNextModel)
+            throw JarvisError(message: r.message, next: r.tryNextModel, out: true)
         }
-        if let problem { throw JarvisError(message: problem) }
-        guard let meter else { throw JarvisError(message: "I need a spending cap and window first: Settings, Spending.") }
+        if let problem { throw JarvisError(message: problem, out: true) }
+        guard let meter else { throw JarvisError(message: "I need a spending cap and window first: Settings, Spending.", out: true) }
         let output = outputTokens ?? SpendEstimate.outputTokens(longestReply: meter.settings.maxOutputTokens, cap: outputCap)
         do {
             let ticket = try meter.begin(model: model, inputTokens: inputTokens, maxOutputTokens: output)
@@ -151,7 +151,7 @@ final class Spending: @unchecked Sendable {
 
     private static func refusal(_ e: MeterError) -> JarvisError {
         let r = SpendRules.refusal(e)
-        return JarvisError(message: r.message, next: r.tryNextModel)
+        return JarvisError(message: r.message, next: r.tryNextModel, out: true)
     }
 
     // MARK: files

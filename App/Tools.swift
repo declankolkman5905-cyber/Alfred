@@ -687,7 +687,7 @@ enum Tools {
                 return consentDenied(env, "set that timer")
             }
             let endDate = Date().addingTimeInterval(m * 60)
-            await Notify.schedule(title: "⏱ \(label) done", body: "Your \(Int(m.rounded()))-minute timer finished.", at: endDate)
+            await Notify.schedule(title: "⏱ \(label) done", body: "Your \(Int(m.rounded()))-minute timer finished.", at: endDate, id: OfflineTimers.add(label: label, end: endDate))
             let live = LiveTimer.start(label: label, endDate: endDate)
             return "Timer set as a notification for \(endDate.formatted(date: .omitted, time: .shortened))" + (live ? ", with a countdown on the Lock Screen." : ".")
         case "set_alarm":
