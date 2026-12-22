@@ -1,0 +1,50 @@
+"""Environment-backed service settings."""
+
+from functools import lru_cache
+import json
+from typing import Any
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "ALFRED Brain"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-3.8-flash"
+    api_keys_json: str = "{}"
+    database_path: str = "./data/alfred.db"
+    max_context_messages: int = 12
+    max_output_tokens: int = 1200
+
+    @property
+    def client_api_keys(self) -> dict[str, str]:
+        """Return the configured client-name -> secret map."""
+        try:
+            data: Any = json.loads(self.api_keys_json)
+        except json.JSONDecodeError as exc:
+            raise ValueError("ALFRED_API_KEYS_JSON must contain a JSON object.") from exc
+
+        if not isinstance(data, dict):
+            raise ValueError("ALFRED_API_KEYS_JSON must contain a JSON object.")
+
+        parsed: dict[str, str] = {}
+        for client, secret in data.items():
+            if not isinstance(client, str) or not isinstance(secret, str):
+                raise ValueError("Each API key entry must map a client name to a string secret.")
+            if not client or len(secret) < 32:
+                raise ValueError("Client names must be non-empty and API keys at least 32 characters.")
+            parsed[client] = secret
+        return parsed
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

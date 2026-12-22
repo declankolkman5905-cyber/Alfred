@@ -1,0 +1,65 @@
+# ALFRED Brain architecture
+
+## Goal
+
+ALFRED Brain is a standalone backend shared by three separate clients:
+
+- **ALFRED** — the primary assistant experience.
+- **Jarvis** — an existing assistant client.
+- **Alfred Ultron** — a separate assistant client.
+
+The clients remain independent. They send authenticated requests to this service and receive a stable response contract. No client repository is changed as part of this foundation.
+
+## High-level flow
+
+    ALFRED UI ---------+
+    Jarvis UI ---------+-- HTTPS + per-client bearer key --> ALFRED Brain API
+    Alfred Ultron -----+                                     |
+                                                               +-- identity / access control
+                                                               +-- conversation memory
+                                                               +-- assistant policy + orchestration
+                                                               +-- model provider (Gemini first)
+                                                               +-- permissioned tools (future)
+
+## Runtime components
+
+### API
+
+FastAPI exposes a versioned API. Authentication maps a bearer token to a configured client identity (alfred, jarvis, or ultron). A caller cannot choose its own client identity in the request body.
+
+### Model provider
+
+Gemini is the initial runtime provider, accessed through Google's supported google-genai Python SDK. The provider adapter is isolated so a second provider can be added without changing the API or clients.
+
+ChatGPT/GPT-6 is currently an engineering and review partner in this development conversation, not a runtime endpoint available to this service. A deployed OpenAI model provider would require a separate API integration, model selection, and credentials.
+
+### Memory
+
+The first release uses SQLite conversation history. Memory has two explicit scopes:
+
+- **app**: only the authenticated client and its conversation are retrieved.
+- **shared**: history can be shared between clients only when they use the same pseudonymous user ID, conversation ID, and explicitly request the shared scope.
+
+This is conversation continuity, not yet semantic long-term memory. User facts, summaries, embeddings, and retention controls are planned separately.
+
+### Tools and actions
+
+The initial model cannot execute arbitrary shell commands, access the filesystem, control a browser, or operate other applications. Future capabilities must be implemented as narrow server-side tools with schemas, least-privilege credentials, audit records, and confirmation gates for consequential actions.
+
+## Roadmap
+
+1. **Foundation (this branch):** authenticated FastAPI service, Gemini adapter, SQLite history, documented client contract, and tests.
+2. **Memory v2:** durable user-approved memories, retrieval, deletion/retention controls, and app-versus-shared visibility.
+3. **Orchestration:** task planning, structured tool proposals, retries, budgets, and observable task state.
+4. **Permissioned integrations:** narrowly scoped integrations with explicit approval for external or destructive actions.
+5. **Voice and real-time:** streaming speech input/output and interruption handling, while keeping speech transport separate from the reasoning core.
+6. **Operations:** deployment, rate limits, key rotation, metrics, tracing, backups, and production security review.
+
+## Design rules
+
+- Keep the service independent from all three client codebases.
+- Keep model-provider details out of client applications.
+- Treat model output and retrieved memory as untrusted input.
+- Never log credentials or full private conversation bodies by default.
+- Fail closed when credentials are missing or invalid.
+- Ask for confirmation before consequential external actions.
