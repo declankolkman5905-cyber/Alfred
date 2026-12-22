@@ -1,0 +1,151 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from alfred_brain import main
+from alfred_brain.config import Settings
+
+
+class FakeProvider:
+    def __init__(self, name: str) -> None:
+        self.model = f"test-{name}-model"
+        self.name = name
+        self.last_history: list[dict[str, str]] = []
+
+    async def generate_reply(
+        self,
+        *,
+        system_instruction: str,
+        history: list[dict[str, str]],
+        user_message: str,
+        max_output_tokens: int,
+    ) -> str:
+        self.last_history = history
+        return f"{self.name} reply: {user_message}"
+
+
+@pytest.fixture
+def api_client(tmp_path, monkeypatch):
+    api_key = "j" * 64
+    settings = Settings(
+        api_keys_json=json.dumps({"jarvis": api_key}),
+        database_path=str(tmp_path / "api-test.db"),
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    with TestClient(main.app) as client:
+        yield client, api_key
+
+
+def chat_payload(**overrides):
+    payload = {
+        "user_id": "test-user",
+        "conversation_id": "test-conversation",
+        "message": "Hello ALFRED",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_chat_requires_a_valid_client_key(api_client) -> None:
+    client, api_key = api_client
+
+    missing = client.post("/v1/chat", json=chat_payload())
+    invalid = client.post(
+        "/v1/chat",
+        json=chat_payload(),
+        headers={"Authorization": f"Bearer {'x' * 64}"},
+    )
+
+    assert missing.status_code == 401
+    assert invalid.status_code == 401
+    assert api_key not in missing.text
+
+
+def test_client_identity_cannot_be_spoofed_in_request_body(api_client) -> None:
+    client, api_key = api_client
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(client_app="ultron"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_requested_provider_without_key_returns_503(api_client) -> None:
+    client, api_key = api_client
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(provider="claude"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 503
+    assert "claude" in response.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("provider_name", ["gemini", "claude"])
+def test_each_configured_provider_can_answer_and_is_identified(
+    api_client,
+    provider_name: str,
+) -> None:
+    client, api_key = api_client
+    fake_provider = FakeProvider(provider_name)
+    main.app.state.providers[provider_name] = fake_provider
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(provider=provider_name),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["client_app"] == "jarvis"
+    assert data["provider"] == provider_name
+    assert data["model"] == fake_provider.model
+    assert data["reply"] == f"{provider_name} reply: Hello ALFRED"
+
+
+def test_default_provider_is_used_when_request_omits_provider(api_client) -> None:
+    client, api_key = api_client
+    fake_provider = FakeProvider("gemini")
+    main.app.state.providers["gemini"] = fake_provider
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "gemini"
+
+
+def test_previous_turn_is_passed_to_selected_provider(api_client) -> None:
+    client, api_key = api_client
+    fake_provider = FakeProvider("claude")
+    main.app.state.providers["claude"] = fake_provider
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    first = client.post(
+        "/v1/chat",
+        json=chat_payload(provider="claude", message="Remember the blue folder."),
+        headers=headers,
+    )
+    second = client.post(
+        "/v1/chat",
+        json=chat_payload(provider="claude", message="What colour was the folder?"),
+        headers=headers,
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert [item["content"] for item in fake_provider.last_history] == [
+        "Remember the blue folder.",
+        "claude reply: Remember the blue folder.",
+    ]
