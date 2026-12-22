@@ -86,17 +86,23 @@ extension Assistant {
     /// sometimes before the app is active, so it never refuses an open sheet or drops a waiting action.
     func faceTap() {
         guard consentPrompt == nil, pendingAction == nil || UIApplication.shared.applicationState == .active else { return }
-        switch phase {
-        case .thinking, .speaking, .reading, .preparing, .approving, .executing:
-            cancelCurrent(keepWaiting: true)
-        default:
-            listenNow(greet: false)
+        if phase.tapStops { cancelCurrent(keepWaiting: true) } else { listenNow(greet: false) }
+    }
+}
+
+extension Assistant.Phase {
+    /// A tap on his face stops him in these; in the others it starts listening.
+    var tapStops: Bool {
+        switch self {
+        case .thinking, .speaking, .reading, .preparing, .approving, .executing: return true
+        default: return false
         }
     }
 }
 
 struct Waveform: View {
     var level: Float
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var history: [CGFloat] = Array(repeating: 0.04, count: 36)
     var body: some View {
         HStack(spacing: 3) {
@@ -106,6 +112,7 @@ struct Waveform: View {
         }
         .frame(height: 42)
         .onChange(of: level) { _, v in
+            guard !reduceMotion else { return }
             history.removeFirst()
             history.append(CGFloat(v))
         }
@@ -174,6 +181,7 @@ struct HUDView: View {
     @ObservedObject private var voice = Assistant.shared.voice
     @ObservedObject private var settings = Settings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var typed = ""
     @State private var showCamera = false
     @State private var cameraImage: UIImage?
@@ -187,25 +195,42 @@ struct HUDView: View {
             Theme.background
                 .ignoresSafeArea()
             VStack(spacing: 10) {
-                HStack {
-                    Text(settings.name.uppercased()).font(.system(.title2, design: .monospaced).bold()).tracking(6)
-                    Spacer()
-                    TelemetryBar()
+                // Two rows where one would squeeze the readings away.
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        nameLabel
+                        Spacer()
+                        TelemetryBar()
+                    }
+                    VStack(alignment: .leading) {
+                        nameLabel
+                        TelemetryBar()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .foregroundStyle(Theme.accent)
 
                 Button { tapCore() } label: { CreatureView(phase: a.phase, level: voice.level) }
                     .buttonStyle(.plain)
+                    .accessibilityHint(a.phase.tapStops ? "Stops Alfred" : "Starts listening")
 
                 Text(a.phase.rawValue.uppercased())
                     .font(.system(.caption, design: .monospaced)).tracking(4).foregroundStyle(Theme.accent)
+                    .lineLimit(1).minimumScaleFactor(0.3)   // the tracking does not shrink with the letters
                 if !voice.heard.isEmpty && (a.phase == .heard || a.phase == .listening) {
                     Text("“\(voice.heard)”").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
-                if !voice.problem.isEmpty {
-                    Label(voice.problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.warning)
+                // At the accessibility sizes the message scrolls in its share, and the waveform gives up its room.
+                if !voice.problem.isEmpty && typeSize.isAccessibilitySize {
+                    ViewThatFits(in: .vertical) {
+                        wholeProblem
+                        ScrollView { wholeProblem }
+                    }
+                } else {
+                    if !voice.problem.isEmpty { problemLabel }
+                    Waveform(level: voice.level).accessibilityHidden(true)
                 }
-                Waveform(level: voice.level).accessibilityHidden(true)
 
                 transcript
                 jobsList
@@ -236,6 +261,9 @@ struct HUDView: View {
         .onAppear { openPilotRequest() }
         .onChange(of: a.pilotRequest) { _, _ in openPilotRequest() }
         .onChange(of: showPilot) { _, open in a.pilotOpen = open }
+        .onChange(of: voice.problem) { _, problem in
+            if !problem.isEmpty { AccessibilityNotification.Announcement(problem).post() }
+        }
     }
 
     /// Opens the pilot prefilled with a request from the start_pilot tool.
@@ -247,7 +275,20 @@ struct HUDView: View {
         showPilot = true
     }
 
-    private func tapCore() { a.faceTap() }
+    private func tapCore() {
+        if a.phase.tapStops { a.faceTap() } else { announcingRepeat { a.faceTap() } }
+    }
+
+    /// `onChange` is silent when a new try ends in the same fault, so that one is announced here.
+    private func announcingRepeat(_ attempt: () -> Void) {
+        let before = voice.problem
+        attempt()
+        if !before.isEmpty && voice.problem == before { AccessibilityNotification.Announcement(before).post() }
+    }
+
+    private var nameLabel: some View {
+        Text(settings.name.uppercased()).font(.system(.title2, design: .monospaced).bold()).tracking(6).lineLimit(1).minimumScaleFactor(0.6)
+    }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
@@ -292,23 +333,47 @@ struct HUDView: View {
         }
     }
 
+    private var problemLabel: some View {
+        Label(voice.problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.warning)
+    }
+
+    private var wholeProblem: some View {
+        problemLabel.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var controlsRowOne: some View {
+        Button { announcingRepeat { a.listenNow(greet: false) } } label: { Label("Talk", systemImage: "mic.fill") }
+        Button { a.cancelCurrent() } label: { Label("Stop", systemImage: "stop.fill") }
+            .accessibilityLabel("Stop Alfred")
+        Button { showCamera = true } label: { Label("Look", systemImage: "camera.fill") }
+            .accessibilityHint("Takes a photo for Alfred to look at")
+        Button { showPhotoPicker = true } label: { Label("Photo", systemImage: "photo.fill") }
+            .accessibilityHint("Picks a photo from your library to ask about")
+    }
+
+    @ViewBuilder private var controlsRowTwo: some View {
+        VStack(spacing: 0) {
+            BroadcastButton().frame(width: 44, height: 44)
+                .accessibilityLabel(SharedScreen.isLive ? "Sharing your screen" : "Share your screen")
+            Text(SharedScreen.isLive ? "Sharing" : "Screen").font(.caption2).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
+        }
+        .frame(minWidth: 44, idealWidth: 44)
+        Button { a.runBriefing() } label: { Label("Briefing", systemImage: "sun.max.fill") }
+        Button { pilotGoal = ""; showPilot = true } label: { Label("Pilot", systemImage: "scope") }
+            .accessibilityHint("Opens the screen pilot")
+    }
+
+    /// One row while seven 44-point buttons fit across, otherwise two.
     private var controls: some View {
-        HStack(spacing: 8) {
-            Button { a.listenNow(greet: false) } label: { Label("Talk", systemImage: "mic.fill") }
-            Button { a.cancelCurrent() } label: { Label("Stop", systemImage: "stop.fill") }
-                .accessibilityLabel("Stop Alfred")
-            Button { showCamera = true } label: { Label("Look", systemImage: "camera.fill") }
-                .accessibilityHint("Takes a photo for Alfred to look at")
-            Button { showPhotoPicker = true } label: { Label("Photo", systemImage: "photo.fill") }
-                .accessibilityHint("Picks a photo from your library to ask about")
-            VStack(spacing: 0) {
-                BroadcastButton().frame(width: 44, height: 44)
-                    .accessibilityLabel(SharedScreen.isLive ? "Sharing your screen" : "Share your screen")
-                Text(SharedScreen.isLive ? "Sharing" : "Screen").font(.caption2).accessibilityHidden(true)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                controlsRowOne
+                controlsRowTwo
             }
-            Button { a.runBriefing() } label: { Label("Briefing", systemImage: "sun.max.fill") }
-            Button { pilotGoal = ""; showPilot = true } label: { Label("Pilot", systemImage: "scope") }
-                .accessibilityHint("Opens the screen pilot")
+            VStack(spacing: 4) {
+                HStack(spacing: 4) { controlsRowOne }
+                HStack(spacing: 4) { controlsRowTwo }
+            }
         }
         .labelStyle(VerticalLabelStyle())
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -362,6 +427,6 @@ struct VerticalLabelStyle: LabelStyle {
             configuration.icon.font(.title3)
             configuration.title.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .frame(minWidth: 40, minHeight: 44).contentShape(Rectangle())
+        .frame(minWidth: 44, idealWidth: 44, minHeight: 44).contentShape(Rectangle())
     }
 }
