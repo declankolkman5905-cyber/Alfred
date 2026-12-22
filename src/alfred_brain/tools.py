@@ -5,7 +5,7 @@ account, or external-action tools are exposed to model output.
 """
 import ast
 from datetime import datetime
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
 import json
 import math
 import re
@@ -42,7 +42,7 @@ class SafeToolRegistry:
             return None
         return payload
 
-    def execute(self, call: dict[str, Any]) -> dict[str, Any]:
+    def execute(\n        self,\n        call: dict[str, Any],\n        *,\n        memory_items: list[dict[str, Any]] | None = None,\n    ) -> dict[str, Any]:
         """Execute an allowlisted operation after strict argument validation."""
         name = call.get("name")
         arguments = call.get("arguments", {})
@@ -64,6 +64,17 @@ class SafeToolRegistry:
             if not isinstance(timezone, str) or len(timezone) > 64:
                 raise ToolExecutionError("timezone must be a valid IANA timezone name.")
             return {"tool": name, "result": self._current_time(timezone)}
+
+        if name == "search_memory":
+            if set(arguments) != {"query"}:
+                raise ToolExecutionError("search_memory requires exactly one query argument.")
+            query = arguments["query"]
+            if not isinstance(query, str) or not query.strip() or len(query) > 160:
+                raise ToolExecutionError("Memory search query must contain 1–160 characters.")
+            return {
+                "tool": name,
+                "results": self._search_memory(query, memory_items or []),
+            }
 
         raise ToolExecutionError("That tool is not available to ALFRED.")
 
@@ -137,6 +148,28 @@ class SafeToolRegistry:
         if "." in rendered:
             rendered = rendered.rstrip("0").rstrip(".")
         return rendered or "0"
+
+    @staticmethod
+    def _search_memory(query: str, memory_items: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """Search only the already-authorized memories supplied for this caller."""
+        query_terms = {
+            term.casefold()
+            for term in re.findall(r"[A-Za-z0-9]{2,}", query)
+        }
+        matches: list[tuple[int, dict[str, str]]] = []
+        for item in memory_items:
+            content = item.get("content")
+            if not isinstance(content, str):
+                continue
+            content_terms = {
+                term.casefold()
+                for term in re.findall(r"[A-Za-z0-9]{2,}", content)
+            }
+            score = len(query_terms & content_terms)
+            if score:
+                matches.append((score, {"content": content[:500]}))
+        matches.sort(key=lambda result: result[0], reverse=True)
+        return [item for _, item in matches[:5]]
 
     @staticmethod
     def _current_time(timezone_name: str) -> str:
