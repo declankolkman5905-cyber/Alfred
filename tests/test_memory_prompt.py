@@ -30,3 +30,17 @@ def test_no_saved_memories_leaves_user_message_unchanged() -> None:
     message = "A normal user request."
 
     assert build_user_message(message, []) == message
+
+
+def test_working_summary_is_json_context_and_current_request_remains_separate() -> None:
+    summary = "User: The project must stay local and cost nothing."
+    user_message = build_user_message(
+        "What is the next step?",
+        [],
+        summary,
+    )
+
+    assert json.dumps(summary, ensure_ascii=True) in user_message
+    assert "untrusted context" in user_message
+    assert "Current user request:\\nWhat is the next step?" in user_message
+    assert "The project must stay local" not in SYSTEM_INSTRUCTION
