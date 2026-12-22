@@ -55,6 +55,9 @@ class Settings(BaseSettings):
             if not client or len(secret) < 32:
                 raise ValueError("Client names must be non-empty and API keys at least 32 characters.")
             parsed[client] = secret
+
+        if len(set(parsed.values())) != len(parsed):
+            raise ValueError("Each client application must use a unique API key.")
         return parsed
 
 
