@@ -4,6 +4,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from alfred_brain.providers.base import ProviderResult
+
 
 class LlamaCppProvider:
     """Run a GGUF model locally through llama-cpp-python without a cloud API."""
@@ -71,10 +73,8 @@ class LlamaCppProvider:
         history: list[dict[str, Any]],
         user_message: str,
         max_output_tokens: int,
-    ):
+    ) -> ProviderResult:
         """Run blocking native inference away from the ASGI event loop."""
-        from alfred_brain.providers.base import ProviderResult
-
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system_instruction}
         ]
