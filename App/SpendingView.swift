@@ -16,6 +16,8 @@ struct SpendingSection: View {
     @State private var resetting = false
     /// Cloud voices with a saved key. Filled off the main thread; reading the Keychain per redraw is slow.
     @State private var voiceKeys: Set<String> = []
+    /// AI services with a saved key.
+    @State private var brainKeys: Set<Provider> = []
     /// Price keys whose fields the owner has typed in since they were last filled or saved. Only these
     /// can change or remove a saved price; a row never shown or never filled keeps its price.
     @State private var edited: Set<String> = []
@@ -23,16 +25,26 @@ struct SpendingSection: View {
     private struct Row: Hashable { let key: String; let title: String; let voice: Bool }
 
     private var rows: [Row] {
-        let models = s.modelList.filter { !$0.isEmpty }
-            .map { Row(key: Spending.modelKey(s.provider, $0), title: $0, voice: false) }
+        let models = ModelChoice.priced(home: s.provider, homeModels: s.modelList, keys: brainKeys)
+            .map { Row(key: Spending.modelKey($0.0, $0.1), title: $0.1, voice: false) }
         let voices = CloudProvider.allCases
             .filter { s.voiceEngine == $0.rawValue || voiceKeys.contains($0.rawValue) }
             .map { Row(key: Spending.voiceKey($0, CloudVoice.model($0)), title: "\($0.label) voice (\(CloudVoice.model($0)))", voice: true) }
-        return models + voices
+        return (models + voices).filter { !s.freeOnly || SpendRules.canBeFree($0.key) }
     }
 
     var body: some View {
         Section {
+            Toggle("Only free services", isOn: $s.freeOnly)
+            if s.freeOnly && rows.contains(where: { $0.key.hasPrefix("gemini:") }) {
+                Button("My Gemini key is free: fill in 0") {
+                    for row in rows where row.key.hasPrefix("gemini:") {
+                        draft(row.key, "in").wrappedValue = "0"
+                        draft(row.key, "out").wrappedValue = "0"
+                    }
+                    note = "Filled in 0 for Gemini. Now tap Save prices."
+                }
+            }
             ForEach(rows, id: \.self) { row in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.title).font(.subheadline)
@@ -67,7 +79,8 @@ struct SpendingSection: View {
         } header: {
             Text("Spending")
         } footer: {
-            Text("Enter prices from each company's pricing page, in dollars. A model or voice with no price is never called. Cloud calls stop when the cap is reached within the window; only you can reset spending.")
+            Text((s.freeOnly ? "Only free services is on: Claude, ChatGPT and Bland charge for every use and are never called, and anything else only at a price of 0. A Gemini key is free only while its Google project has no billing; Alfred can't see that, so check it at aistudio.google.com. " : "")
+                 + "Enter prices from each company's pricing page, in dollars. A model or voice with no price is never called. Cloud calls stop when the cap is reached within the window; only you can reset spending.")
         }
         .onAppear { refresh(fillFields: true); loadKeys() }
         .onReceive(NotificationCenter.default.publisher(for: Keychain.changed)) { _ in loadKeys() }
@@ -188,7 +201,8 @@ struct SpendingSection: View {
     private func loadKeys() {
         Task.detached {
             let saved = Set(CloudProvider.allCases.filter { Keychain.has($0.keyAccount) }.map(\.rawValue))
-            await MainActor.run { voiceKeys = saved; fillDrafts(from: snap.prices) }
+            let brains = Set(ModelChoice.order.filter { Keychain.has("key." + $0.rawValue) })
+            await MainActor.run { voiceKeys = saved; brainKeys = brains; fillDrafts(from: snap.prices) }
         }
     }
 

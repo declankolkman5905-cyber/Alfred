@@ -86,6 +86,10 @@ final class Settings: ObservableObject {
     @Published var model: String { didSet { Self.d.set(model, forKey: "model") } }
     /// Whether other AI services with a key and a price may answer too.
     @Published var useOtherServices: Bool { didSet { Self.d.set(useOtherServices, forKey: "useOtherServices") } }
+    /// Only services that cost nothing may be called. On until the owner switches it off.
+    @Published var freeOnly: Bool { didSet { Self.d.set(freeOnly, forKey: "freeOnly") } }
+    /// The same switch for the spend meter, which runs off the main thread.
+    static var freeOnlyNow: Bool { d.object(forKey: "freeOnly") as? Bool ?? true }
     @Published var baseURL: String { didSet { Self.d.set(baseURL, forKey: "baseURL") } }
     @Published var personality: String { didSet { Self.d.set(personality, forKey: "personality") } }
     @Published var mannerRaw: String { didSet { Self.d.set(mannerRaw, forKey: Manner.key) } }
@@ -130,6 +134,7 @@ final class Settings: ObservableObject {
         providerRaw = d.string(forKey: "provider") ?? "gemini"
         model = d.string(forKey: "model") ?? ""
         useOtherServices = d.object(forKey: "useOtherServices") as? Bool ?? true
+        freeOnly = Self.freeOnlyNow
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."
         mannerRaw = Manner.from(d.string(forKey: Manner.key)).rawValue

@@ -42,6 +42,25 @@ enum SpendRules {
         return result
     }
 
+    // MARK: free services only
+
+    static let chargesSentence = "That service charges for every use, and I'm set to use only free ones. The switch is in Settings, under Spending."
+    static let notFreeSentence = "I'm set to use only free services, and this one has a price in Settings, under Spending. If it is free for you, enter 0 there."
+
+    /// Whether the service behind a price key can answer without charging: Gemini and ElevenLabs have a free tier,
+    /// OpenRouter marks its free models, and a server of the owner's own costs nothing. Anything unknown charges.
+    static func canBeFree(_ key: String) -> Bool {
+        if key.hasPrefix("openrouter:") { return key.hasSuffix(":free") }
+        return ["gemini:", "custom:", "voice:gemini:", "voice:elevenlabs:"].contains { key.hasPrefix($0) }
+    }
+
+    /// Why "Only free services" stops a call; nil when it may go on. A missing price is left to the meter, which refuses it.
+    static func paidRefusal(_ key: String, _ price: ModelPrice?) -> Refusal? {
+        guard canBeFree(key) else { return Refusal(message: chargesSentence) }
+        guard let price, price.inputMicrosPerMillion > 0 || price.outputMicrosPerMillion > 0 else { return nil }
+        return Refusal(message: notFreeSentence, tryNextModel: true)
+    }
+
     // MARK: refused calls
 
     struct Refusal: Equatable {

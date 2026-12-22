@@ -44,10 +44,14 @@ enum LLM {
         let s = settings, home = s.provider
         let keyed = ModelChoice.order.filter { Keychain.has("key." + $0.rawValue) }
         let prices = keyed.isEmpty ? [:] : Spending.shared.snapshot().prices
-        let last = MemoryStore.shared.sessionTurns().last
-        return ModelChoice.plan(words, names: s.wakeList + [s.name], home: home, homeModels: s.modelList, others: s.useOtherServices,
+        let last = MemoryStore.shared.sessionTurns().last, freeOnly = s.freeOnly
+        return ModelChoice.plan(words, names: s.wakeList + [s.name], home: home, homeModels: s.modelList, others: s.useOtherServices, freeOnly: freeOnly,
                                 last: last.map { (service: $0.answeredBy, isPrivate: $0.staysPrivate) },
-                                usable: { keyed.contains($0) && prices[Spending.modelKey($0, $1)] != nil })
+                                usable: {
+                                    let key = Spending.modelKey($0, $1)
+                                    guard keyed.contains($0), let price = prices[key] else { return false }
+                                    return !freeOnly || SpendRules.paidRefusal(key, price) == nil
+                                })
     }
 
     /// The company that gets what a tool reads; for the approval sheets.
@@ -318,7 +322,7 @@ enum LLM {
             return JarvisError(message: "\(who) says there is a problem with the billing. Check your account there.", why: "has a billing problem")
         }
         if status == 429 || t.contains("quota") || t.contains("rate limit") || t.contains("resource_exhausted") || (status == 400 && t.contains("usage limit")) {
-            return JarvisError(message: "\(who) says I've hit a usage limit. On a free tier that's the daily cap; try later or add billing.", next: true, why: "is at its usage limit")
+            return JarvisError(message: "\(who) says I've hit a usage limit. On a free tier that's often the daily cap. Try again later.", next: true, why: "is at its usage limit")
         }
         if status == 404 || (t.contains("model") && (t.contains("not found") || t.contains("not supported") || t.contains("does not exist"))) {
             return JarvisError(message: "That AI model isn't available.", next: true, gone: true, why: "doesn't offer that model")
@@ -512,7 +516,7 @@ enum Agent {
                     lead = ""
                 }
             }
-            if stop.kind == .named || stop.kind == .opinion { lead += ModelChoice.asked }
+            if [.named, .opinion, .fallback].contains(stop.kind) { lead += ModelChoice.asked }
             c.msgs.append(LLM.user(lead + preface + request, image: image, for: stop.service))
             return c
         }
@@ -523,7 +527,7 @@ enum Agent {
             let r: LLMReply
             do { r = try await model(c) } catch let e as JarvisError {
                 // Another service only when this one failed before anything was done, and never with a picture.
-                guard let why = e.why, c.steps == 0, image == nil, !Task.isCancelled else { throw e }
+                guard let why = e.why, c.steps == 0, image == nil else { throw e }
                 failed.append((service: c.stop.service, why: why))
                 guard at + 1 < route.count else {
                     throw failed.count == 1 ? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + ".")

@@ -94,13 +94,13 @@ final class ModelRunTests: XCTestCase {
         var system = ""
         let r = await run { c, n in
             if n == 1 { throw self.limit }
-            system = c.system
+            system = c.system + (c.msgs.last?["content"] as? String ?? "")
             return LLMReply(text: "Hello.", calls: [])
         }
         XCTAssertEqual(r.asked, [.gemini, .anthropic])
         XCTAssertEqual(r.out?.text, "Gemini is at its usage limit, so Claude answered, without your memories. Hello.")
         XCTAssertEqual(r.out?.service, .anthropic)
-        XCTAssertTrue(system.contains("does not get memories"))
+        XCTAssertTrue(system.contains("does not get memories") && system.contains(ModelChoice.asked))
     }
 
     func testNoOtherServiceAfterAToolAPictureOrAnotherKindOfFailure() async {

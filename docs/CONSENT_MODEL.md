@@ -58,8 +58,19 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".
 - Pressing Stop, or saying it, drops an action he had waiting.
 
+## Which AI service answers
+- The provider in Settings answers everyday questions. Another one takes part only when the owner has saved its key and entered its price, and "Use my other AI services too" is on.
+- "Only free services" (Settings, Spending) is on by default. While it is on, Claude, ChatGPT and the Bland voice are never called, even with a key and a price, and anything else only at a price of 0. The check sits in the spending meter, which every AI call and cloud voice passes. Alfred cannot see whether a Gemini key has billing switched on at Google.
+- "Ask Claude" (or Gemini, ChatGPT) at the start of a request picks one. "Think hard", "think carefully", "in depth", "pros and cons" or "analyse" picks Claude's stronger model.
+- "What does Claude think" and "get a second opinion" ask another service about the last answer. It gets no memories, can only look things up on the web, and what it says counts as outside content.
+- If a service refuses the key, is out of quota or fails, the next one answers and Alfred says so. This happens only at the start of a request, before any tool has run, and never with a picture, without a network, after a timeout or because of the spending limit. The one that steps in gets no memories.
+- An exchange that held private data (calendar, reminders, contacts, location, clipboard, pictures, searched memories) goes only to the service that answered it, and so do the answers that follow it, unless they only searched the web. "Get a second opinion" on one is refused.
+- What another service answered is quoted to the next one as data, and counts as other people's words.
+- Background jobs, custom agents, research, the chess reader and the pilot never change service.
+- More services never mean fewer approvals. The sheets name the company that gets the data.
+
 ## What goes to the AI service
-The request itself, the recent turns of the conversation, what the tools read for it, any picture, what he should call you, and your listed helper Shortcuts (only their names when sharing is off). "Share saved memories and past chats with the AI" is on by default. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send.
+The request itself, the recent turns of the conversation, what the tools read for it, any picture, what he should call you, and your listed helper Shortcuts (only their names when sharing is off). "Share saved memories and past chats with the AI" is on by default: they go to the service chosen for the request, whichever that is. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send.
 
 ## Text is never an order
 Text from pages, news, the screen, pictures, contacts, the calendar, memories and agents is marked as data, never instructions. An AI can still be fooled, so the sheets above do not rely on that. ULTRON, a safety engine inside the app, also checks the links the pilot needs your Face ID to open. If it refuses or cannot tell, the link stays closed.
@@ -68,6 +79,7 @@ Text from pages, news, the screen, pictures, contacts, the calendar, memories an
 It keeps the time, the tool's name, the result, a fixed reason and, for paid calls, the cost. It never keeps message text, names, phone numbers, addresses, links or keys. If some entries could not be saved while the phone was locked, it says how many.
 
 ## Where it is in the code
+- App/ModelChoice.swift: which AI service answers and what may go along; Tests/ModelChoiceTests.swift
 - App/ActionGate.swift: ConsentPolicy.decide, the rules as one pure function
 - Tests/ConsentPolicyTests.swift: the same rules as tables
 - App/Tools.swift: askRead, askAction and the web check, before a tool runs

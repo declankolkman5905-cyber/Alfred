@@ -163,7 +163,10 @@ struct SettingsView: View {
                     Button("Save key") {
                         Keychain.set("key." + keyFor.rawValue, keyDraft)
                         keyDraft = ""
-                        keyNote = Keychain.has("key." + keyFor.rawValue) ? "Key saved. Now enter its price under Spending." : "Key removed."
+                        let charges = s.freeOnly && !SpendRules.canBeFree(Spending.modelKey(keyFor, keyFor.models.first ?? ""))
+                        keyNote = !Keychain.has("key." + keyFor.rawValue) ? "Key removed."
+                            : charges ? "Key saved. It stays unused while “Only free services” is on, under Spending."
+                            : "Key saved. Now enter its price under Spending."
                     }
                     TextField("Model (blank = \(s.provider.models.first ?? "required"))", text: $s.model)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -180,7 +183,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Use my other AI services too", isOn: $s.useOtherServices)
                 } footer: {
-                    Text("The provider above answers everyday questions. Another one takes part once you have saved its key and its price. Say “ask Claude” or “get a second opinion”; a question with “think hard” goes to Claude's stronger model. If a service fails, the next one answers and Alfred says so. What Alfred read for you, like your calendar, stays with the service that answered. On Gemini's free tier Google may use what you send to improve its products.")
+                    Text("The provider above answers everyday questions. Another one takes part once you have saved its key and its price; Claude and ChatGPT charge for every question, so they also need “Only free services” off, under Spending. Say “ask Claude” or “get a second opinion”; a question with “think hard” goes to Claude's stronger model. If a service fails, the next one answers and Alfred says so. What Alfred read for you, like your calendar, stays with the service that answered. On Gemini's free tier Google may use what you send to improve its products.")
                 }
 
                 VoiceSettingsSection()

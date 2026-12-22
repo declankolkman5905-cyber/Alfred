@@ -1,4 +1,5 @@
 import XCTest
+import UltronKit
 @testable import Jarvis
 
 /// Which AI service answers, and what may go along.
@@ -7,11 +8,47 @@ final class ModelChoiceTests: XCTestCase {
     private let models = ["gemini-flash-latest", "gemini-3.8-flash"]
 
     private func plan(_ words: String, home: Provider = .gemini, others: Bool = true, last: (Provider, Bool)? = nil,
-                      priced: Set<String> = ["claude-haiku-5-5", "claude-sonnet-5-6"]) -> ModelChoice.Plan {
-        ModelChoice.plan(words, names: ["alfred"], home: home, homeModels: home == .gemini ? models : home.models, others: others,
+                      freeOnly: Bool = false, priced: Set<String> = ["claude-haiku-5-5", "claude-sonnet-5-6"]) -> ModelChoice.Plan {
+        ModelChoice.plan(words, names: ["alfred"], home: home, homeModels: home == .gemini ? models : home.models, others: others, freeOnly: freeOnly,
                          last: last.map { (service: $0.0, isPrivate: $0.1) }, usable: { priced.contains($1) })
     }
     private func said(_ p: ModelChoice.Plan) -> String? { if case .say(let s) = p { return s } else { return nil } }
+
+    func testOnlyFreeServicesKeepsEveryQuestionWithTheFreeOne() {
+        for words in ["Hello", "Think hard about chess"] {
+            XCTAssertEqual(plan(words, freeOnly: true, priced: []), .go([Stop(service: .gemini, models: models)]), words)
+        }
+        XCTAssertTrue(said(plan("Ask Claude about tea", freeOnly: true, priced: []))?.contains("charges for every question") == true)
+        XCTAssertTrue(said(plan("What does ChatGPT think?", freeOnly: true, priced: []))?.contains("only free services") == true)
+        XCTAssertTrue(said(plan("Second opinion", freeOnly: true, priced: []))?.contains("no other free AI service") == true)
+    }
+
+    func testAServiceThatChargesIsRefusedByTheMeterItself() throws {
+        let zero = ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0), some = ModelPrice(inputMicrosPerMillion: 1, outputMicrosPerMillion: 0)
+        for key in ["anthropic:claude-haiku-5-5", "openai:gpt-5.4-mini", "openrouter:openrouter/auto", "voice:openai:x", "voice:bland:x", "new:x"] {
+            XCTAssertEqual(SpendRules.paidRefusal(key, zero)?.message, SpendRules.chargesSentence, key)
+        }
+        for key in ["gemini:gemini-flash-latest", "custom:llama", "openrouter:some/model:free", "voice:gemini:x", "voice:elevenlabs:x"] {
+            XCTAssertNil(SpendRules.paidRefusal(key, zero), key)
+            XCTAssertNil(SpendRules.paidRefusal(key, nil), key)
+            XCTAssertEqual(SpendRules.paidRefusal(key, some)?.message, SpendRules.notFreeSentence, key)
+        }
+        // The switch itself, on the way every call takes.
+        let was = Settings.shared.freeOnly
+        defer { Settings.shared.freeOnly = was }
+        func refused() -> String? {
+            do { Spending.shared.abandon(try Spending.shared.begin(model: "anthropic:claude-haiku-5-5", inputTokens: 1)); return nil } catch { return error.localizedDescription }
+        }
+        Settings.shared.freeOnly = true
+        XCTAssertEqual(refused(), SpendRules.chargesSentence)
+        checkPaidVoiceIsRefused()
+        Settings.shared.freeOnly = false
+        XCTAssertFalse(refused() == SpendRules.chargesSentence)
+    }
+    private func checkPaidVoiceIsRefused() {
+        do { Spending.shared.abandon(try Spending.shared.beginVoice(model: "voice:bland:x", characters: 1)); XCTFail("a paid voice was let through") }
+        catch { XCTAssertEqual(error.localizedDescription, SpendRules.chargesSentence) }
+    }
 
     func testWithOneKeyEveryQuestionGoesToTheServiceInSettings() {
         for words in ["What's the weather?", "Think hard about chess", "Ask Gemini what a quark is", "What does Gemini think of tea?"] {
@@ -102,5 +139,15 @@ final class ModelChoiceTests: XCTestCase {
                        "Gemini is at its usage limit, so Claude answered, without your memories.")
         XCTAssertNil(ModelChoice.notice(Stop(service: .gemini, models: []), home: .gemini, failed: [], memories: true))
         XCTAssertEqual(ModelChoice.notice(Stop(service: .anthropic, models: [], kind: .hard), home: .gemini, failed: [], memories: true), "I put this one to Claude.")
+    }
+
+    func testSpendingAsksForEveryPriceTheRuleNeeds() {
+        func names(_ home: Provider, _ keys: Set<Provider>) -> [String] {
+            ModelChoice.priced(home: home, homeModels: home.models, keys: keys).map { Spending.modelKey($0.0, $0.1) }
+        }
+        XCTAssertEqual(names(.gemini, [.gemini]), Provider.gemini.models.map { "gemini:" + $0 })
+        XCTAssertEqual(names(.gemini, [.gemini, .anthropic, .openai]),
+                       Provider.gemini.models.map { "gemini:" + $0 } + ["anthropic:claude-haiku-5-5", "openai:gpt-5.4-mini", "anthropic:claude-sonnet-5-6"])
+        XCTAssertEqual(names(.anthropic, [.anthropic]), ["anthropic:claude-haiku-5-5", "anthropic:claude-sonnet-5-5", "anthropic:claude-sonnet-5-6"])
     }
 }

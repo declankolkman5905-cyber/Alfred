@@ -133,6 +133,10 @@ final class Spending: @unchecked Sendable {
             // them before its next call (or refusing with .ledgerUnwritable), until they're written.
             if meter?.hasUnwrittenLines != true { rebuildLocked() }
         }
+        // Every AI call and every cloud voice passes here, so nothing that charges gets past the owner's switch.
+        if Settings.freeOnlyNow, let r = SpendRules.paidRefusal(model, prices.price(for: model)) {
+            throw JarvisError(message: r.message, next: r.tryNextModel)
+        }
         if let problem { throw JarvisError(message: problem) }
         guard let meter else { throw JarvisError(message: "I need a spending cap and window first: Settings, Spending.") }
         let output = outputTokens ?? SpendEstimate.outputTokens(longestReply: meter.settings.maxOutputTokens, cap: outputCap)

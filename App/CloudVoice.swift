@@ -139,8 +139,10 @@ enum CloudVoice {
         do {
             ticket = try Spending.shared.beginVoice(model: Spending.voiceKey(p, model(p)), characters: characters)
         } catch {
-            throw CloudVoiceError.spending(error.localizedDescription == Spending.noPriceSentence
-                                           ? "no price for this voice in Settings, Spending" : "refused by the spend meter")
+            let why = error.localizedDescription
+            throw CloudVoiceError.spending(why == Spending.noPriceSentence ? "no price for this voice in Settings, Spending"
+                                           : [SpendRules.chargesSentence, SpendRules.notFreeSentence].contains(why)
+                                           ? "only free services are allowed in Settings, Spending" : "refused by the spend meter")
         }
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data
