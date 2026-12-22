@@ -683,3 +683,76 @@ def test_chat_applies_user_selected_sarcasm_and_chaos_levels(api_client) -> None
     assert "Chaos 5/5" in provider.system_instruction
     assert "Full theatrical chaos" in provider.system_instruction
     assert "Always drop sarcasm and chaos" in provider.system_instruction
+
+
+
+def test_chat_runs_local_calculator_tool_and_records_trace(api_client) -> None:
+    client, api_key = api_client
+
+    class ToolSequenceProvider(FakeProvider):
+        def __init__(self) -> None:
+            super().__init__("local")
+            self.responses = [
+                '<alfred_tool_call>{"name":"calculator","arguments":{"expression":"6 * 7"}}</alfred_tool_call>',
+                "The answer is 42.",
+            ]
+
+        async def generate_reply(
+            self,
+            *,
+            system_instruction: str,
+            history: list[dict[str, str]],
+            user_message: str,
+            max_output_tokens: int,
+        ) -> str:
+            self.last_history = history
+            return self.responses.pop(0)
+
+    provider = ToolSequenceProvider()
+    main.app.state.providers["local"] = provider
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(message="What is 6 times 7?"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["reply"] == "The answer is 42."
+    assert len(provider.responses) == 0
+
+
+def test_additional_gemini_agent_turn_is_charged_to_monthly_budget(api_client) -> None:
+    client, api_key = api_client
+
+    class ToolSequenceProvider(FakeProvider):
+        def __init__(self) -> None:
+            super().__init__("gemini")
+            self.responses = [
+                '<alfred_tool_call>{"name":"calculator","arguments":{"expression":"15 * 3"}}</alfred_tool_call>',
+                "The result is 45.",
+            ]
+
+        async def generate_reply(
+            self,
+            *,
+            system_instruction: str,
+            history: list[dict[str, str]],
+            user_message: str,
+            max_output_tokens: int,
+        ) -> str:
+            return self.responses.pop(0)
+
+    provider = ToolSequenceProvider()
+    main.app.state.providers["gemini"] = provider
+    headers = {"Authorization": f"Bearer {api_key}"}
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(message="Calculate 15 times 3.", provider="gemini"),
+        headers=headers,
+    )
+    usage = client.get("/v1/usage", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["reply"] == "The result is 45."
+    assert usage.status_code == 200
+    assert usage.json()["requests"]["gemini"]["used"] == 2
