@@ -10,6 +10,8 @@ def test_local_only_runtime_needs_no_cloud_provider_keys():
     assert settings.gemini_api_key is None
     assert settings.anthropic_api_key is None
     assert settings.claude_collaboration_enabled is False
+    assert settings.ollama_model == "qwen3:0.6b"
+    assert settings.llama_cpp_model_path == "./models/Qwen3-0.6B-Q4_K_M.gguf"
 
 
 def test_local_can_be_pinned_as_default_without_cloud_credentials():
