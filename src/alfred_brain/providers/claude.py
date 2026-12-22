@@ -1,6 +1,10 @@
 """Claude provider adapter using Anthropic's official async Python SDK."""
 
+from typing import Any
+
 from anthropic import AsyncAnthropic
+
+from alfred_brain.providers.base import ProviderResult
 
 
 class ClaudeProvider:
@@ -12,15 +16,12 @@ class ClaudeProvider:
         self,
         *,
         system_instruction: str,
-        history: list[dict[str, str]],
+        history: list[dict[str, Any]],
         user_message: str,
         max_output_tokens: int,
-    ) -> str:
+    ) -> ProviderResult:
         messages = [
-            {
-                "role": item["role"],
-                "content": item["content"],
-            }
+            {"role": item["role"], "content": item["content"]}
             for item in history
         ]
         messages.append({"role": "user", "content": user_message})
@@ -31,7 +32,6 @@ class ClaudeProvider:
             system=system_instruction,
             messages=messages,
         )
-
         text_parts = [
             block.text
             for block in response.content
@@ -40,4 +40,8 @@ class ClaudeProvider:
         reply = "\n".join(text_parts).strip()
         if not reply:
             raise RuntimeError("Claude returned an empty response.")
-        return reply
+        return ProviderResult(text=reply)
+
+    async def aclose(self) -> None:
+        """Release the asynchronous HTTP client during application shutdown."""
+        await self._client.close()
