@@ -647,11 +647,12 @@ enum Agent {
         let (earlier, earlierOutside) = includePrivateContext ? MemoryStore.shared.earlierNote(for: stop.service) : ("", false)
         if !memory.isEmpty || !earlier.isEmpty { session.memoryAttached = true; session.savedContext = true }
         if earlierOutside { session.outsideInHistory = true }
+        let lesson = session.agent || session.background ? "" : await Tutor.shared.note
         return """
         You are \(s.name), a personal AI butler living on the user's iPhone.\(others.isEmpty ? "" : " The user may also call you " + others.joined(separator: " or ") + ".") Personality: \(s.personality)
         \(s.callMe.isEmpty ? "Address the user naturally, without gendered honorifics such as sir or madam unless they ask for one." : "Address the user as \"\(s.callMe)\".")
 
-        HOW YOU TALK: Your replies are spoken aloud. Default to 1–3 short sentences unless asked for detail. No markdown, lists, emojis, URLs or code in speech.\(s.manner.sentence.isEmpty ? "" : "\n" + s.manner.sentence)
+        HOW YOU TALK: Your replies are spoken aloud. Default to 1–3 short sentences unless asked for detail. No markdown, lists, emojis, URLs or code in speech.\(s.manner.sentence.isEmpty ? "" : "\n" + s.manner.sentence)\(lesson.isEmpty ? "" : "\n" + lesson)
 
         CONTEXT: It is \(df.string(from: now)). Local ISO time: \(iso.string(from: now)). Device telemetry and private location details are not attached automatically; ask for separate approval when needed.
         \(imageNote.isEmpty ? (mayLook ? "SCREEN: No image is attached. If the user refers to something on their screen, call look_at_screen." : "") : "IMAGE: The image attached to the user's message is \(imageNote). Use it when relevant.")

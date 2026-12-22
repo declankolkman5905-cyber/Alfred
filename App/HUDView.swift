@@ -301,6 +301,7 @@ struct HUDView: View {
                 Text(a.phase.rawValue.uppercased())
                     .font(.system(.caption, design: .monospaced)).tracking(4).foregroundStyle(Theme.accent)
                     .lineLimit(1).minimumScaleFactor(0.3)   // the tracking does not shrink with the letters
+                TutorMark()
                 if !voice.heard.isEmpty && (a.phase == .heard || a.phase == .listening) {
                     Text("“\(voice.heard)”").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }

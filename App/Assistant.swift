@@ -536,12 +536,13 @@ final class Assistant: ObservableObject {
     }
 
     private func process(_ text: String, image: ImageInput?) async -> AgentOutcome {
-        if let quick = localCommand(text) { return AgentOutcome(text: quick, actions: []) }
+        if let quick = localCommand(text) ?? Tutor.shared.heard(Self.nameless(text)) { return AgentOutcome(text: quick, actions: []) }
         do {
             await MemoryStore.shared.compact { history in
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
             }
             let out = try await Agent.run(text, image: image)
+            Tutor.shared.answered(out.text)
             // A line Alfred says without asking any service is no exchange: saved, it would hide what came before it.
             if out.service != nil {
                 MemoryStore.shared.addTurn(text, out.text, outside: out.carriesOthersWords, service: out.service, isPrivate: out.isPrivate, memories: out.memories)
