@@ -49,13 +49,16 @@ final class BackupModel: ObservableObject {
         } ?? nil
     }
 
-    /// `old`: from the folder of an older Alfred, which has no password.
-    func choose(_ url: URL, old: Bool) async {
+    /// `old`: from the folder or files of an older Alfred, which have no password.
+    func choose(_ urls: [URL], old: Bool) async {
         close()
+        guard let url = urls.first else { return }
         let service = Settings.shared.provider
         await working {
             if old {
-                opened = try await Self.reading(url) { try Backup.old($0, service: service) }
+                var parts: [BackupContents] = []
+                for u in urls { parts.append(try await Self.reading(u) { try Backup.oldPart($0, service: service) }) }
+                opened = try Backup.old(joining: parts)
             } else {
                 locked = try await Self.reading(url) { try Backup.locked($0) }
             }
@@ -88,7 +91,7 @@ final class BackupModel: ObservableObject {
             guard await confirm(replace ? "Replace what Alfred knows" : "Add to what Alfred knows") else { note = Self.notYou; return }
             let left = try await Backup.restore(c, replace: replace)
             opened = nil
-            note = "Done, master." + (left == 0 ? "" : " I left out \(left): there was no room, or I already have an agent of that name.")
+            note = "Done, master." + (left == 0 ? "" : " I left out \(left): no room, a name already taken, or notes here that I can't read.")
             await settled()
         }
         earlier = Backup.earlierDate
@@ -181,7 +184,7 @@ struct BackupView: View {
         Group {
             Section {
                 Button("Choose a backup") { choosing = true }
-                    .fileImporter(isPresented: $choosing, allowedContentTypes: [BackupDocument.type, .data]) { chosen($0, old: false) }
+                    .fileImporter(isPresented: $choosing, allowedContentTypes: [BackupDocument.type, .data]) { chosen($0.map { [$0] }, old: false) }
             } header: {
                 Text("Restore")
             } footer: {
@@ -190,16 +193,17 @@ struct BackupView: View {
             Section {
                 Button("Bring over from the old Alfred") { choosingOld = true }
                     .accessibilityHint("Lets you choose the old Alfred's folder")
-                    .fileImporter(isPresented: $choosingOld, allowedContentTypes: [.folder, .json, UTType(filenameExtension: "md") ?? .plainText]) { chosen($0, old: true) }
+                    .fileImporter(isPresented: $choosingOld, allowedContentTypes: [.folder, .json, UTType(filenameExtension: "md") ?? .plainText],
+                                  allowsMultipleSelection: true) { chosen($0, old: true) }
             } footer: {
-                Text("Only if an older Alfred is still on this iPhone as a separate app. Choose On My iPhone, then its Alfred folder. If iOS won't let you, choose memory.json and then history.json inside it. Its settings can't come along.")
+                Text("Only if an older Alfred is still on this iPhone as a separate app. Choose On My iPhone, then its Alfred folder. If iOS won't let you, choose memory.json and history.json inside it, both at once. Its settings can't come along.")
             }
         }
     }
 
-    private func chosen(_ result: Result<URL, Error>, old: Bool) {
-        guard case .success(let url) = result else { return }
-        Task { await model.choose(url, old: old) }
+    private func chosen(_ result: Result<[URL], Error>, old: Bool) {
+        guard case .success(let urls) = result else { return }
+        Task { await model.choose(urls, old: old) }
     }
 
     private var unlock: some View {

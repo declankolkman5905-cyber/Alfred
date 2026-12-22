@@ -110,7 +110,9 @@ enum Backup {
     /// Text files together; the rest of `maxBytes` is for the way JSON writes them.
     static let maxTextBytes = 32_000_000
 
-    static func fileName(_ date: Date = Date()) -> String { "Alfred \(date.formatted(.iso8601.year().month().day())).\(fileExtension)" }
+    static func fileName(_ date: Date = Date(), in zone: TimeZone = .current) -> String {
+        "Alfred \(date.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day())).\(fileExtension)"   // the owner's day
+    }
 
     // MARK: - The locked file
     // "ALFREDBK", version (2 bytes), rounds (4), salt (16), nonce (12); then the text and its tag. Everything before the text is
@@ -200,7 +202,8 @@ enum Backup {
         for e in c.log ?? [] { try sane(e.time) }
         for files in [c.reports ?? [], c.agents ?? []] {
             var seen = Set<String>()
-            for f in files where !(goodName(f.name) && seen.insert(same(f.name)).inserted) { throw BackupError.damaged }
+            // Capitals count: the iPhone keeps "planner.md" and "Planner.md" apart, and both must be able to go in.
+            for f in files where !(goodName(f.name) && seen.insert(f.name).inserted) { throw BackupError.damaged }
         }
         let text = (c.notes?.utf8.count ?? 0) + ((c.reports ?? []) + (c.agents ?? [])).reduce(0) { $0 + $1.text.utf8.count }
         guard text <= maxTextBytes else { throw BackupError.tooBig }
@@ -263,7 +266,29 @@ enum Backup {
     /// From the old Alfred: its folder in Files, or memory.json, history.json or Jarvis Notes.md from it. Its settings, helper
     /// shortcuts and log were never in that folder. `service`: older text has no mark of who wrote it, and gets this one, as
     /// it does when Alfred is updated.
-    static func old(_ url: URL, service: Provider) throws -> BackupContents {
+    static func old(_ url: URL, service: Provider) throws -> BackupContents { try old(joining: [oldPart(url, service: service)]) }
+
+    /// Files chosen together are one restore, so that one "Put back" undoes all of it.
+    static func old(joining parts: [BackupContents]) throws -> BackupContents {
+        var c = BackupContents()
+        func take<T>(_ path: WritableKeyPath<BackupContents, T?>, from p: BackupContents) throws {
+            guard let v = p[keyPath: path] else { return }
+            guard c[keyPath: path] == nil else { throw BackupError.damaged }   // two of the same file: which one is meant?
+            c[keyPath: path] = v
+        }
+        for p in parts {
+            try take(\.facts, from: p); try take(\.diary, from: p); try take(\.turns, from: p)
+            try take(\.notes, from: p); try take(\.reports, from: p); try take(\.agents, from: p)
+            if let n = p.skipped { c.skipped = (c.skipped ?? 0) + n }
+        }
+        // Nothing in it: "Replace" with that would only take things away.
+        guard c.counts.contains(where: { $0.1 > 0 }) else { throw BackupError.notOld }
+        try check(c)
+        return c
+    }
+
+    /// What one chosen folder or file holds.
+    static func oldPart(_ url: URL, service: Provider) throws -> BackupContents {
         guard url.resolvingSymlinksInPath().path != Files.root.resolvingSymlinksInPath().path else { throw BackupError.ownFolder }
         var c = BackupContents()
         let folder = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
@@ -286,12 +311,10 @@ enum Backup {
         if folder {
             for p in [Part.reports, .agents] where exists(url.appendingPathComponent(p.rawValue)) {
                 let (files, skipped) = try markdown(in: url.appendingPathComponent(p.rawValue))
-                if p == .reports { c.reports = files } else { c.agents = files }
+                if !files.isEmpty { if p == .reports { c.reports = files } else { c.agents = files } }
                 c.skipped = (c.skipped ?? 0) + skipped
             }
         }
-        guard !c.counts.isEmpty else { throw BackupError.notOld }
-        try check(c)
         return c
     }
 
@@ -354,12 +377,22 @@ enum Backup {
             new.diary = Array(kept)
         }
         if let turns = c.turns, let mine = here.turns {
-            var seen = Set(mine.map { [$0.u, $0.a, "\(second($0.date))"] })
-            new.turns = turns.filter { seen.insert([$0.u, $0.a, "\(second($0.date))"]).inserted }
+            func id(_ t: Turn) -> [String] { [t.u, t.a, "\(second(t.date))"] }
+            var seen = Set(mine.map(id))
+            // An exchange in both shows it is one history: what is older than the oldest here has been summed up since.
+            let summed = here.diary?.isEmpty == false && turns.contains { seen.contains(id($0)) }
+            let oldest = summed ? mine.map { second($0.date) }.min() ?? 0 : Int.min
+            new.turns = turns.filter { second($0.date) >= oldest && seen.insert(id($0)).inserted }
         }
-        if let notes = c.notes {
-            var seen = Set((here.notes ?? "").split(separator: "\n"))
-            new.notes = notes.split(separator: "\n").filter { seen.insert($0).inserted }.joined(separator: "\n")
+        if let notes = c.notes, let mine = here.notes, !mine.isEmpty {
+            // A line is skipped only as often as it is here already: what repeats in the file stays, and blank lines do.
+            var have = mine.split(separator: "\n").reduce(into: [Substring: Int]()) { $0[$1, default: 0] += 1 }
+            let rest = notes.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
+                guard let n = have[line], n > 0 else { return true }
+                have[line] = n - 1
+                return false
+            }
+            new.notes = rest.allSatisfy(\.isEmpty) ? nil : rest.joined(separator: "\n").trimmingCharacters(in: .newlines)
         }
         if let reports = c.reports {
             var mine = Dictionary((here.reports ?? []).map { (same($0.name), $0.text) }) { a, _ in a }
@@ -382,13 +415,15 @@ enum Backup {
                 !(CustomAgents.examples.contains { $0.file == f.name && $0.text == f.text } && agents.contains { same($0.name) == same(f.name) && $0 != f })
             }
             var files = Set(mine.map { same($0.name) }), names = Set(mine.map(called))
-            new.agents = agents.filter { f in
+            let gone = (here.agents ?? []).filter { !mine.contains($0) }
+            new.agents = agents.compactMap { f in
                 guard !files.contains(same(f.name)), !names.contains(called(f)) else {
                     if !mine.contains(f) { left += 1 }
-                    return false
+                    return nil
                 }
                 files.insert(same(f.name)); names.insert(called(f))
-                return true
+                // Under the example's own file name, or "planner.md" would end up beside "Planner.md".
+                return BackupFile(name: gone.first { same($0.name) == same(f.name) }?.name ?? f.name, text: f.text)
             }
         }
         if let s = c.settings, var mine = here.settings {   // only the helper shortcuts are something to add
@@ -454,11 +489,22 @@ enum Backup {
         }
     }
 
-    /// Writes the new files beside the present ones; nothing of Alfred's is touched yet.
-    private static func stage(_ c: BackupContents, here: BackupContents, replace: Bool) throws -> [Part] {
+    static func protect(_ url: URL, _ kind: FileProtectionType) throws {
+        #if !targetEnvironment(macCatalyst)   // the Mac the tests run on refuses it
+        try FileManager.default.setAttributes([.protectionKey: kind], ofItemAtPath: url.path)
+        #endif
+    }
+    /// A file, or a folder with everything in it.
+    private static func all(_ u: URL) -> [URL] { [u] + (FileManager.default.enumerator(at: u, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []) }
+
+    /// Writes the new files beside the present ones; nothing of Alfred's is touched yet. They are unreadable while the iPhone
+    /// is locked, until they are moved into place.
+    private static func stage(_ c: BackupContents, here: BackupContents, replace: Bool,
+                              protect: (URL, FileProtectionType) throws -> Void) throws -> [Part] {
         let fm = FileManager.default
         try remove(next)
         try fm.createDirectory(at: next, withIntermediateDirectories: true)
+        try protect(next, .complete)
         var parts: [Part] = []
         func put(_ p: Part, _ data: Data) throws { try data.write(to: next.appendingPathComponent(p.rawValue), options: .atomic); parts.append(p) }
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.prettyPrinted]
@@ -470,7 +516,7 @@ enum Backup {
         if let turns = c.turns { try put(.history, encoder.encode(replace ? turns : ((here.turns ?? []) + turns).sorted { $0.date < $1.date })) }
         if let notes = c.notes {
             let mine = replace ? "" : here.notes ?? ""
-            try put(.notes, Data((replace ? notes : mine + (mine.isEmpty || mine.hasSuffix("\n") ? "" : "\n") + notes + "\n").utf8))
+            try put(.notes, Data((mine.isEmpty ? notes : mine + (mine.hasSuffix("\n") ? "" : "\n") + notes + "\n").utf8))
         }
         for (p, files) in [(Part.reports, c.reports), (.agents, c.agents)] {
             guard let files else { continue }
@@ -483,27 +529,31 @@ enum Backup {
             for f in files { try Data(f.text.utf8).write(to: folder.appendingPathComponent(f.name), options: .atomic) }
             parts.append(p)
         }
+        for u in all(next) { try protect(u, .complete) }   // copies keep the class they had
         return parts
     }
 
     /// Puts a checked file in place, all of it or nothing. Returns how many things didn't fit or were already here in another form.
-    /// `move` and `saveHome` are given only by tests.
+    /// `move`, `saveHome` and `protect` are given only by tests.
     @MainActor static func restore(_ c: BackupContents, replace: Bool,
                                    move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) },
-                                   saveHome: @escaping (Double, Double) -> Bool = Settings.saveHome) async throws -> Int {
+                                   saveHome: @escaping (Double, Double) -> Bool = Settings.saveHome,
+                                   protect: @escaping @Sendable (URL, FileProtectionType) throws -> Void = { try Backup.protect($0, $1) }) async throws -> Int {
         try check(c)
         for p in [Part.reports, .agents] { _ = Files.dir(p.rawValue) }
         let stamped = stamp(), here = try await here(home: true)
-        let (new, left) = replace ? (c, 0) : additions(c, to: here)
-        let parts: [Part]
-        do { parts = try await Task.detached { try stage(new, here: here, replace: replace) }.value } catch { try? remove(next); throw BackupError.notSaved }
+        var (new, left) = replace ? (c, 0) : additions(c, to: withEveryName(here))
+        // Notes that are here but can't be read as text stay as they are.
+        if !replace, new.notes != nil, here.notes == nil, exists(Files.root.appendingPathComponent(Part.notes.rawValue)) { (new.notes, left) = (nil, left + 1) }
+        let ready = new, parts: [Part]
+        do { parts = try await Task.detached { try stage(ready, here: here, replace: replace, protect: protect) }.value } catch { try? remove(next); throw BackupError.notSaved }
         // The log only ever gains lines: what Alfred did or spent on this iPhone stays in it.
         guard let logged = await ActionLogStore.shared.add(c.log ?? []) else { try? remove(next); throw BackupError.notSaved }
         // Nothing new: what can be put back stays the state from before the first time.
         if !replace, parts.isEmpty, new.settings == nil, new.home == nil { try? remove(next); return left }
         do {
             guard stamp() == stamped else { throw BackupError.changed }
-            try swap(new, parts: parts, replace: replace, logged: logged, move: move, saveHome: saveHome)
+            try swap(new, parts: parts, replace: replace, logged: logged, move: move, saveHome: saveHome, protect: protect)
         } catch {
             await ActionLogStore.shared.remove(logged)
             throw error as? BackupError ?? .notSaved
@@ -511,9 +561,21 @@ enum Backup {
         return left
     }
 
+    /// For adding: a file that couldn't be read still has its name, and nothing may be written over it.
+    private static func withEveryName(_ here: BackupContents) -> BackupContents {
+        var c = here
+        for (p, list) in [(Part.reports, \BackupContents.reports), (.agents, \BackupContents.agents)] {
+            let read = c[keyPath: list] ?? []
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: Files.dir(p.rawValue).path)) ?? []
+            c[keyPath: list] = read + names.filter { n in !read.contains { $0.name == n } }.map { BackupFile(name: $0, text: "") }
+        }
+        return c
+    }
+
     /// On the main thread in one go, so that nothing of Alfred's is written in between.
     @MainActor private static func swap(_ c: BackupContents, parts: [Part], replace: Bool, logged: [UUID],
-                                        move: (URL, URL) throws -> Void, saveHome: @escaping (Double, Double) -> Bool) throws {
+                                        move: (URL, URL) throws -> Void, saveHome: @escaping (Double, Double) -> Bool,
+                                        protect: (URL, FileProtectionType) throws -> Void) throws {
         let s = Settings.shared, fm = FileManager.default
         defer { try? remove(next) }
         let point = c.home.flatMap { h in h.lat.flatMap { lat in h.lon.map { (lat, $0) } } }.flatMap { replace || !s.hasHomeLocation ? $0 : nil }
@@ -531,6 +593,8 @@ enum Backup {
             for p in parts {
                 let mine = Files.root.appendingPathComponent(p.rawValue)
                 if exists(mine) { try move(mine, before.appendingPathComponent(p.rawValue)) }
+                // Back to the usual class: Alfred also reads these while the iPhone is locked.
+                for u in all(next.appendingPathComponent(p.rawValue)) { try protect(u, .completeUntilFirstUserAuthentication) }
                 try move(next.appendingPathComponent(p.rawValue), mine)
             }
             c.settings?.apply(to: s)

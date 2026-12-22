@@ -169,7 +169,7 @@ final class BackupTests: XCTestCase {
         refused("half a home", .damaged) { $0.home = BackupHome(city: "", lat: 1, lon: nil) }
         refused("a home nowhere", .damaged) { $0.home = BackupHome(city: "", lat: 91, lon: 0) }
         for name in ["../x.md", "a/b.md", ".x.md", "x.txt", "", "x\u{0}.md"] { refused(name, .damaged) { $0.reports?[0].name = name } }
-        refused("the same file twice", .damaged) { $0.reports?[1].name = "CARS.md" }
+        refused("the same file twice", .damaged) { $0.reports?[1].name = "Cars.md" }
     }
 
     func testWrongTypesAreRefused() {
@@ -446,6 +446,122 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(refusal { try Backup.old(old, service: .gemini) }, .damaged)
         try FileManager.default.moveItem(at: old.appendingPathComponent("memory.json"), to: old.appendingPathComponent(".memory.json.icloud"))
         XCTAssertEqual(refusal { try Backup.old(old, service: .gemini) }, .inCloud)
+    }
+
+    // MARK: what two checkers found
+
+    func testAddingKeepsBlankAndRepeatedNoteLines() async throws {
+        try settle()
+        let notes = Files.root.appendingPathComponent("Jarvis Notes.md")
+        try FileManager.default.removeItem(at: notes)
+        let week = BackupContents(made: day, notes: "Monday\n- gym\n\nFriday\n- gym\n")
+        _ = try await Backup.restore(week, replace: false)
+        XCTAssertEqual(mem.notes(), "Monday\n- gym\n\nFriday\n- gym\n")
+        try "- gym\n".write(to: notes, atomically: true, encoding: .utf8)
+        _ = try await Backup.restore(week, replace: false)
+        XCTAssertEqual(mem.notes(), "- gym\nMonday\n\nFriday\n- gym\n", "only the one that was here is skipped")
+        let once = mem.notes()
+        _ = try await Backup.restore(week, replace: false)
+        XCTAssertEqual(mem.notes(), once)
+    }
+
+    func testAddingNeverWritesOverWhatCannotBeRead() async throws {
+        try settle()
+        let mine = Data([0x63, 0xE9, 0x0A])
+        let notes = Files.root.appendingPathComponent("Jarvis Notes.md")
+        let report = Files.dir("Reports").appendingPathComponent("Boats.md"), agent = Files.dir("Agents").appendingPathComponent("Cook.md")
+        for u in [notes, report, agent] { try mine.write(to: u) }
+        let left = try await Backup.restore(other(), replace: false)
+        for u in [notes, report, agent] { XCTAssertEqual(try Data(contentsOf: u), mine, u.lastPathComponent) }
+        XCTAssertEqual(try texts(.reports)["Boats (2).md"], "# Boats")
+        XCTAssertEqual(left, 3, "the notes and two agents")
+    }
+
+    func testAFolderThatIsNotAlfredsIsNotTakenForOne() throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("Work", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        try FileManager.default.createDirectory(at: work.appendingPathComponent("Reports"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: work.appendingPathComponent("Agents"), withIntermediateDirectories: true)
+        try Data("pdf".utf8).write(to: work.appendingPathComponent("Reports/q3.pdf"))
+        XCTAssertEqual(refusal { try Backup.old(work, service: .gemini) }, .notOld)
+        try Data(#"{"facts":[],"diary":[]}"#.utf8).write(to: work.appendingPathComponent("memory.json"))
+        XCTAssertEqual(refusal { try Backup.old(work, service: .gemini) }, .notOld, "nothing in it")
+    }
+
+    func testTwoOldFilesChosenTogetherAreOneRestore() async throws {
+        try settle()
+        let old = FileManager.default.temporaryDirectory.appendingPathComponent("Pair", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: old) }
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let memory = old.appendingPathComponent("memory.json"), history = old.appendingPathComponent("history.json")
+        try Data(#"{"facts":[{"id":"11111111-1111-1111-1111-111111111111","text":"Likes jazz","date":"2026-01-02T03:04:05Z"}],"diary":[]}"#.utf8).write(to: memory)
+        try Data(#"[{"u":"Play jazz","a":"At once.","date":"2026-01-02T03:04:05Z"}]"#.utf8).write(to: history)
+        // Without BackupModel.choose: its file coordinator needs a service the test sandbox has not.
+        let parts = try [memory, history].map { try Backup.oldPart($0, service: .gemini) }
+        _ = try await Backup.restore(try Backup.old(joining: parts), replace: true)
+        XCTAssertEqual(mem.facts.map(\.text), ["Likes jazz"])
+        XCTAssertEqual(mem.turns.map(\.u), ["Play jazz"])
+        try await Backup.putBack()
+        XCTAssertEqual(mem.facts.map(\.text), ["Tea at four"])
+        XCTAssertEqual(mem.turns.map(\.u), ["Hello"])
+        XCTAssertEqual(refusal { try Backup.old(joining: [parts[0], parts[0]]) }, .damaged)
+    }
+
+    func testAddingAfterSummingUpMakesNoDoubles() async throws {
+        try settle()
+        let turns = (0..<41).map { Turn(u: "q\($0)", a: "a", date: day.addingTimeInterval(Double($0 * 60)), service: "gemini") }
+        let c = BackupContents(made: day, turns: turns)
+        _ = try await Backup.restore(c, replace: true)
+        await mem.compact { _ in "summary" }
+        XCTAssertEqual(mem.turns.count, 16)
+        _ = try await Backup.restore(c, replace: false)
+        XCTAssertEqual(mem.turns.count, 16)
+        // Another iPhone's older chats have nothing in common with these, and still come.
+        _ = try await Backup.restore(other(), replace: false)
+        XCTAssertEqual(mem.turns.count, 17)
+    }
+
+    func testTheFileNameHasTheOwnersDate() {
+        let zone = TimeZone(identifier: "America/New_York")!
+        let evening = Date(timeIntervalSince1970: 1_773_199_800)   // 10 March 2026, 23:30 there
+        XCTAssertEqual(Backup.fileName(evening, in: zone), "Alfred 2026-03-10.alfredbackup")
+    }
+
+    func testNamesThatDifferOnlyInCapitalsCanBeBackedUp() throws {
+        var c = BackupContents(made: day)
+        c.agents = [BackupFile(name: "Planner.md", text: "a"), BackupFile(name: "planner.md", text: "b")]
+        XCTAssertNil(refusal { try Backup.check(c) })
+        c.agents?.append(BackupFile(name: "planner.md", text: "c"))
+        XCTAssertEqual(refusal { try Backup.check(c) }, .damaged)
+    }
+
+    func testAnExamplesReplacementKeepsItsFileName() {
+        let example = CustomAgents.examples[0]
+        var here = BackupContents(made: day), c = BackupContents(made: day)
+        here.agents = [BackupFile(name: example.file, text: example.text)]
+        c.agents = [BackupFile(name: example.file.lowercased(), text: "Mine.")]
+        XCTAssertEqual(Backup.additions(c, to: here).new.agents, [BackupFile(name: example.file, text: "Mine.")])
+    }
+
+    func testWaitingFilesAreClosedWhileTheIPhoneIsLocked() async throws {
+        try settle()
+        final class Seen: @unchecked Sendable { var kind: [String: FileProtectionType] = [:] }
+        let seen = Seen()
+        func short(_ u: URL) -> String { u.pathComponents.drop { $0 != "next" }.joined(separator: "/") }
+        var moved = 0
+        _ = try await Backup.restore(other(), replace: true, move: { from, to in
+            if from.path.contains("/next/") {
+                moved += 1
+                let inside = seen.kind.filter { $0.key == short(from) || $0.key.hasPrefix(short(from) + "/") }
+                XCTAssertTrue(inside.values.allSatisfy { $0 == .completeUntilFirstUserAuthentication }, "usual class once in place")
+                XCTAssertFalse(inside.isEmpty)
+            } else if moved == 0 {
+                XCTAssertEqual(seen.kind["next/history.json"], .complete, "still waiting")
+                XCTAssertEqual(seen.kind["next/Reports/Boats.md"], .complete)
+            }
+            try FileManager.default.moveItem(at: from, to: to)
+        }, protect: { u, kind in seen.kind[u.pathComponents.drop { $0 != "next" }.joined(separator: "/")] = kind })
+        XCTAssertGreaterThan(moved, 0)
     }
 
     private func refusal<T>(_ body: () throws -> T) -> BackupError? {
