@@ -7,6 +7,8 @@ from fastapi import Header, HTTPException, Request, status
 
 def resolve_client_id(token: str, api_keys: dict[str, str]) -> str | None:
     """Resolve a bearer token to its configured client identity."""
+    if not token.isascii():
+        return None
     for client_id, expected in api_keys.items():
         if secrets.compare_digest(token, expected):
             return client_id
