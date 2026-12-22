@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -6,6 +7,7 @@ from fastapi.testclient import TestClient
 from alfred_brain import main
 from alfred_brain.config import Settings
 from alfred_brain.providers.base import ProviderResult
+from alfred_brain.memory import MemoryStore
 
 
 class FakeProvider:
@@ -531,10 +533,12 @@ def test_explicit_cloud_provider_returns_429_when_budget_is_exhausted(tmp_path, 
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
 
+    usage_store = MemoryStore(str(tmp_path / "explicit-budget.db"))
+    asyncio.run(usage_store.initialize())
+    asyncio.run(usage_store.reserve_provider_call(provider="gemini", monthly_limit=1))
+    asyncio.run(usage_store.close())
+
     with TestClient(main.app) as client:
-        memory = main.app.state.memory
-        import asyncio
-        asyncio.run(memory.reserve_provider_call(provider="gemini", monthly_limit=1))
         main.app.state.providers["gemini"] = FakeProvider("gemini")
 
         response = client.post(
