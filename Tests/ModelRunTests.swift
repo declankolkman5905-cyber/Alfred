@@ -302,6 +302,7 @@ final class ModelRunTests: XCTestCase {
         }
         XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(sharingOff: true), mode: "smart"), .run)
         XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(privateInHistory: true, sharingOff: true), mode: "smart"), .ask)
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(privateData: true, sharingOff: true), mode: "smart"), .ask, "a location read in this request")
     }
 
     // MARK: a locked iPhone
@@ -325,7 +326,7 @@ final class ModelRunTests: XCTestCase {
             }
             XCTAssertEqual(sent.contains("Rex"), !locked)
             XCTAssertEqual(sent.contains("Dentist"), !locked)
-            XCTAssertTrue(sent.contains("Jane Austen"))
+            XCTAssertEqual(sent.contains("Jane Austen"), !locked, "no earlier exchange at all")
             XCTAssertEqual(sent.contains("iPhone is locked"), locked)
             XCTAssertEqual(r.out?.memories, !locked)
         }
@@ -365,5 +366,62 @@ final class ModelRunTests: XCTestCase {
         for w in ["let me know when it rains", "let us know the score", "don't let dad know", "Don\u{2019}t let my sister know about it", "I dropped a line of code"] {
             XCTAssertFalse(ActionGate.askedToContact(w), w)
         }
+    }
+
+    // MARK: what the last review found
+
+    @MainActor func testTheAgendaIsNotReadOnALockedIPhone() async {
+        let a = Assistant.shared
+        a.log = []
+        DeviceLock.$assumed.withValue(true) { a.handleNotification(["action": "arrival_brief"]) }
+        for _ in 0..<100 where a.log.isEmpty { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(a.log.first?.text, "Unlock your iPhone and open Alfred for today's agenda, master.")
+        a.voice.stop()
+        a.log = []
+    }
+
+    @MainActor func testFindCheckmateWaitsForAnUnlockedIPhone() async throws {
+        let r = try await DeviceLock.$assumed.withValue(true) { try await FindCheckmateIntent().perform() }
+        XCTAssertEqual(r.value, DeviceLock.line)
+    }
+
+    @MainActor func testMemoriesCannotBeChangedOrGuessedWhileLocked() async {
+        let store = MemoryStore.shared, facts = store.facts
+        defer { store.facts = facts; store.save() }
+        store.facts = [Fact(text: "The dentist is called Rex", date: Date())]
+        for (tool, args) in [("forget", ["about": "dentist"]), ("forget", ["about": "zebra"]), ("remember", ["fact": "The dentist is called Max"])] {
+            let env = ToolEnv(userText: "forget the dentist, remember the zebra")
+            env.session.locked = true
+            env.allowedTools = [tool]
+            let said = await Tools.run(tool, args, env: env)
+            XCTAssertTrue(said.contains(DeviceLock.line), said)
+            XCTAssertFalse(said.contains("No matching"), said)
+            XCTAssertEqual(store.facts.map { $0.text }, ["The dentist is called Rex"])
+        }
+    }
+
+    @MainActor func testTheHomeCityIsNotUsedWhileLocked() async {
+        let s = Settings.shared, city = s.homeCity, mode = s.approvalMode
+        defer { s.homeCity = city; s.approvalMode = mode }
+        (s.homeCity, s.approvalMode) = ("Springfield", "always")
+        let env = ToolEnv(userText: "what's the weather")
+        env.session.locked = true
+        env.allowedTools = ["get_weather"]
+        let said = await Tools.run("get_weather", [:], env: env)
+        XCTAssertTrue(said.contains(DeviceLock.line), said)
+    }
+
+    @MainActor func testOldTextStaysWithTheServiceOfItsTime() {
+        let s = Settings.shared, was = s.providerRaw, store = MemoryStore.shared, diary = store.diary
+        defer { s.providerRaw = was; store.diary = diary; store.save(); store.clearHistory() }
+        s.providerRaw = "gemini"
+        store.diary = [Diary(text: "Talked about the clinic", period: "May")]
+        store.save()
+        Files.write("history.json", [Turn(u: "My number?", a: "555 0100", date: Date())])
+        _ = MemoryStore()   // the first start after the update
+        s.providerRaw = "openai"
+        let later = MemoryStore()
+        XCTAssertEqual(later.sessionTurns().map { $0.answeredBy }, [.gemini])
+        XCTAssertEqual(later.diary.map { $0.answeredBy }, [.gemini])
     }
 }

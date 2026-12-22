@@ -129,6 +129,8 @@ enum ConsentPolicy {
             let mentioned = (tool != "look_at_screen" || f.screenMentioned) && (tool != "read_clipboard" || f.clipboardMentioned)
             return smart && f.ownerDirect && mentioned ? .run : .ask
         }
+        // Saving can replace an older memory.
+        if tool == "remember" && f.locked { return .ask }
         var tainted = !f.ownerDirect
         // Messages, calls, links and shortcuts can carry data out, so private text taints them too.
         if contactTools.contains(tool) { tainted = tainted || f.personalText }
@@ -138,7 +140,7 @@ enum ConsentPolicy {
         if contactTools.contains(tool) && f.followsOutside { return .ask }
         if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
         // Nothing is seen before the owner taps Start Broadcast; that tap is the approval. The goal must be the owner's own idea.
-        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts && !f.privateInHistory { return .run }
+        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts && !f.privateInHistory && !f.privateData { return .run }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents"].contains(tool) { return .ask }
         return .askWithOwnerCheck
     }

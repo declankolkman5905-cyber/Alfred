@@ -57,7 +57,7 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".
 - Pressing Stop, or saying it, drops an action he had waiting.
-- On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. He then gets no memories and no earlier private answers, and does not look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen. He says to unlock it first. Questions, news, weather, timers and new reminders still work. Without a passcode iOS never counts as locked.
+- On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. He then gets no memories and nothing of what was said before, and does not read out the agenda or look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen. Memories cannot be saved or deleted either. He says to unlock it first. Questions, news, timers and new reminders still work, and so does the weather where the iPhone is or in a place you name, never in your saved home city. iOS counts an iPhone as locked from about ten seconds after it locks. Without a passcode iOS never counts as locked.
 
 ## Which AI service answers
 - The provider in Settings answers everyday questions. Another one takes part only when the owner has saved its key and entered its price, and "Use my other AI services too" is on.

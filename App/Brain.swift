@@ -389,6 +389,7 @@ enum ScreenGrab {
 
 /// Whether the iPhone is locked. Without a passcode it never is.
 enum DeviceLock {
+    static let line = "Your iPhone is locked, master. Unlock it and ask me again."
     /// For tests.
     @TaskLocal static var assumed: Bool?
     @MainActor static var isLocked: Bool { assumed ?? !UIApplication.shared.isProtectedDataAvailable }
@@ -521,7 +522,7 @@ enum Agent {
                 if !recent.isEmpty { requestSession.memoryAttached = true }
                 for (i, t) in recent.enumerated() {
                     let isLast = i == recent.count - 1, own = t.answeredBy == stop.service
-                    if locked && (t.staysPrivate || t.mayRepeatMemories) {
+                    if locked { // even a plain request can tell something about the owner
                         if !lead.contains(ModelChoice.lockedAway) { lead += ModelChoice.lockedAway }
                         continue
                     }

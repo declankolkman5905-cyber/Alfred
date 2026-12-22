@@ -23,6 +23,11 @@ struct FindCheckmateIntent: AppIntent {
             ActionLogStore.shared.record(tool: "find_checkmate", outcome: .failed, code: "no_access")
             return .result(value: disabled, dialog: "\(disabled)")
         }
+        // Siri also runs this on a locked iPhone, where anyone could be asking.
+        guard !DeviceLock.isLocked else {
+            ActionLogStore.shared.record(tool: "find_checkmate", outcome: .waited, code: "needs_approval")
+            return .result(value: DeviceLock.line, dialog: "\(DeviceLock.line)")
+        }
         let assistant = Assistant.shared
         let unasked = assistant.pilotActive
             ? "I haven't read the board, master. The pilot is at work; ask me again when it has finished."

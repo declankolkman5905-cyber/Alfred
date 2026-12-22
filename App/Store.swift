@@ -324,6 +324,20 @@ final class MemoryStore: ObservableObject {
     init() {
         if let m = Files.read("memory.json", as: MemoryFile.self) { facts = m.facts; diary = m.diary }
         turns = Files.read("history.json", as: [Turn].self) ?? []
+        markOldText()
+    }
+    /// Text from before there were several services belongs to the one in use now. Written down once, so choosing
+    /// another service later doesn't hand it over.
+    private func markOldText() {
+        let now = Settings.shared.provider.rawValue
+        if turns.contains(where: { $0.service == nil }) {
+            for i in turns.indices where turns[i].service == nil { turns[i].service = now }
+            Files.write("history.json", turns)
+        }
+        if diary.contains(where: { $0.service == nil }) {
+            for i in diary.indices where diary[i].service == nil { diary[i].service = now }
+            save()
+        }
     }
     func save() { Files.write("memory.json", MemoryFile(facts: facts, diary: diary)) }
 

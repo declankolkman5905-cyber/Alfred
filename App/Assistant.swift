@@ -86,6 +86,7 @@ final class Assistant: ObservableObject {
     private var voiceAnswer: (id: UUID, spokenYes: Bool, again: Bool)?
 
     init() {
+        _ = MemoryStore.shared   // marks older text with today's service before another can be chosen
         voice.onWake = { [weak self] in
             guard let self = self, self.consentPrompt == nil else { return }   // an open sheet keeps its phase
             // Never greet over speech (phase is still .speaking then) or during a pilot run.
@@ -268,7 +269,7 @@ final class Assistant: ObservableObject {
     private var alwaysAsks: Bool { settings.approvalMode != "smart" }
 
     /// Today's agenda, at the wake word or an arrival notification. Both are the owner's own word or tap, so
-    /// smart mode reads it at once, locked or not. It is composed on-device either way.
+    /// smart mode reads it at once, but never on a locked iPhone. It is composed on-device either way.
     private func giveAgenda() {
         guard consentContinuation == nil, consentPrompt == nil else { agendaPending = true; return }
         keepSpeakingAction()
@@ -308,6 +309,7 @@ final class Assistant: ObservableObject {
                 }
             }
 
+            if DeviceLock.isLocked { self.agendaWaits(); return }
             let text = await CalendarService.agenda()
             guard self.turn == t else { return }
             let unavailable = text == AgendaBrief.noAccess
@@ -324,8 +326,9 @@ final class Assistant: ObservableObject {
 
     private func agendaWaits() {
         agendaPending = true
-        guard UIApplication.shared.applicationState != .active else { standDown(); return }
-        let line = "Open Alfred and I'll ask about your agenda, master."
+        let locked = DeviceLock.isLocked
+        guard locked || UIApplication.shared.applicationState != .active else { standDown(); return }
+        let line = locked ? "Unlock your iPhone and open Alfred for today's agenda, master." : "Open Alfred and I'll ask about your agenda, master."
         addLog(settings.name, line)
         phase = .speaking
         voice.speak(line) { [weak self] in self?.standDown() }

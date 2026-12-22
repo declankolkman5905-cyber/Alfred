@@ -173,7 +173,7 @@ final class ToolEnv {
     /// Goes with "needs_approval": Alfred was on screen but something else was open, so the sentence differs.
     var askedWhileBusy = false
     var waitingLine: String {
-        if session.locked { return "Your iPhone is locked, master. Unlock it and ask me again." }
+        if session.locked { return DeviceLock.line }
         return askedWhileBusy ? "I can't ask you while something else is open, master. Ask me again in a moment." : "I need you to open Alfred to approve that, master."
     }
     /// The phase to return to once the approved action has run.
@@ -510,6 +510,8 @@ enum Tools {
             return (saved.hasPrefix("Updated") ? "Updated memory." : saved) + " Saved on this iPhone. Sharing saved memories is off, so I won't recall it by myself; you can turn it on in Settings."
         case "forget":
             let about = s(a, "about")
+            // Not even whether there is such a memory.
+            if env.session.locked { return env.fail("needs_approval", env.waitingLine) }
             let hits = MemoryStore.shared.matches(about)
             guard !hits.isEmpty else {
                 return env.fail("bad_input", "No matching memory to forget. Give at least 3 characters; wiping all memory is only done in the Memory tab.")
@@ -595,7 +597,8 @@ enum Tools {
         case "get_weather":
             var here: (lat: Double, lon: Double, label: String)? = nil
             if s(a, "place").isEmpty {
-                let hasHomeCity = !settings.homeCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                // The weather where the iPhone is tells whoever holds it nothing new; the home city would.
+                let hasHomeCity = !env.session.locked && !settings.homeCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let allowed = await askRead(env, scope: ReadConsentScope.weatherLocation,
                     "Use your current location for weather?",
                     "Alfred can use the iPhone's current location to find nearby weather. The coordinates and request will be sent to the weather service. Choose Don't Allow to use your saved home city instead."
@@ -606,7 +609,7 @@ enum Tools {
                         here = (loc.coordinate.latitude, loc.coordinate.longitude, label)
                         env.session.sawPrivateData = true
                     } else if !hasHomeCity {
-                        return env.fail("no_access", "Location is unavailable and no saved home city is set, master.")
+                        return env.fail("no_access", env.session.locked ? "Location is unavailable, master. Name a place, or unlock your iPhone." : "Location is unavailable and no saved home city is set, master.")
                     }
                 } else if !hasHomeCity {
                     return consentDenied(env, "checked local weather without a saved home city")
