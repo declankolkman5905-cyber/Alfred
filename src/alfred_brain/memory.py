@@ -3,7 +3,9 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
+import re
 from typing import Any
 from uuid import uuid4
 
@@ -12,6 +14,26 @@ import aiosqlite
 
 MAX_MEMORY_ITEMS_PER_CLIENT_USER = 100
 MAX_MEMORY_CONTENT_CHARS = 2_000
+
+_MEMORY_TOKEN_PATTERN = re.compile(r"[^\W_]+", re.UNICODE)
+_MEMORY_STOP_WORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "but", "by", "for",
+        "from", "how", "i", "in", "is", "it", "me", "my", "of", "on",
+        "or", "our", "the", "their", "this", "to", "us", "was", "we",
+        "what", "when", "where", "which", "who", "why", "with", "you",
+        "your",
+    }
+)
+
+
+def _memory_tokens(value: str) -> list[str]:
+    """Normalize text for lightweight, offline lexical memory retrieval."""
+    return [
+        token
+        for token in _MEMORY_TOKEN_PATTERN.findall(value.casefold())
+        if len(token) > 1 and token not in _MEMORY_STOP_WORDS
+    ]
 
 
 class MemoryStore:
@@ -405,6 +427,93 @@ class MemoryStore:
             }
             for row in rows
         ]
+
+    async def retrieve_memories(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        memory_scope: str,
+        query: str,
+        limit: int = 12,
+    ) -> list[dict[str, str]]:
+        """Return the most request-relevant memories without crossing ownership scopes.
+
+        This is a small BM25-style lexical ranker over at most 100 authorized records.
+        It is deterministic, offline, and intentionally does not pretend to be semantic
+        embedding search. Empty or stop-word-only queries retain recency ordering.
+        """
+        if limit < 0 or limit > 100:
+            raise ValueError("Memory limit must be between 0 and 100.")
+        if limit == 0:
+            return []
+
+        candidates = await self.get_memories(
+            client_app=client_app,
+            user_id=user_id,
+            memory_scope=memory_scope,
+            limit=MAX_MEMORY_ITEMS_PER_CLIENT_USER,
+        )
+        if not candidates:
+            return []
+
+        query_terms = _memory_tokens(query)
+        if not query_terms:
+            return candidates[:limit]
+
+        query_phrase = " ".join(query_terms)
+        document_terms = [_memory_tokens(item["content"]) for item in candidates]
+        document_counts: list[dict[str, int]] = []
+        for terms in document_terms:
+            counts: dict[str, int] = {}
+            for term in terms:
+                counts[term] = counts.get(term, 0) + 1
+            document_counts.append(counts)
+
+        unique_query_terms = set(query_terms)
+        document_frequency = {
+            term: sum(1 for counts in document_counts if term in counts)
+            for term in unique_query_terms
+        }
+        document_count = len(candidates)
+        average_length = max(
+            1.0,
+            sum(len(terms) for terms in document_terms) / document_count,
+        )
+
+        ranked: list[tuple[float, int, dict[str, str]]] = []
+        for index, (item, terms, counts) in enumerate(
+            zip(candidates, document_terms, document_counts, strict=True)
+        ):
+            document_length = len(terms)
+            score = 0.0
+            matched_terms = 0
+            for term in unique_query_terms:
+                frequency = counts.get(term, 0)
+                if frequency == 0:
+                    continue
+                matched_terms += 1
+                frequency_in_docs = document_frequency[term]
+                inverse_document_frequency = math.log(
+                    1.0
+                    + (document_count - frequency_in_docs + 0.5)
+                    / (frequency_in_docs + 0.5)
+                )
+                length_normalizer = frequency + 1.2 * (
+                    0.25 + 0.75 * document_length / average_length
+                )
+                score += inverse_document_frequency * (frequency * 2.2) / length_normalizer
+
+            if matched_terms == 0:
+                continue
+            score += 0.75 * matched_terms / len(unique_query_terms)
+            normalized_document = " ".join(terms)
+            if len(query_terms) > 1 and query_phrase in normalized_document:
+                score += 1.5
+            ranked.append((score, index, item))
+
+        ranked.sort(key=lambda entry: (-entry[0], entry[1]))
+        return [item for _, _, item in ranked[:limit]]
 
     async def delete_memory(
         self,
