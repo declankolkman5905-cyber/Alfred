@@ -13,7 +13,7 @@ def _serialize_step(step: Any) -> dict[str, Any]:
         return step
     model_dump = getattr(step, "model_dump", None)
     if callable(model_dump):
-        return model_dump(mode="json", exclude_none=True)
+        return model_dump(mode="json", by_alias=True, exclude_none=True)
     raise TypeError("Gemini returned a step that cannot be serialized safely.")
 
 
