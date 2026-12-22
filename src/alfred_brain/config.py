@@ -52,8 +52,17 @@ class Settings(BaseSettings):
         for client, secret in data.items():
             if not isinstance(client, str) or not isinstance(secret, str):
                 raise ValueError("Each API key entry must map a client name to a string secret.")
-            if not client or len(secret) < 32:
-                raise ValueError("Client names must be non-empty and API keys at least 32 characters.")
+            if (
+                not client
+                or len(secret) < 32
+                or not secret.isascii()
+                or not secret.isprintable()
+                or any(character.isspace() for character in secret)
+            ):
+                raise ValueError(
+                    "Client names must be non-empty and API keys must be at least "
+                    "32 printable ASCII characters without whitespace."
+                )
             parsed[client] = secret
 
         if len(set(parsed.values())) != len(parsed):
