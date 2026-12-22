@@ -90,7 +90,7 @@ def main() -> int:
     github_token = os.environ.get("GITHUB_TOKEN", "").strip()
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     pr_raw = os.environ.get("PR_NUMBER", "").strip()
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-fable-5-2").strip()
+    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-6").strip()
 
     if not api_key:
         print("ANTHROPIC_API_KEY is not available to this workflow.", file=sys.stderr)
