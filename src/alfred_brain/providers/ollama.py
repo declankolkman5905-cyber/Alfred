@@ -58,6 +58,24 @@ class OllamaProvider:
             raise RuntimeError("Ollama returned an empty or invalid response.")
         return ProviderResult(text=text)
 
+    async def is_ready(self) -> bool:
+        """Return whether Ollama responds and the configured model is installed."""
+        try:
+            response = await self._client.get("/api/tags")
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError):
+            return False
+
+        models = payload.get("models", []) if isinstance(payload, dict) else []
+        if not isinstance(models, list):
+            return False
+        return any(
+            isinstance(item, dict)
+            and self.model in {item.get("name"), item.get("model")}
+            for item in models
+        )
+
     async def aclose(self) -> None:
         """Close the HTTP client owned by this provider."""
         await self._client.aclose()
