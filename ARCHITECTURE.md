@@ -52,10 +52,13 @@ request limits are zero. Keys can remain in GitHub Secrets without being used by
 Cloud SDK clients are constructed only when their corresponding enable flags are true. No
 OpenAI API integration is required.
 
-**Local Ollama** uses configurable `OLLAMA_BASE_URL` and `OLLAMA_MODEL` settings. The default
-model is `qwen2.5:3b`. Ollama must be installed and running on the Brain host, and the model
-must be downloaded before chat requests can use it. This inference path uses no paid model API;
-it still consumes local hardware, electricity, and storage.
+**Local inference** supports two selectable backends. **Ollama** uses configurable
+`OLLAMA_BASE_URL` and `OLLAMA_MODEL`; by default, the URL must be localhost/loopback so prompts
+cannot silently be sent to a remote endpoint. The default model is `qwen2.5:3b`. The current
+Ollama macOS application requires macOS 14 or newer. **llama.cpp Python bindings** are an optional
+in-process CPU backend that loads a local GGUF model. It can be built with Metal disabled, but
+Catalina compatibility has not been validated. Both backends run without model API credits and
+still consume local hardware, electricity, and storage.
 
 **Gemini** is optional and requires `GEMINI_ENABLED=true`, a server-side API key, and a positive
 `GEMINI_MONTHLY_REQUEST_LIMIT`. The adapter uses Google's Interactions API.
