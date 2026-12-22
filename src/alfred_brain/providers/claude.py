@@ -13,7 +13,7 @@ class ClaudeProvider:
         self._client = AsyncAnthropic(
             api_key=api_key,
             timeout=60.0,
-            max_retries=1,
+            max_retries=0,
             default_headers={"anthropic-version": "2026-10-21"},
         )
 
