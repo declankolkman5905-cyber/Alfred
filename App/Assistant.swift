@@ -47,7 +47,7 @@ final class Assistant: ObservableObject {
     @Published var phase: Phase = .sleeping
     @Published var log: [LogLine] = []
     @Published var jobs: [BackgroundJob] = []
-    @Published var pendingAction: PendingAction?
+    @Published var pendingAction: PendingAction? { didSet { if pendingAction == nil && oldValue != nil { Self.clearWaitingNotification() } } }
     @Published var consentPrompt: ConsentPrompt?
     @Published var micReady = false
     /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
@@ -71,7 +71,7 @@ final class Assistant: ObservableObject {
     /// Bumped whenever a turn is cancelled or replaced, so a finished greeting doesn't resume a stale one.
     private var turn = 0
     /// The phone action of the reply being spoken now; `finish` handles it when the speech ends.
-    private var speakingAction: PendingAction?
+    var speakingAction: PendingAction?
     /// Whether any action has waited since launch: if none has, a tapped "action waiting" is from before iOS closed the app.
     private var actionKept = false
     /// The arrival brief's agenda, kept until it can be asked about.
@@ -124,7 +124,7 @@ final class Assistant: ObservableObject {
                 voice.start()
                 phase = .listening
             }
-            briefingIfDue()
+            if !ownerTalks && pendingAction == nil { briefingIfDue() }   // runWaiting() is also false while either holds
         }
         Task { await ButlerReminders.refreshSigningReminder() }
     }
@@ -214,6 +214,7 @@ final class Assistant: ObservableObject {
         guard !pilotActive else { return }
         if let ask = voiceAnswer { heardAnswer(text, ask); return }
         if let prompt = consentPrompt { heardOverSheet(text, prompt.id); return }
+        if Self.isOnlyName(text) { heardNothing(); return }
         promptedOnce = false
         addLog("you", text)
         let photo = takePendingPhoto()
@@ -426,7 +427,7 @@ final class Assistant: ObservableObject {
     }
 
     private func localCommand(_ text: String) -> String? {
-        let t = text.lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        let t = Self.nameless(text)
         if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil }   // as the Stop button does
         if ["stop", "cancel", "never mind", "nevermind", "that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
             return "Very good."
@@ -466,16 +467,16 @@ final class Assistant: ObservableObject {
         guard !spoken.isEmpty else { finish(out, spoken: true); return }
         phase = .speaking
         let t = turn
-        speakingAction = out.actions.first
         voice.speak(String(spoken.prefix(1500))) { [weak self] in
             guard let self = self, self.turn == t else { return }
             self.speakingAction = nil
             self.finish(out, spoken: true)
         }
+        speakingAction = out.actions.first   // after speak(), which keeps the action of a reply it replaces
     }
 
     /// Something else takes over mid-reply; the reply's action is still wanted, so it waits for the end of the new turn.
-    private func keepSpeakingAction() {
+    func keepSpeakingAction() {
         guard let a = speakingAction else { return }
         speakingAction = nil
         keep(a)
@@ -538,9 +539,18 @@ final class Assistant: ObservableObject {
                 title: "\(name): action waiting",
                 body: a.preapproved ? Self.opensLater : "Open Alfred to review a prepared action. Nothing has been sent or run.",
                 at: Date().addingTimeInterval(1),
-                info: ["action": "review_pending"]
+                info: ["action": "review_pending"],
+                id: Self.waitingNotificationID
             )
+            if pendingAction == nil { Self.clearWaitingNotification() }   // opened or dropped before this was scheduled
         }
+    }
+
+    private static let waitingNotificationID = "action-waiting"
+
+    private static func clearWaitingNotification() {
+        Notify.cancel(waitingNotificationID)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [waitingNotificationID])
     }
 
     private static let opensLater = "Open Alfred and I'll open that for you, master."
@@ -707,25 +717,54 @@ final class Assistant: ObservableObject {
         resolveConsent(false, requestID: id)
     }
 
-    /// A call, Siri or an alarm cut the question or its answer off: the sheet stays up for a tap.
+    /// A call, Siri, an alarm or the microphone going off cut the turn short: a sheet stays up for a tap, and a
+    /// reply's action waits for voiceSettled() or the return to the app.
     func voiceInterrupted() {
-        guard voiceAnswer != nil else { return }
+        keepSpeakingAction()
+        promptedOnce = false
+        guard voiceAnswer != nil || voice.mode == .command else { return }
         voiceAnswer = nil
         voice.hush()
     }
 
-    /// True or false only when the whole utterance is a clear yes or no; anything else is nil.
-    static func spokenAnswer(_ text: String) -> Bool? {
-        func plain(_ s: String) -> String {
-            s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").split { !$0.isLetter && $0 != "'" }.joined(separator: " ")
+    /// The voice engine has restarted or stopped: ends the turn that was cut short, but not one still at work.
+    func voiceSettled() {
+        if [.sleeping, .listening, .heard].contains(phase) { standDown() }
+    }
+
+    /// The sample in Settings. A turn it cuts off ends after it.
+    func previewVoice() {
+        let cut = phase == .speaking || voice.mode == .command, t = turn
+        voice.speak("Good evening. All systems are online, and I'm at your service.") { [weak self] in
+            guard let self = self else { return }
+            if cut && self.turn == t { self.standDown() } else { self.voice.resume() }
         }
+    }
+
+    /// `text` in lowercase words without punctuation, wake words or `also`.
+    private static func nameless(_ text: String, also: [String] = ["please", "master"]) -> String {
         // Longest first, so "hey alfred" goes whole; a wake word may be several words.
-        let ignored = (["alfred", "jarvis", "ultron", "please", "master"] + shared.voice.variants().keys).map(plain).sorted { $0.count > $1.count }
+        let ignored = (["alfred", "jarvis", "ultron"] + also + shared.voice.variants().keys).map(plain).sorted { $0.count > $1.count }
         var words = " \(plain(text)) "
         for w in ignored where !w.isEmpty {
             while let r = words.range(of: " \(w) ") { words.replaceSubrange(r, with: " ") }
         }
-        words = words.trimmingCharacters(in: .whitespaces)
+        return words.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func plain(_ s: String) -> String {
+        s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").split { !$0.isLetter && !$0.isNumber && $0 != "'" }.joined(separator: " ")
+    }
+
+    /// "Hey Alfred" and no more. "OK, Alfred" is not: it may answer a question.
+    static func isOnlyName(_ text: String) -> Bool {
+        let rest = nameless(text, also: [])
+        return ["", "hey"].contains(rest) && rest != plain(text)
+    }
+
+    /// True or false only when the whole utterance is a clear yes or no; anything else is nil.
+    static func spokenAnswer(_ text: String) -> Bool? {
+        let words = nameless(text)
         if ["yes", "approve", "approved", "yes approve", "go ahead", "yes go ahead", "do it", "yes do it"].contains(words) { return true }
         if ["no", "stop", "cancel", "no thanks", "no thank you", "don't", "no don't", "do not", "never mind", "nevermind", "decline", "deny"].contains(words) { return false }
         return nil

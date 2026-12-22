@@ -91,7 +91,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             try engine.start()
             isRunning = true
             problem = ""
-            if Settings.shared.alwaysListen { resume() }
+            if Settings.shared.alwaysListen && mode != .speaking { resume() }   // speech resumes it when it ends
             return true
         } catch {
             problem = "Microphone error: \(error.localizedDescription)"
@@ -100,6 +100,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     func stop() {
+        abandonSpeech()
         stopTask()
         synth.stopSpeaking(at: .immediate)
         stopCloud()
@@ -351,6 +352,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     /// `cached` is for a fixed line said often (the tea greeting): a cloud voice's audio is kept in the
     /// Caches folder per (engine, voice, text), so after the first time it starts with no network trip.
     func speak(_ text: String, cached: Bool = false, then done: (() -> Void)? = nil) {
+        MainActor.assumeIsolated { Assistant.shared.keepSpeakingAction() }   // a reply cut off here never completes
         stopTask()
         if !isRunning { try? configureSession() }
         stopCloud()
@@ -538,9 +540,10 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         if let d = done { d() } else { resume() }
     }
 
-    /// Speech was cut off by the system (call, Siri, media reset) and no end callback will come:
+    /// Speech was cut off (call, Siri, media reset, microphone switched off) and no end callback will come:
     /// drop the pending completion, and put the assistant back where it stands after a finished reply.
     private func abandonSpeech() {
+        MainActor.assumeIsolated { Assistant.shared.voiceInterrupted() }
         guard mode == .speaking else { return }
         synth.stopSpeaking(at: .immediate)
         current = nil
@@ -580,7 +583,6 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         DispatchQueue.main.async {
             if type == .began {
-                MainActor.assumeIsolated { Assistant.shared.voiceInterrupted() }
                 self.stopTask()
                 self.stopCloud()
                 self.abandonSpeech()
@@ -591,9 +593,6 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
     @objc private func mediaReset(_ n: Notification) {
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { Assistant.shared.voiceInterrupted() }
-            self.stopCloud()
-            self.abandonSpeech()
             self.engine = AVAudioEngine()
             self.tapInstalled = false
             self.restartEngine()
@@ -601,11 +600,14 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
     func restartEngine() {
         let wasOn = isRunning || Settings.shared.alwaysListen
+        abandonSpeech()
+        stopCloud()
         stopTask()
         engine.stop()
         isRunning = false
         mode = .off
         if wasOn { start() }
+        MainActor.assumeIsolated { Assistant.shared.voiceSettled() }
     }
 }
 
@@ -631,7 +633,7 @@ struct VoiceSettingsSection: View {
         Section {
             Toggle("Always listen for wake words", isOn: $s.alwaysListen)
                 .onChange(of: s.alwaysListen) { _, on in
-                    if on { Assistant.shared.voice.start() } else { Assistant.shared.voice.stop() }
+                    if on { Assistant.shared.voice.start() } else { Assistant.shared.voice.stop(); Assistant.shared.voiceSettled() }
                 }
             Toggle("Keep listening after questions", isOn: $s.followUp)
             Toggle("Tea greeting when I say Alfred", isOn: $s.teaGreeting)
@@ -653,7 +655,7 @@ struct VoiceSettingsSection: View {
                 Slider(value: $s.speechRate, in: 0.35...0.65)
             }
             TextField("Speech language (e.g. en-US)", text: $s.language).textInputAutocapitalization(.never)
-            Button("Preview voice") { Assistant.shared.voice.speak("Good evening. All systems are online, and I'm at your service.") }
+            Button("Preview voice") { Assistant.shared.previewVoice() }
         } header: {
             Text("Voice")
         } footer: {
