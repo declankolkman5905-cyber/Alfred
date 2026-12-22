@@ -60,6 +60,105 @@ jobs:
           ISSUE_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
           REPOSITORY: '${{ github.repository }}'
 
+      - name: Verify approved plan
+        id: verify_plan
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+        env:
+          PLAN_REFERENCE: ${{ inputs.additional_context }}
+          EXPECTED_PLAN_AUTHOR: "${{ steps.mint_identity_token.outputs.app-slug && format('{0}[bot]', steps.mint_identity_token.outputs.app-slug) || 'github-actions[bot]' }}"
+        with:
+          github-token: '${{ steps.mint_identity_token.outputs.token || secrets.GITHUB_TOKEN || github.token }}'
+          script: |
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const ref = (process.env.PLAN_REFERENCE || "").trim();
+            const expectedAuthor = process.env.EXPECTED_PLAN_AUTHOR || "";
+            const issueNumber = context.payload.issue?.number;
+            const approval = context.payload.comment;
+            const fail = (message) => core.setFailed(message);
+
+            if (!issueNumber || !approval || !expectedAuthor) {
+              fail("Approval context is incomplete; no code changes are authorized.");
+              return;
+            }
+            if (approval.user?.login !== context.actor ||
+                !approval.body?.startsWith("@gemini-cli /approve ")) {
+              fail("Only a new owner approval comment with an explicit plan reference is accepted.");
+              return;
+            }
+
+            let planCommentId;
+            if (/^\\d+$/.test(ref)) {
+              planCommentId = Number(ref);
+            } else {
+              const match = ref.match(
+                /^https:\\/\\/github\\.com\\/([^/]+)\\/([^/]+)\\/(?:issues|pull)\\/(\\d+)#issuecomment-(\\d+)$/i
+              );
+              if (!match ||
+                  match[1].toLowerCase() !== context.repo.owner.toLowerCase() ||
+                  match[2].toLowerCase() !== context.repo.repo.toLowerCase() ||
+                  Number(match[3]) !== issueNumber) {
+                fail("Plan reference must be a comment ID or a permalink to a comment on this exact issue/PR.");
+                return;
+              }
+              planCommentId = Number(match[4]);
+            }
+
+            if (!Number.isSafeInteger(planCommentId) || planCommentId <= 0) {
+              fail("The plan comment reference is not a valid positive comment ID.");
+              return;
+            }
+
+            let plan;
+            try {
+              const response = await github.rest.issues.getComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: planCommentId
+              });
+              plan = response.data;
+            } catch (error) {
+              fail("Could not retrieve the referenced plan comment.");
+              return;
+            }
+
+            if (plan.issue_url !== approval.issue_url) {
+              fail("The referenced plan belongs to a different issue or pull request.");
+              return;
+            }
+            if (plan.user?.login !== expectedAuthor) {
+              fail("The referenced plan was not authored by the configured Gemini workflow bot.");
+              return;
+            }
+            if (plan.created_at !== plan.updated_at) {
+              fail("The referenced plan was edited after creation; request a fresh plan.");
+              return;
+            }
+            if (Date.parse(plan.created_at) >= Date.parse(approval.created_at)) {
+              fail("The plan must exist before the approval comment is created.");
+              return;
+            }
+            if (!plan.body?.includes("## 🤖 AI Assistant: Plan of Action") ||
+                !/^\\s*- \\[ \\] Step \\d+:/m.test(plan.body)) {
+              fail("The referenced comment does not contain the expected Gemini plan checklist.");
+              return;
+            }
+
+            const record = {
+              verified: true,
+              comment_id: plan.id,
+              author_login: plan.user.login,
+              created_at: plan.created_at,
+              updated_at: plan.updated_at,
+              approved_by: approval.user.login,
+              approved_at: approval.created_at,
+              sha256: crypto.createHash("sha256").update(plan.body, "utf8").digest("hex"),
+              plan: plan.body
+            };
+            fs.mkdirSync(".gemini", { recursive: true });
+            fs.writeFileSync(".gemini/approved_plan.json", JSON.stringify(record, null, 2), "utf8");
+            core.info(`Verified approved plan comment #${plan.id}; SHA-256 ${record.sha256}.`);
+
       - name: 'Run Gemini CLI'
         id: 'run_gemini'
         uses: 'google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489'
@@ -121,4 +220,4 @@ jobs:
                 "core": []
               }
             }
-          prompt: '/gemini-plan-execute'
+          prompt: '/alfred-gemini-plan-execute'
