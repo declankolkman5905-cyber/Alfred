@@ -35,6 +35,7 @@ import XCTest
         // The log file as a damaged or tampered one might be: free text where the fixed words belong.
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ultron")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = await ActionLogStore.shared.snapshot()   // whatever it still had to write is written
         let entries = secrets.map { ["id": UUID().uuidString, "time": "2026-12-20T10:00:00Z", "tool": $0, "outcome": "Failed", "code": $0] }
         try JSONSerialization.data(withJSONObject: entries).write(to: folder.appendingPathComponent("action-log.json"))
 
@@ -42,7 +43,7 @@ import XCTest
             (s.model, s.language, s.screenMode, s.approvalMode) = (secret, secret, secret, secret)
             CrashReports.shared.keep(CrashReport(kind: .crash, signal: 11, exception: 1, version: secret, date: Date(),
                                                  frames: [.init(binary: secret, offset: 42)]))
-            let facts = await ProblemNote.gather()
+            let facts = await ProblemNote.gather(log: ActionLogStore())
             XCTAssertEqual(facts.log.count, secrets.count)
             XCTAssertNotNil(facts.crash)
             let note = ProblemNote.text(facts)
@@ -63,6 +64,10 @@ import XCTest
     }
 
     func testEmptyStoresStillMakeANote() async {
+        ActionLogStore.shared.clear()   // other tests in the same app have acted
+        let keys = Provider.allCases.map { ("key." + $0.rawValue, Keychain.get("key." + $0.rawValue)) }
+        for (account, _) in keys { _ = Keychain.set(account, "") }
+        defer { for (account, key) in keys { _ = Keychain.set(account, key) } }
         let note = ProblemNote.text(await ProblemNote.gather())
         for part in ["(nothing added)", "Only free services: yes", "Google Gemini no", "Last errors: none", "Recent actions:\nnone", "Last crash:\nnone reported"] {
             XCTAssertTrue(note.contains(part), part)

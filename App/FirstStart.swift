@@ -76,12 +76,12 @@ struct PermissionAccess {
                               "language", "helpers", "lastBriefing", "showAllVoiceLanguages", "alfred.signing.warnedExpiry"]
 
     /// Anything an earlier version left behind. Every version has made the Agents folder when it started.
-    static func hasOldData(_ d: UserDefaults, hasKey: (String) -> Bool = Keychain.has) -> Bool {
+    static func hasOldData(_ d: UserDefaults, folder: URL = Files.root, hasKey: (String) -> Bool = Keychain.has) -> Bool {
         if settingKeys.contains(where: { d.object(forKey: $0) != nil }) { return true }
         let accounts = Provider.allCases.map { "key." + $0.rawValue } + CloudProvider.allCases.map(\.keyAccount) + ["home"]
         if accounts.contains(where: hasKey) { return true }
         return ["memory.json", "history.json", "Jarvis Notes.md", "Agents", "Reports"]
-            .contains { FileManager.default.fileExists(atPath: Files.root.appendingPathComponent($0).path) }
+            .contains { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
     }
 
     // MARK: moving through it

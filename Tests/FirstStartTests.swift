@@ -27,12 +27,27 @@ import UltronKit
         XCTAssertEqual(FirstStart.shared.page, 0)
         XCTAssertTrue(FirstStart.shared.waiting)
         XCTAssertEqual(phone.asked, [])
+        Assistant.shared.phase = .sleeping   // whatever another test left
         Assistant.shared.listenNow()   // Siri or the Action button meanwhile
         XCTAssertEqual(phone.asked, [])
         XCTAssertTrue(Assistant.shared.phase == .sleeping)
     }
 
-    func testAnOldInstallSeesNoGuideAndIsAskedAsBefore() async {
+    /// The same two halves without the one start of the process, so they also run inside the app.
+    func testOldDataMeansNoGuideAndTheStartAsksBoth() async {
+        let d = defaults()
+        d.set("sir", forKey: "callMe")
+        let first = FirstStart(defaults: d, readable: true)
+        XCTAssertNil(first.page)
+        XCTAssertFalse(first.waiting)
+        let phone = Phone()
+        Assistant.shared.startUp(asking: true, access: phone.access)
+        await settle()
+        XCTAssertEqual(phone.asked.sorted(), ["hearing", "notices"])
+    }
+
+    func testAnOldInstallSeesNoGuideAndIsAskedAsBefore() async throws {
+        try XCTSkipIf(Assistant.shared.booted, "The app around this test has started already; run_app_tests.sh gives it a process of its own.")
         UserDefaults.standard.set("sir", forKey: "callMe")
         defer { UserDefaults.standard.removeObject(forKey: "callMe") }
         let phone = Phone()
@@ -45,17 +60,20 @@ import UltronKit
 
     func testAKeyMemoriesHistoryOrASettingEachMeanAnOldInstall() {
         let d = defaults()
-        XCTAssertFalse(FirstStart.hasOldData(d) { _ in false })
-        XCTAssertTrue(FirstStart.hasOldData(d) { $0 == "key.anthropic" })
-        XCTAssertTrue(FirstStart.hasOldData(d) { $0 == "key.elevenlabs" })
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("first-start-" + UUID().uuidString)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        XCTAssertFalse(FirstStart.hasOldData(d, folder: folder) { _ in false })
+        XCTAssertTrue(FirstStart.hasOldData(d, folder: folder) { $0 == "key.anthropic" })
+        XCTAssertTrue(FirstStart.hasOldData(d, folder: folder) { $0 == "key.elevenlabs" })
         for file in ["memory.json", "history.json", "Jarvis Notes.md", "Agents"] {
-            let url = Files.root.appendingPathComponent(file)
+            let url = folder.appendingPathComponent(file)
             try? Data().write(to: url)
-            XCTAssertTrue(FirstStart.hasOldData(d) { _ in false }, file)
+            XCTAssertTrue(FirstStart.hasOldData(d, folder: folder) { _ in false }, file)
             try? FileManager.default.removeItem(at: url)
         }
         d.set(false, forKey: "followUp")
-        XCTAssertTrue(FirstStart.hasOldData(d) { _ in false })
+        XCTAssertTrue(FirstStart.hasOldData(d, folder: folder) { _ in false })
     }
 
     func testAnInterruptedGuideGoesOnAtTheSamePageEvenAfterSettingsChanged() {

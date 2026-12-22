@@ -122,7 +122,7 @@ enum ProblemNote {
     // MARK: gathering
 
     /// Reads without ever asking for a permission or unlocking anything.
-    @MainActor static func gather(checks: [(name: String, state: String)] = []) async -> ProblemFacts {
+    @MainActor static func gather(checks: [(name: String, state: String)] = [], log: ActionLogStore = .shared) async -> ProblemFacts {
         let s = Settings.shared
         var f = ProblemFacts()
         let info = Bundle.main.infoDictionary
@@ -151,7 +151,7 @@ enum ProblemNote {
         f.permissions = await permissions()
         f.ultron = await UltronHost.shared.ownerKeyStatus
         f.sharing = SharedScreen.state
-        f.log = await ActionLogStore.shared.snapshot()
+        f.log = await log.snapshot()
         f.crash = CrashReports.shared.last()
         f.checks = checks
         return f

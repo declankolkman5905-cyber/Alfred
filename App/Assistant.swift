@@ -72,7 +72,7 @@ final class Assistant: ObservableObject {
     private var current: Task<Void, Never>?
     private var consentContinuation: CheckedContinuation<Bool, Never>?
     private var consentRequestID: UUID?
-    private var booted = false
+    private(set) var booted = false
     private var promptedOnce = false
     /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
     private var greetNext = false

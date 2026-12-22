@@ -135,6 +135,7 @@ import XCTest
         allowed.askNotices = {}
         allowed.notices = { .granted }
         FirstStart.shared.access = allowed
+        for timer in OfflineTimers.running() { await OfflineTimers.cancel(timer) }   // of other tests in the same app
         await body()
         FirstStart.shared.access = .phone
         OfflineBrain.shared.offline = was
