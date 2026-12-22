@@ -212,7 +212,7 @@ def choose_provider(
     if requested and requested != "auto":
         return requested, "Provider explicitly selected by the authenticated client."
 
-    if settings.default_provider != "auto" and requested is None:
+    if settings.default_provider != "auto" and requested in (None, "auto"):
         return settings.default_provider, "Provider pinned by server configuration."
 
     decision = classify_task(payload.message)
