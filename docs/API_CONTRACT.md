@@ -48,7 +48,7 @@ Example response:
       "reply": "I reviewed the plan..."
     }
 
-The `client_app` field is derived by the server from the bearer key. The `provider` and `model` fields identify the provider actually used.
+The `client_app` field is derived by the server from the bearer key. The `provider` and `model` fields identify the provider actually used. Provider-specific continuation metadata is stored internally and is never included in this response.
 
 ## Error behavior
 
