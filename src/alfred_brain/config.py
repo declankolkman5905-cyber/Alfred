@@ -27,8 +27,8 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("ALFRED_API_KEYS_JSON", "api_keys_json"),
     )
     database_path: str = "./data/alfred.db"
-    max_context_messages: int = 12
-    max_output_tokens: int = 1200
+    max_context_messages: int = Field(default=12, ge=0, le=100)
+    max_output_tokens: int = Field(default=1200, ge=1, le=8192)
 
     @field_validator("gemini_api_key", "anthropic_api_key", mode="before")
     @classmethod
