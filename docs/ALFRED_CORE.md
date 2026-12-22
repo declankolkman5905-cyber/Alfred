@@ -6,47 +6,73 @@ ALFRED Core is ALFRED's orchestration layer. It is application software, not a n
 foundation model. It owns task classification, provider selection, collaboration policy, and
 response provenance.
 
+## $0 API-cost default
+
+The default configuration is local-only:
+
+- Ollama serves the local open-weight model (`qwen2.5:3b` by default).
+- `GEMINI_ENABLED=false`.
+- `ANTHROPIC_ENABLED=false`.
+- `CLAUDE_COLLABORATION_ENABLED=false`.
+- `GEMINI_MONTHLY_REQUEST_LIMIT=0`.
+- `ANTHROPIC_MONTHLY_REQUEST_LIMIT=0`.
+- `DEFAULT_PROVIDER=auto`.
+
+Keeping Gemini or Anthropic keys in GitHub Secrets does not enable their use. ALFRED does not
+construct their provider clients unless their separate enable flags are switched on. No paid
+provider is used as a fallback when local inference fails.
+
+Ollama software and local model inference do not require model API credits. The Mac still uses
+electricity, storage, memory, and processing time; a model download is required once. This is
+not a promise that the whole machine or deployment has literally zero operating cost.
+
 ## Provider tiers
 
-1. **Local tier:** Ollama serves a local open-weight model (default `qwen2.5:3b`). It handles
-   routine questions without sending prompts to a paid model API. Install Ollama and pull the
-   model with `ollama pull qwen2.5:3b`. The model download is approximately 1.9 GB. Review the
-   model's Qwen license before commercial redistribution or use.
-2. **Gemini tier:** Gemini handles coding, research, analysis, and moderately complex requests
-   when its API key is configured.
-3. **Collaborative tier:** the local model and Claude independently analyse selected high-impact
-   tasks. ALFRED Core compares both outputs and asks the local model to synthesize the final
-   response. This tier is opt-in via `CLAUDE_COLLABORATION_ENABLED=true` because Claude API
-   requests can incur charges.
+1. **Local tier:** Ollama serves the local model. Install Ollama and pull the model with
+   `ollama pull qwen2.5:3b`. It handles routine questions without sending prompts to a paid
+   model API.
+2. **Gemini tier:** optional. Enable only by setting `GEMINI_ENABLED=true`, providing
+   `GEMINI_API_KEY`, and choosing a positive `GEMINI_MONTHLY_REQUEST_LIMIT`.
+3. **Collaborative tier:** optional. Enable Anthropic with `ANTHROPIC_ENABLED=true`, supply
+   `ANTHROPIC_API_KEY`, set a positive `ANTHROPIC_MONTHLY_REQUEST_LIMIT`, and explicitly set
+   `CLAUDE_COLLABORATION_ENABLED=true`. The local model and Claude independently analyse a
+   selected task; the local model synthesizes the final response. This uses Anthropic API
+   capacity and may incur charges.
 
-## Routing and cost rules
+## Routing and cost controls
 
 - No OpenAI API key or ChatGPT subscription is required.
-- `DEFAULT_PROVIDER=auto` selects a tier based on the task classifier.
-- Local-only operation works without Gemini or Anthropic API credentials.
-- Claude collaboration is disabled by default; enabling it explicitly permits selected
-  collaborative tasks to call Anthropic's API.
-- An unavailable local or cloud provider does not silently trigger a different paid provider.
-- `MAX_OUTPUT_TOKENS` caps generated output for each provider call.
+- Cloud keys alone do not enable a provider.
+- A zero monthly request limit blocks all cloud calls.
+- Monthly counters are stored in SQLite and reserved atomically before a paid request.
+- Concurrent requests cannot all slip through the same remaining request slot.
+- Failed and timed-out cloud requests still count against the request cap because the upstream
+  provider may have processed the request.
+- `MAX_OUTPUT_TOKENS` caps generated output for each provider request.
+- The authenticated `GET /v1/usage` endpoint displays current-month request counts and caps.
+- These are request-count ceilings, not dollar-denominated billing meters. They do not account
+  for differing input/output token prices or provider-side SDK retries.
+- When an automatic cloud route hits its configured request cap, ALFRED stays local. An
+  explicitly requested cloud route returns HTTP 429 at the cap.
+- A failed local model call never silently triggers a paid provider.
 - Model outputs are untrusted data; the orchestrator does not grant tools or permissions.
-- Conversation prompts are sent to Claude only for explicit Claude requests or when
-  collaboration is enabled and the classifier selects that tier.
 - Responses identify the provider, model, and routing reason.
 
 ## Implemented in this branch
 
 - Deterministic task classifier and availability resolver.
 - Ollama HTTP provider using the local `/api/chat` endpoint.
-- Gemini and Claude provider adapters from the Brain foundation.
+- Gemini and Claude adapters, instantiated only after explicit enablement.
 - Two-model collaborative provider: local + Claude analyses in parallel, local synthesis.
 - Automatic routing in `POST /v1/chat`, including explicit provider overrides.
-- Tests for route decisions, local provider serialization, and collaboration behavior.
+- Atomic monthly request ceilings and authenticated usage reporting.
+- Tests for route decisions, local provider serialization, collaboration, and usage accounting.
 
 ## Remaining work
 
-- Execute the complete CI suite on a working GitHub Actions runner.
-- Add an owner-facing setup flow for Ollama installation and model selection.
-- Add rolling usage accounting and a configurable monthly Anthropic/Gemini budget.
-- Add a model download/availability check and expose readiness separately from liveness.
-- Integrate the API into the ALFRED desktop client and add visible provider/routing controls.
-- Harden deployment, backups, request rate limits, and retention controls before production.
+- Execute the complete CI suite on a working GitHub Actions runner and address any failures.
+- Add local Ollama readiness/model discovery checks separate from liveness.
+- Add stronger cost telemetry if cloud providers are ever enabled; request limits are not dollar
+  budgets.
+- Integrate the service into the ALFRED desktop client with visible provider and cost controls.
+- Harden deployment, backups, rate limits, and retention controls before production.
