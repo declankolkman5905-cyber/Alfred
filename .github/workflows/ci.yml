@@ -1,9 +1,15 @@
 name: CI
 
-# Manual-only to avoid consuming hosted-runner minutes on every private-repo commit.
-# Run focused checks locally during development; use workflow_dispatch only when requested.
+# Manual-only: commits and pull requests never start hosted CI jobs.
+# A dispatch skips the job unless the operator explicitly opts into hosted-runner minutes.
 on:
   workflow_dispatch:
+    inputs:
+      allow_hosted_runner:
+        description: "Start a GitHub-hosted runner. May consume included or billable Actions minutes."
+        required: true
+        type: boolean
+        default: false
 
 # Avoid duplicate push + pull_request runs for the same feature branch.
 concurrency:
@@ -15,6 +21,7 @@ permissions:
 
 jobs:
   test:
+    if: ${{ inputs.allow_hosted_runner }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
