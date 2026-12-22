@@ -44,7 +44,7 @@ Example response:
       "conversation_id": "shared-session-001",
       "client_app": "jarvis",
       "provider": "claude",
-      "model": "claude-opus-5-6",
+      "model": "claude-fable-5-2",
       "reply": "I reviewed the plan..."
     }
 
