@@ -225,6 +225,38 @@ def choose_provider(
     return decision.tier.value, decision.reason
 
 
+@app.get("/v1/usage")
+async def provider_usage(
+    request: Request,
+    client_app: str = Depends(require_client),
+) -> dict[str, object]:
+    """Return the authenticated client's monthly cloud request counters and configured caps."""
+    settings: Settings = request.app.state.settings
+    memory: MemoryStore = request.app.state.memory
+    counts = await memory.get_provider_usage()
+    return {
+        "period_utc": datetime.now(timezone.utc).strftime("%Y-%m"),
+        "cloud_providers_enabled": {
+            "gemini": settings.gemini_enabled,
+            "anthropic": settings.anthropic_enabled,
+        },
+        "requests": {
+            "gemini": {
+                "used": counts["gemini"],
+                "limit": settings.gemini_monthly_request_limit,
+            },
+            "anthropic": {
+                "used": counts["anthropic"],
+                "limit": settings.anthropic_monthly_request_limit,
+            },
+        },
+        "note": (
+            "Counters are request ceilings, not dollar-denominated billing meters. "
+            "Local Ollama requests are not counted as cloud usage."
+        ),
+    }
+
+
 @app.post("/v1/chat", response_model=ChatResponse)
 async def chat(
     payload: ChatRequest,
