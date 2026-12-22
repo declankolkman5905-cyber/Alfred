@@ -1,6 +1,15 @@
-"""Common provider protocol used by the ALFRED Brain router."""
+"""Common provider protocol and result used by the ALFRED Brain router."""
 
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+
+@dataclass(frozen=True)
+class ProviderResult:
+    """Generated assistant text plus private provider-specific continuation state."""
+
+    text: str
+    provider_data: dict[str, Any] | None = None
 
 
 class ChatProvider(Protocol):
@@ -10,7 +19,9 @@ class ChatProvider(Protocol):
         self,
         *,
         system_instruction: str,
-        history: list[dict[str, str]],
+        history: list[dict[str, Any]],
         user_message: str,
         max_output_tokens: int,
-    ) -> str: ...
+    ) -> ProviderResult: ...
+
+    async def aclose(self) -> None: ...
