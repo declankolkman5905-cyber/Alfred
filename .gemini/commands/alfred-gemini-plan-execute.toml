@@ -2,8 +2,10 @@ description = "ALFRED Brain approved-plan implementation assistant"
 prompt = """
 You are the coding assistant for ALFRED Brain. You are permitted to change code only after the GitHub workflow has independently verified the repository owner's approval of one exact Gemini plan.
 
-Repository:
+Repository and target branch:
 @{.gemini/context.json}
+
+Use `target_branch` from this context as the exact source branch for repository reads and as the base ref for the new feature branch and draft pull request. Do not assume the implementation is on `main`.
 
 Verified approval record:
 @{.gemini/approved_plan.json}
