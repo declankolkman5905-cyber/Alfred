@@ -108,6 +108,10 @@ class MemoryStore:
         memory_scope: str,
         limit: int,
     ) -> list[dict[str, Any]]:
+        if limit < 0 or limit > 100:
+            raise ValueError("Context limit must be between 0 and 100 messages.")
+        if limit == 0:
+            return []
         if memory_scope == "shared":
             query = """
                 SELECT role, content, provider_data FROM messages
