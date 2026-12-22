@@ -114,8 +114,8 @@ final class Settings: ObservableObject {
     /// Arrival brief: opt-in, off by default. The home point stays on this phone (never sent to the model or logged).
     @Published var arrivalBriefOn: Bool { didSet { Self.d.set(arrivalBriefOn, forKey: "arrivalBriefOn") } }
     @Published var hasHomeLocation: Bool { didSet { Self.d.set(hasHomeLocation, forKey: "hasHomeLocation") } }
-    @Published var homeLat: Double { didSet { Self.saveHome(homeLat, homeLon) } }
-    @Published var homeLon: Double { didSet { Self.saveHome(homeLat, homeLon) } }
+    @Published private(set) var homeLat: Double
+    @Published private(set) var homeLon: Double
     @Published var briefingMinute: Int { didSet { Self.d.set(briefingMinute, forKey: "briefingMinute") } }
     @Published var language: String { didSet { Self.d.set(language, forKey: "language") } }
     @Published var helpers: [Helper] { didSet { Self.d.set(try? JSONEncoder().encode(helpers), forKey: "helpers") } }
@@ -162,10 +162,19 @@ final class Settings: ObservableObject {
         if let data = d.data(forKey: "helpers"), let h = try? JSONDecoder().decode([Helper].self, from: data) { helpers = h } else { helpers = [] }
     }
 
+    /// Home becomes this point only once it is saved; otherwise the old one stays. False when it could not be.
+    func setHome(_ lat: Double, _ lon: Double, save: (Double, Double) -> Bool = Settings.saveHome) -> Bool {
+        guard save(lat, lon) else { return false }
+        (homeLat, homeLon, hasHomeLocation) = (lat, lon, true)
+        return true
+    }
+
     /// One item for the pair, never restored to another device; readable while locked, for the arrival brief.
-    private static func saveHome(_ lat: Double, _ lon: Double) {
-        guard Keychain.set("home", "\(lat),\(lon)", accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) else { return }
+    @discardableResult
+    static func saveHome(_ lat: Double, _ lon: Double) -> Bool {
+        guard Keychain.set("home", "\(lat),\(lon)", accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) else { return false }
         d.removeObject(forKey: "homeLat"); d.removeObject(forKey: "homeLon")
+        return true
     }
     private static func homePoint(_ s: String) -> (lat: Double, lon: Double)? {
         let p = s.split(separator: ",").compactMap { Double($0) }
@@ -217,13 +226,13 @@ enum Keychain {
         defer { NotificationCenter.default.post(name: changed, object: nil) }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
                                    kSecAttrAccount as String: account]
-        SecItemDelete(base as CFDictionary)
         let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !v.isEmpty else { return true }
-        var add = base
-        add[kSecValueData as String] = Data(v.utf8)
-        add[kSecAttrAccessible as String] = accessible
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        guard !v.isEmpty else { SecItemDelete(base as CFDictionary); return true }
+        let new: [String: Any] = [kSecValueData as String: Data(v.utf8), kSecAttrAccessible as String: accessible]
+        // Written over in place, so a write that fails leaves the old value.
+        let status = SecItemUpdate(base as CFDictionary, new as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        return SecItemAdd(base.merging(new) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 }
 

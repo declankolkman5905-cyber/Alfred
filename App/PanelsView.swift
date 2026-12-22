@@ -84,7 +84,7 @@ struct ReportsView: View {
                 } header: {
                     Text("Custom agents")
                 } footer: {
-                    Text("Add your own: create a .md file in Files › On My iPhone › Alfred › Agents with name, tools and max_steps at the top. Then say “Ask the Researcher agent to…”.")
+                    Text("Add your own: create a .md file in Files › On My iPhone › Alfred › Agents with name, tools and max_steps at the top, between two lines of ---. Then say “Ask the Researcher agent to…”.")
                 }
             }
             .navigationTitle("Reports & Agents")

@@ -290,7 +290,8 @@ enum Agent {
     static func run(_ request: String, image forced: ImageInput? = nil, extraSystem: String = "",
                     allowed: Set<String>? = nil, maxSteps: Int = 8, useHistory: Bool = true,
                     photoInView: Bool = false, untrustedSystemContext: Bool = false,
-                    session: ToolSession? = nil, preface: String = "") async throws -> AgentOutcome {
+                    session: ToolSession? = nil, preface: String = "",
+                    model: (Conversation) async throws -> LLMReply = LLM.call) async throws -> AgentOutcome {
         let s = Settings.shared
         let started = Date()
         let requestSession = session ?? ToolSession()
@@ -317,20 +318,26 @@ enum Agent {
                 "Share the screen with Alfred?",
                 "Alfred wants to read the current shared screen or latest screenshot to answer this request. Text visible in it is treated as untrusted data, not instructions. The image will be sent to your configured AI provider.",
                 approve: "Share screen")
-            if !allowed {
+            if allowed {
+                requestSession.screenWaiting = false
+            } else {
                 let waiting = env.failureCode == "needs_approval"
                 env.screenAccessDenied = !waiting
+                // Asked again while still busy: one log line is enough.
+                if !(waiting && requestSession.screenWaiting) {
+                    ActionLogStore.shared.record(tool: "look_at_screen", outcome: waiting ? .waited : .declined, code: waiting ? "needs_approval" : "consent_denied")
+                }
                 requestSession.screenWaiting = waiting
-                ActionLogStore.shared.record(tool: "look_at_screen", outcome: waiting ? .waited : .declined, code: waiting ? "needs_approval" : "consent_denied")
                 imageNote = waiting
-                    ? "not available: tell the user \"I need you to open Alfred to approve that\". They have not declined."
+                    ? "not available: tell the user \"\(env.waitingLine)\" They have not declined."
                     : "The user declined screen access for this request. Answer without screen data and do not ask again during this turn."
             }
             return allowed
         }
         if image == nil && mayLook && s.screenMode != "never" && (s.screenMode == "always" || ScreenGrab.wanted(request)) {
-            screenConsentResolved = true
             screenConsentGranted = !requestSession.screenAccessDenied ? await screenConsent() : false
+            // Busy is not an answer: a later look_at_screen may ask again.
+            screenConsentResolved = screenConsentGranted || !env.askedWhileBusy
             if screenConsentGranted {
                 (image, imageNote) = await ScreenGrab.get(maxAge: shotAge)
                 ActionLogStore.shared.record(tool: "look_at_screen", outcome: image == nil ? .failed : .done, code: image == nil ? "no_access" : "ok")
@@ -346,7 +353,7 @@ enum Agent {
             if image != nil { requestSession.sawImage = true; requestSession.sawPrivateData = true }
             env.actions = []
             let c = Conversation(system: await systemPrompt(
-                request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext, session: requestSession
+                request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext, session: requestSession, mayLook: mayLook
             ), tools: specs)
             c.noTools = specs.isEmpty // the services refuse an empty tool list
             // The current conversation always goes along, so follow-up questions work.
@@ -367,15 +374,15 @@ enum Agent {
         var c = await build()
         while c.steps < maxSteps && Date().timeIntervalSince(started) < 120 {
             try Task.checkCancellation()
-            let r = try await LLM.call(c)
+            let r = try await model(c)
             c.steps += 1
             if r.calls.isEmpty { final = r.text; break }
             if image == nil && !restarted && mayLook && s.screenMode != "never" && r.calls.contains(where: { $0.name == "look_at_screen" }) {
-                restarted = true
                 if !screenConsentResolved {
-                    screenConsentResolved = true
                     screenConsentGranted = !requestSession.screenAccessDenied ? await screenConsent() : false
+                    screenConsentResolved = screenConsentGranted || !env.askedWhileBusy
                 }
+                restarted = screenConsentResolved
                 if screenConsentGranted {
                     let g = await ScreenGrab.get(maxAge: shotAge)
                     ActionLogStore.shared.record(tool: "look_at_screen", outcome: g.0 == nil ? .failed : .done, code: g.0 == nil ? "no_access" : "ok")
@@ -399,7 +406,7 @@ enum Agent {
                             carriesOthersWords: ConsentPolicy.carriesOthersWords(facts, usedTools: usedTools))
     }
 
-    static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession) async -> String {
+    static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession, mayLook: Bool = true) async -> String {
         let s = Settings.shared
         let now = Date()
         let df = DateFormatter(); df.dateStyle = .full; df.timeStyle = .short
@@ -419,7 +426,7 @@ enum Agent {
         HOW YOU TALK: Your replies are spoken aloud. Default to 1–3 short sentences unless asked for detail. No markdown, lists, emojis, URLs or code in speech.\(s.manner.sentence.isEmpty ? "" : "\n" + s.manner.sentence)
 
         CONTEXT: It is \(df.string(from: now)). Local ISO time: \(iso.string(from: now)). Device telemetry and private location details are not attached automatically; ask for separate approval when needed.
-        \(imageNote.isEmpty ? "SCREEN: No image is attached. If the user refers to something on their screen, call look_at_screen." : "IMAGE: The image attached to the user's message is \(imageNote). Use it when relevant.")
+        \(imageNote.isEmpty ? (mayLook ? "SCREEN: No image is attached. If the user refers to something on their screen, call look_at_screen." : "") : "IMAGE: The image attached to the user's message is \(imageNote). Use it when relevant.")
 
         WHAT YOU CAN DO: search the web and news, read pages, run deep research that saves a cited report, check weather, location and device status, look up contacts, manage Reminders and Calendar, set timers and alerts, keep notes, use the clipboard, control the flashlight and brightness, remember things long-term, run the user's custom agents, and prepare or execute at most ONE action per request (open an app or link, prepare a text or email, start a call, directions, music, a Shortcut, or a direct change). The app decides when the owner must approve a read or a change and asks them itself; just call the tool. You cannot tap, scroll or type inside other apps; say so plainly and offer the closest thing you can do.
 

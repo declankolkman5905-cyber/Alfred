@@ -95,8 +95,14 @@ final class ScreenWordsTests: XCTestCase {
     }
 
     func testAnAgentWithoutAToolsLineOrWithAllKeepsEveryTool() {
-        for header in ["name: A\nmax_steps: 3", "tools: all", "tools: web_search, All", "tools:\n- all"] {
+        for header in ["name: A\nmax_steps: 3", "tools: all", "tools: All", "tools:\n- all"] {
             XCTAssertNil(ActionGate.agentTools(header), header)
+        }
+    }
+
+    func testAllAmongOtherEntriesIsNotEveryTool() {
+        for header in ["tools: web_search, All", "tools: all, except forget", "tools:\n- all\n- web_search"] {
+            XCTAssertNotNil(ActionGate.agentTools(header), header)
         }
     }
 

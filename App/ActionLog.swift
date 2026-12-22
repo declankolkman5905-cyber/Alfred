@@ -70,6 +70,9 @@ enum ActionLog {
         "stopped": "You stopped it.",
         "open_failed": "The phone didn't open it.",
         "paid_call": "A paid call to the cloud.",
+        "pilot_open": "The pilot was already open.",
+        "board_not_read": "I couldn't read a chessboard.",
+        "agent_unreadable": "I couldn't read that agent file.",
         unknown: "No reason noted."
     ]
 
