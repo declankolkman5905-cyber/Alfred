@@ -126,4 +126,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app.tests
+        GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Jarvis

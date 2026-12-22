@@ -158,7 +158,7 @@ struct ShareTile: View {
     }
 
     @ViewBuilder private func tile(_ state: ShareState) -> some View {
-        let label = Label(caption(state), systemImage: state.isLive ? "rectangle.inset.filled.badge.record" : "rectangle.badge.record")
+        let label = Label(caption(state), systemImage: state.isLive ? "rectangle.inset.filled.badge.record" : "rectangle.dashed.badge.record")
             .labelStyle(VerticalLabelStyle())
         Group {
             if state.isImpossible {
