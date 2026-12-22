@@ -56,7 +56,8 @@ Example request:
       "conversation_id": "session-001",
       "message": "Please review this plan carefully.",
       "memory_scope": "app",
-      "provider": "auto"
+      "provider": "auto",
+      "persona": { "sarcasm": 4, "chaos": 3 }
     }
 
 Fields:
@@ -68,6 +69,8 @@ Fields:
 | `message` | string | User message, 1–20,000 characters. |
 | `memory_scope` | `app` or `shared` | Defaults to `app`. Shared visibility requires explicit opt-in by writer and reader. |
 | `provider` | `auto`, `local`, `gemini`, `claude`, or `collaborative` | Optional trusted-client override. Omit or use `auto` for automatic routing. |
+| `persona.sarcasm` | integer 0–5 | User-selected sarcasm level; defaults to 3. |
+| `persona.chaos` | integer 0–5 | User-selected eccentricity/chaos level; defaults to 2. |
 
 With `DEFAULT_PROVIDER=auto`, routine prompts route to local Ollama. Coding, research, and
 multi-step tasks route to Gemini only when Gemini is enabled, configured, and under its monthly
@@ -94,6 +97,20 @@ Example response:
 The `client_app` field is derived from the bearer key. The `provider`, `model`, and
 `route_reason` fields identify the actual route. Provider-specific continuation metadata is
 stored internally and is never included in this response.
+
+
+## Butler persona settings
+
+The optional `persona` object on each chat request controls presentation only:
+
+- `sarcasm`: integer from 0 (none) to 5 (maximum theatrical sarcasm); defaults to 3.
+- `chaos`: integer from 0 (composed) to 5 (full surreal-but-coherent butler energy); defaults to 2.
+
+The desktop client should save these preferences in its user settings and include them in every
+`POST /v1/chat` request. Preferences are per client/user experience, not global server settings.
+Changing them never changes provider selection, permissions, tool access, or safety policy.
+ALFRED drops sarcasm and chaos for sensitive or serious topics and keeps the response accurate
+and useful even at maximum levels. Values outside 0–5 are rejected with HTTP 422.
 
 ## Service status
 
