@@ -531,6 +531,7 @@ final class Assistant: ObservableObject {
             settings.alwaysListen = false
             return "Going quiet. Tap the core, or say Talk to \(settings.name) to Siri, when you need me."
         }
+        if let line = settings.personalityCommand(t) { return line }
         if ["start listening", "wake up", "always listen"].contains(t) {
             settings.alwaysListen = true
             voice.start()

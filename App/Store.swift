@@ -61,10 +61,10 @@ struct Helper: Codable, Identifiable, Hashable {
     var about: String
 }
 
-/// Alfred's manner: one optional style sentence for the butler prompt. The stored value is only
-/// a key; the sentences live here, and anything unknown falls back to Formal (adds nothing).
+/// Alfred's manner: a ready-made position of the personality sliders (see Personality.swift), or the owner's own mix.
+/// The stored value is only a key; anything unknown falls back to Formal.
 enum Manner: String, CaseIterable, Identifiable {
-    case formal, dry, warm
+    case formal, dry, warm, mix
     static let key = "manner"
     var id: String { rawValue }
     var label: String {
@@ -72,13 +72,22 @@ enum Manner: String, CaseIterable, Identifiable {
         case .formal: return "Formal"
         case .dry: return "Dry wit"
         case .warm: return "Warm"
+        case .mix: return "My own mix"
+        }
+    }
+    var position: Personality? {
+        switch self {
+        case .formal: return Personality(0, 0, 0)
+        case .dry: return Personality(3, 1, 0)
+        case .warm: return Personality(0, 1, 0)
+        case .mix: return nil
         }
     }
     var sentence: String {
         switch self {
-        case .formal: return ""
-        case .dry: return "Allow yourself a dry, understated British wit, never at the master's expense."
+        case .dry: return "Keep the wit dry and British, never at the master's expense."
         case .warm: return "Be warm and gently encouraging."
+        case .formal, .mix: return ""
         }
     }
     /// Unknown, empty or malformed stored values give Formal.
@@ -103,6 +112,7 @@ final class Settings: ObservableObject {
     @Published var baseURL: String { didSet { Self.d.set(baseURL, forKey: "baseURL") } }
     @Published var personality: String { didSet { Self.d.set(personality, forKey: "personality") } }
     @Published var mannerRaw: String { didSet { Self.d.set(mannerRaw, forKey: Manner.key) } }
+    @Published var levels: Personality { didSet { Self.d.set(levels.stored, forKey: Personality.key) } }
     @Published var voiceID: String { didSet { Self.d.set(voiceID, forKey: "voiceID") } }
     @Published var speechRate: Double { didSet { Self.d.set(speechRate, forKey: "speechRate") } }
     /// "system", "personal", or a CloudProvider raw value (openai, gemini, elevenlabs, bland).
@@ -147,7 +157,9 @@ final class Settings: ObservableObject {
         freeOnly = Self.freeOnlyNow
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."
-        mannerRaw = Manner.from(d.string(forKey: Manner.key)).rawValue
+        let oldManner = d.string(forKey: Manner.key)
+        levels = Personality.load(d.object(forKey: Personality.key), manner: oldManner)
+        mannerRaw = oldManner.map { Manner.from($0).rawValue } ?? Manner.mix.rawValue
         voiceID = d.string(forKey: "voiceID") ?? ""
         speechRate = d.object(forKey: "speechRate") as? Double ?? 0.52
         voiceEngine = d.string(forKey: "voiceEngine") ?? "system"
