@@ -21,7 +21,7 @@ async def test_ollama_sends_system_history_and_current_message():
     )
     provider = OllamaProvider(
         base_url="http://ollama.test",
-        model="qwen2.5:3b",
+        model="qwen3:0.6b",
         client=client,
     )
 
@@ -34,7 +34,7 @@ async def test_ollama_sends_system_history_and_current_message():
 
     assert result.text == "Hello from local ALFRED"
     assert captured["url"].endswith("/api/chat")
-    assert captured["payload"]["model"] == "qwen2.5:3b"
+    assert captured["payload"]["model"] == "qwen3:0.6b"
     assert captured["payload"]["stream"] is False
     assert captured["payload"]["options"]["num_predict"] == 300
     assert captured["payload"]["messages"] == [
@@ -55,7 +55,7 @@ async def test_ollama_rejects_empty_response():
     )
     provider = OllamaProvider(
         base_url="http://ollama.test",
-        model="qwen2.5:3b",
+        model="qwen3:0.6b",
         client=client,
     )
 
@@ -76,14 +76,14 @@ async def test_ollama_readiness_requires_configured_model_to_be_installed():
         transport=httpx.MockTransport(
             lambda request: httpx.Response(
                 200,
-                json={"models": [{"name": "qwen2.5:3b"}, {"name": "llama3:8b"}]},
+                json={"models": [{"name": "qwen3:0.6b"}, {"name": "llama3:8b"}]},
             )
         ),
         base_url="http://ollama.test",
     )
     provider = OllamaProvider(
         base_url="http://ollama.test",
-        model="qwen2.5:3b",
+        model="qwen3:0.6b",
         client=client,
     )
 
@@ -104,7 +104,7 @@ async def test_ollama_readiness_is_false_when_model_is_missing():
     )
     provider = OllamaProvider(
         base_url="http://ollama.test",
-        model="qwen2.5:3b",
+        model="qwen3:0.6b",
         client=client,
     )
 
@@ -122,7 +122,7 @@ async def test_ollama_readiness_is_false_when_service_is_unavailable():
     )
     provider = OllamaProvider(
         base_url="http://ollama.test",
-        model="qwen2.5:3b",
+        model="qwen3:0.6b",
         client=client,
     )
 
