@@ -316,7 +316,7 @@ extension ActionGate {
         ], said)
     }
 
-    /// The `tools:` entry of an agent file's header. nil (no entry, or "all") is every tool; an entry that
+    /// The `tools:` entry of an agent file's header. nil (no entry, or "all" alone) is every tool; an entry that
     /// names nothing is none. Reads "a, b", "[a, b]" and "- a" lines below the key.
     static func agentTools(_ header: String) -> Set<String>? {
         var found: [String]? = nil, listing = false
@@ -331,6 +331,6 @@ extension ActionGate {
         }
         guard let found else { return nil }
         let names = Set(found.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t[]\"'")).lowercased() }.filter { !$0.isEmpty })
-        return names.contains("all") ? nil : names
+        return names == ["all"] ? nil : names
     }
 }

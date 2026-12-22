@@ -745,7 +745,9 @@ enum Tools {
             let nm = s(a, "name"), low = nm.lowercased()
             let ok = settings.helpers.contains { $0.name.lowercased() == low } || ActionGate.askedToRun(nm, in: env.userText)
             return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs",
-                              preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", "For safety I only run shortcuts listed as helpers, or ones you ask for by name, as in 'run \(nm)'.")
+                              preview: "Shortcut: \(nm)\nInput: \(s(a, "input"))") : env.fail("shortcut_not_listed", nm.count > 2
+                                  ? "For safety I only run shortcuts listed as helpers, or ones you ask for by name, as in 'run \(nm)'."
+                                  : "For safety a shortcut with so short a name has to be added as a helper in Settings.")
         case "copy_to_clipboard":
             let t = s(a, "text")
             guard await askAction(env, "Copy this to the clipboard?", t, approve: "Copy text", action: "copy text to clipboard") else {
@@ -825,7 +827,7 @@ enum Research {
 // MARK: - Custom agents: Markdown files in Files › Jarvis › Agents
 enum CustomAgents {
     struct Def { let name: String; let tools: Set<String>?; let maxSteps: Int; let instructions: String; var unreadable = false }
-    static let headerHelp = "Put --- above and below its header, with only name, tools and max_steps between."
+    static let headerHelp = "Save it as UTF-8 text, put --- above and below its header, and keep only name, tools and max_steps between."
     static var folder: URL { Files.dir("Agents") }
 
     static let researcher = """
@@ -856,7 +858,7 @@ enum CustomAgents {
     /// so a slip in typing never widens what an agent may do.
     static func parse(_ text: String, fallback: String) -> Def {
         // Another kind of line ending, or anything invisible before the first ---, must not hide the header.
-        let text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        let text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.controlCharacters))
         let raw = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         let lines = raw.map { $0.trimmingCharacters(in: .whitespaces) }
         func pair(_ line: String) -> (key: String, value: String)? {
@@ -866,19 +868,23 @@ enum CustomAgents {
         var name = fallback, tools: Set<String>? = nil, steps = 8, body = text
         // Dashes of any kind, as the keyboard may turn -- into one long one; or header keys with no opening line.
         let opens = lines[0].hasPrefix("---") || (!lines[0].isEmpty && lines[0].allSatisfy { "-—–".contains($0) })
-        var readable = true
+        // NULs are UTF-16 without its marker, which also passes as UTF-8.
+        var readable = !text.contains("\0")
         if opens || ["name", "tools", "tool", "max_steps"].contains(pair(lines[0])?.key ?? "") {
             let end = lines.indices.dropFirst().first { lines[$0] == "---" }
-            readable = lines[0] == "---" && end != nil
+            readable = readable && lines[0] == "---" && end != nil
             let header = (opens ? 1 : 0)..<(end ?? lines.count)
-            var listing = false
+            var listing = false, listed = false
             for line in lines[header] where !line.isEmpty && !line.hasPrefix("#") {
                 if listing && line.hasPrefix("-") { continue }
                 listing = false
                 let entry = pair(line)
                 switch entry?.key {
                 case "name": if name == fallback, let v = entry?.value, !v.isEmpty { name = v }
-                case "tools": listing = entry?.value.isEmpty == true
+                case "tools": // a second one is a contradiction
+                    if listed { readable = false }
+                    listed = true
+                    listing = entry?.value.isEmpty == true
                 case "max_steps": steps = Int(entry?.value ?? "") ?? 8
                 default: readable = false
                 }
@@ -886,18 +892,30 @@ enum CustomAgents {
             if readable, let end {
                 tools = ActionGate.agentTools(lines[header].joined(separator: "\n"))
                 body = raw[(end + 1)...].joined(separator: "\n")
+                if tools?.contains("all") == true { readable = false } // "all" among other words
             }
+        } else if lines.filter({ !$0.isEmpty }).prefix(10).contains(where: {
+            $0.range(of: "^[^\\p{L}\\p{N}]*tools?[^\\p{L}\\p{N}:=]*[:=]", options: [.regularExpression, .caseInsensitive]) != nil
+        }) {
+            readable = false // a tools line under a title or a fence was still meant to limit the agent
         }
-        guard readable else {
-            return Def(name: name, tools: [], maxSteps: 1, instructions: "I couldn't read this agent file's header, master. \(headerHelp)", unreadable: true)
-        }
+        guard readable else { return unread(name) }
         return Def(name: name, tools: tools, maxSteps: min(max(steps, 1), 20), instructions: body.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func unread(_ name: String) -> Def {
+        Def(name: name, tools: [], maxSteps: 1, instructions: "I couldn't read this agent file, master. \(headerHelp)", unreadable: true)
     }
 
     static func all() -> [Def] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension.lowercased() == "md" }
-            .map { parse(Files.text($0), fallback: $0.deletingPathExtension().lastPathComponent) }
+            .map { url in
+                let file = url.deletingPathExtension().lastPathComponent
+                // A failed read is not an empty file, which would keep every tool.
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return unread(file) }
+                return parse(text, fallback: file)
+            }
     }
 
     /// Reads the named definition only after the owner approves access to the Agents folder.

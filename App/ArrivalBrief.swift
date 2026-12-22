@@ -102,9 +102,14 @@ final class ArrivalBriefManager: ObservableObject {
             status = "I cannot place you closely enough, master. Please step outside and try again."
             return status
         }
-        settings.homeLat = fix.coordinate.latitude
-        settings.homeLon = fix.coordinate.longitude
-        settings.hasHomeLocation = true
+        return keepHome(fix.coordinate.latitude, fix.coordinate.longitude)
+    }
+
+    func keepHome(_ lat: Double, _ lon: Double, save: (Double, Double) -> Bool = Settings.saveHome) -> String {
+        guard settings.setHome(lat, lon, save: save) else {
+            status = "I could not save your home, master. Please unlock your phone and try again."
+            return status
+        }
         status = "Home is set, master."
         if settings.arrivalBriefOn { arm(userInitiated: true) }
         return status

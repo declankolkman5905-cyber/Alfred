@@ -7,7 +7,15 @@ final class GapTests: XCTestCase {
         for text in ["---\nname: A\ntools: web_search\nDo it.", "---\nname: A\ntool: web_search\n---\nDo it.",
                      "---\nname: A\ntools = web_search\n---\nDo it.", "---\nname: A\ntools: web_search\n- send_message\n---\nDo it.",
                      "---\ntools: web_search\nDo it.\n---\nMore.", "—-\ntools: web_search\n—-\nDo it.",
-                     "name: A\ntools: web_search\n---\nDo it.", "--- \ntool: web_search"] {
+                     "name: A\ntools: web_search\n---\nDo it.", "--- \ntool: web_search",
+                     // A header that does not start the file, or isn't written with dashes and colons.
+                     "# My agent\n---\ntools: web_search\n---\nDo.", "My agent\n---\nname: A\ntools: web_search\n---\nDo.",
+                     "description: helps\ntools: web_search\n---\nDo.", "tools = web_search\n---\nDo.", "```yaml\ntools: web_search\n```\nDo.",
+                     "+++\ntool = \"web_search\"\n+++\nDo.", "***\n**Tools:** web_search\n***\nDo.",
+                     // Entries that contradict each other.
+                     "---\ntools: web_search\ntools: all\n---\nDo.", "---\ntools: all, except forget\n---\nDo.", "---\ntools: web_search, all\n---\nDo.",
+                     // UTF-16 without its marker.
+                     "---\ntools: web_search\n---\nDo.".map { "\($0)\0" }.joined()] {
             let def = CustomAgents.parse(text, fallback: "F")
             XCTAssertEqual(def.tools, [], text)
             XCTAssertTrue(def.instructions.contains("couldn't read"), text)
@@ -28,6 +36,35 @@ final class GapTests: XCTestCase {
         for text in [CustomAgents.researcher, CustomAgents.planner] {
             XCTAssertNotNil(CustomAgents.parse(text, fallback: "F").tools, text)
         }
+    }
+
+    func testAnInvisibleCharacterDoesNotHideAnAgentHeader() {
+        for mark in ["\0", "\u{AD}", "\u{200C}", "\u{200E}", "\u{2060}"] {
+            XCTAssertEqual(CustomAgents.parse("\(mark)---\ntools: web_search\n---\nDo.", fallback: "F").tools, ["web_search"], mark.debugDescription)
+        }
+        XCTAssertNil(CustomAgents.parse("Tools are there to be used.\nDo it.", fallback: "F").tools)
+    }
+
+    func testAnAgentFileThatIsNotUTF8AllowsNothing() throws {
+        let file = CustomAgents.folder.appendingPathComponent("GapTestEncoding.md")
+        defer { try? FileManager.default.removeItem(at: file) }
+        for encoding in [String.Encoding.utf16, .windowsCP1252] {
+            try "---\nname: Narrow\ntools: web_search\n---\nCaf\u{E9} finder.".write(to: file, atomically: true, encoding: encoding)
+            let def = CustomAgents.definition("GapTestEncoding")
+            XCTAssertEqual(def?.tools, [], "\(encoding)")
+            XCTAssertEqual(def?.unreadable, true, "\(encoding)")
+        }
+    }
+
+    @MainActor func testAHomeThatCannotBeSavedIsNotCalledSet() {
+        let s = Settings.shared, was = (s.homeLat, s.homeLon, s.hasHomeLocation), status = ArrivalBriefManager.shared.status
+        defer { s.hasHomeLocation = was.2; ArrivalBriefManager.shared.status = status }
+        s.hasHomeLocation = false
+        let out = ArrivalBriefManager.shared.keepHome(1, 2, save: { _, _ in false })
+        XCTAssertTrue(out.contains("could not save"), out)
+        XCTAssertFalse(s.hasHomeLocation)
+        XCTAssertEqual(s.homeLat, was.0)
+        XCTAssertEqual(s.homeLon, was.1)
     }
 
     @MainActor func testTheOwnerIsToldAnAgentFileCouldNotBeRead() async throws {
@@ -118,5 +155,7 @@ final class GapTests: XCTestCase {
     func testAnUnnamedShortcutSaysWhatIsNeeded() async {
         let out = await Tools.run("run_shortcut", ["name": "Gap Test Shortcut"], env: ToolEnv(userText: "hello"))
         XCTAssertTrue(out.contains("as in 'run Gap Test Shortcut'"), out)
+        let short = await Tools.run("run_shortcut", ["name": "TV"], env: ToolEnv(userText: "run TV"))
+        XCTAssertTrue(short.contains("added as a helper in Settings"), short)
     }
 }
