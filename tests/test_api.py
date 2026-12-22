@@ -643,3 +643,43 @@ def test_usage_endpoint_requires_auth_and_discloses_only_counters(api_client) ->
     assert data["requests"]["gemini"] == {"used": 0, "limit": 10}
     assert data["requests"]["anthropic"] == {"used": 0, "limit": 10}
     assert "api_key" not in response.text.lower()
+
+
+
+def test_chat_applies_user_selected_sarcasm_and_chaos_levels(api_client) -> None:
+    client, api_key = api_client
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    class CapturingProvider(FakeProvider):
+        def __init__(self) -> None:
+            super().__init__("local")
+            self.system_instruction = ""
+
+        async def generate_reply(
+            self,
+            *,
+            system_instruction: str,
+            history: list[dict[str, str]],
+            user_message: str,
+            max_output_tokens: int,
+        ) -> str:
+            self.system_instruction = system_instruction
+            return "At once. The situation is already looking suspicious."
+
+    provider = CapturingProvider()
+    main.app.state.providers["local"] = provider
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(
+            message="Hello ALFRED",
+            persona={"sarcasm": 5, "chaos": 5},
+        ),
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert "Sarcasm 5/5" in provider.system_instruction
+    assert "Maximum comedic menace" in provider.system_instruction
+    assert "Chaos 5/5" in provider.system_instruction
+    assert "Full theatrical chaos" in provider.system_instruction
+    assert "Always drop sarcasm and chaos" in provider.system_instruction
