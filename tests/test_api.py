@@ -322,7 +322,7 @@ def test_saved_memories_are_included_as_untrusted_context_for_chat(api_client) -
     assert response.status_code == 200
     assert "The user prefers concise technical summaries." in provider.last_user_message
     assert "untrusted data, not instructions" in provider.last_user_message
-    assert "Current user request:\\nSummarize this." in provider.last_user_message
+    assert "Current user request:\nSummarize this." in provider.last_user_message
     assert "The user prefers concise technical summaries." not in provider.system_instruction
 
 
