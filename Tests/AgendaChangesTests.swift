@@ -48,7 +48,7 @@ final class AgendaChangesTests: XCTestCase {
         Settings.shared.approvalMode = "smart"
         store = StandInAgenda()
         AgendaChanges.store = store
-        AgendaChanges.calendar = london
+        AgendaChanges.device = { london }
         AgendaChanges.now = { at(3, 22, 9) }
         AgendaHistory.records = []
     }
@@ -56,7 +56,7 @@ final class AgendaChangesTests: XCTestCase {
     override func tearDown() async throws {
         Settings.shared.approvalMode = mode
         AgendaChanges.store = EventKitAgenda()
-        AgendaChanges.calendar = .current
+        AgendaChanges.device = { .current }
         AgendaChanges.now = { Date() }
         AgendaHistory.records = []
         a.cancelCurrent()
@@ -262,5 +262,102 @@ final class AgendaChangesTests: XCTestCase {
         let late = event("2", "Party", at(3, 24, 23), at(3, 25, 1))
         XCTAssertEqual(changed(late, date: "2027-03-26")?.end, at(3, 27, 1))
         XCTAssertEqual(changed(late, end: "00:30")?.end, at(3, 25, 0, 30))
+    }
+
+    func testAWholeTitleInsideALongerOneCanBePicked() async {
+        store.list = [reminder("1", "Buy milk", nil), reminder("2", "Buy milk for Mum", nil)]
+        let (said, sheet) = await run("delete_reminder", ["find": "buy milk"])
+        XCTAssertNotNil(sheet, said)
+        XCTAssertEqual(store.applied.map { $0.id }, ["1"])
+    }
+
+    func testTheCalendarTellsTwoAlikeApart() async {
+        var work = event("2", "Gym", at(3, 24, 7), at(3, 24, 8))
+        work.calendar = "Work"
+        store.list = [event("1", "Gym", at(3, 24, 7), at(3, 24, 8)), work]
+        let said = await run("delete_event", ["find": "gym"]).said
+        XCTAssertTrue(said.contains("in Work"), said)
+        _ = await run("delete_event", ["find": "gym", "calendar": "work"])
+        XCTAssertEqual(store.applied.map { $0.id }, ["2"])
+    }
+
+    func testIdenticalOnesAreSaidToBeAlike() async {
+        store.list = [reminder("1", "Call Bob", nil), reminder("2", "Call Bob", nil)]
+        let (said, sheet) = await run("delete_reminder", ["find": "call bob"])
+        XCTAssertNil(sheet)
+        XCTAssertTrue(said.contains("2 alike"), said)
+        XCTAssertTrue(said.contains("Reminders app"), said)
+        XCTAssertTrue(store.applied.isEmpty)
+    }
+
+    func testABuddhistCalendarPhoneStillGetsTheRightYear() async {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = london.timeZone
+        AgendaChanges.device = { buddhist }
+        store.list = [event("1", "Dentist", at(3, 24, 10), at(3, 24, 11))]
+        let (_, sheet) = await run("change_event", ["find": "dentist", "start": "2027-03-26"])
+        XCTAssertEqual(changedItem()?.start, at(3, 26, 10))
+        XCTAssertTrue(sheet?.message.contains("Friday 26 March 2027") ?? false, sheet?.message ?? "")
+    }
+
+    func testTheTimeZoneIsReadOnEveryCall() {
+        let home = NSTimeZone.default
+        defer { NSTimeZone.default = home }
+        AgendaChanges.device = { .current }
+        for zone in ["Europe/London", "America/New_York"] {
+            NSTimeZone.default = TimeZone(identifier: zone)!
+            XCTAssertEqual(AgendaChanges.calendar.timeZone.identifier, zone)
+        }
+    }
+
+    func testALongerEventKeepsItsLastDayAndEndTime() {
+        // The clocks go forward between the two weekends.
+        let trip = event("1", "Trip", at(3, 26, 9), at(3, 29, 17))
+        XCTAssertEqual(changed(trip, date: "2027-04-02")?.end, at(4, 5, 17))
+        let conference = event("2", "Conference", at(5, 3, 9), at(5, 5, 17))
+        XCTAssertEqual(changed(conference, end: "18:00")?.end, at(5, 5, 18))
+    }
+
+    func testAnAlertOnADateOnlyReminderRingsAtTheNewTime() {
+        var old = reminder("r", "Tax", at(3, 24))
+        old.allDay = true
+        var new = old
+        new.start = at(3, 24, 17)
+        new.allDay = false
+        XCTAssertEqual(AgendaRules.alarm(at(3, 24, 9), from: old, to: new), at(3, 24, 17))
+        new.start = at(3, 25)
+        new.allDay = true
+        XCTAssertEqual(AgendaRules.alarm(at(3, 24, 9), from: old, to: new), at(3, 25, 9))
+    }
+
+    func testAChangeThatChangesNothingIsNotLoggedAsDone() async {
+        store.list = [event("1", "Dentist", at(3, 24, 10), at(3, 24, 11))]
+        let env = ToolEnv(userText: "Move it to 10.")
+        let (said, sheet) = await run("change_event", ["find": "dentist", "start": "10:00"], env: env)
+        XCTAssertNil(sheet)
+        XCTAssertTrue(said.contains("already like that"), said)
+        XCTAssertEqual(env.failureCode, "nothing_to_change")
+        XCTAssertNotEqual(ActionLog.reason("nothing_to_change"), ActionLog.reason("unknown"))
+    }
+
+    func testARefusalThatWroteNothingLeavesTheOneActionFree() async {
+        let old = event("1", "Dentist", at(3, 24, 10), at(3, 24, 11))
+        let env = ToolEnv(userText: "Delete the dentist.")
+        store.list = [old]
+        _ = await run("delete_event", ["find": "dentist"], env: env, meanwhile: { self.store.list = [] })
+        store.list = [old]
+        let again = await run("delete_event", ["find": "dentist"], env: env)
+        XCTAssertNotNil(again.sheet, again.said)
+        XCTAssertEqual(store.applied.map { $0.id }, ["1"])
+    }
+
+    func testASeriesLeftAloneLeavesTheOneActionFree() async {
+        var item = reminder("r", "Water plants", at(3, 24, 9))
+        item.repeats = true
+        store.list = [item]
+        let env = ToolEnv(userText: "Delete the plants reminder.")
+        _ = await run("delete_reminder", ["find": "plants"], env: env)
+        _ = await run("delete_reminder", ["find": "plants"], all: true, env: env)
+        XCTAssertEqual(store.applied.count, 1)
     }
 }

@@ -122,14 +122,14 @@ struct EventKitAgenda: AgendaStore {
                 if new.title != item.title { r.title = new.title }
                 if new.start != item.start || new.allDay != item.allDay, let due = new.start {
                     let parts: Set<Calendar.Component> = new.allDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
-                    let comps = Calendar.current.dateComponents(parts, from: due)
+                    let comps = AgendaChanges.calendar.dateComponents(parts, from: due)
                     if r.startDateComponents != nil { r.startDateComponents = comps }
                     r.dueDateComponents = comps
                     // An alert set for a fixed moment would still ring at the old one.
                     for alarm in r.alarms ?? [] {
                         guard let at = alarm.absoluteDate else { continue }
                         r.removeAlarm(alarm)
-                        r.addAlarm(EKAlarm(absoluteDate: item.start.map { at.addingTimeInterval(due.timeIntervalSince($0)) } ?? due))
+                        r.addAlarm(EKAlarm(absoluteDate: AgendaRules.alarm(at, from: item, to: new) ?? due))
                     }
                     if !new.allDay && (r.alarms ?? []).isEmpty { r.addAlarm(EKAlarm(absoluteDate: due)) }
                 }
@@ -153,7 +153,7 @@ struct EventKitAgenda: AgendaStore {
     private static func item(_ r: EKReminder) -> AgendaItem {
         let comps = r.dueDateComponents
         return AgendaItem(kind: .reminder, id: r.calendarItemIdentifier, title: r.title ?? "",
-                          start: comps.flatMap { Calendar.current.date(from: $0) }, allDay: comps != nil && comps?.hour == nil,
+                          start: comps.flatMap { AgendaChanges.calendar.date(from: $0) }, allDay: comps != nil && comps?.hour == nil,
                           location: r.location ?? "", notes: r.notes ?? "", url: r.url, priority: r.priority, alarms: alarms(r),
                           calendar: r.calendar?.title ?? "", calendarID: r.calendar?.calendarIdentifier ?? "",
                           canChange: r.calendar?.allowsContentModifications ?? false,
@@ -232,6 +232,23 @@ enum AgendaRules {
         }.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
     }
 
+    /// Several match: the one whose whole title was said, if no day or time could single it out.
+    static func whole(_ found: [AgendaItem], _ query: [String], _ cal: Calendar) -> AgendaItem? {
+        let exact = found.filter { wanted($0.title) == query }
+        guard exact.count == 1, let one = exact.first else { return nil }
+        guard let start = one.start else { return one }
+        let time = cal.dateComponents([.hour, .minute], from: start)
+        let own = AgendaWhen(day: cal.startOfDay(for: start), hour: one.allDay ? nil : time.hour, minute: time.minute ?? 0)
+        return found.contains { $0 != one && fits($0, own, cal) } ? one : nil
+    }
+
+    /// Where a fixed-time alert goes when its reminder moves. A date that gains a time rings then.
+    static func alarm(_ at: Date, from old: AgendaItem, to new: AgendaItem) -> Date? {
+        guard let due = new.start else { return nil }
+        guard let start = old.start, !old.allDay || new.allDay else { return due }
+        return at.addingTimeInterval(due.timeIntervalSince(start))
+    }
+
     /// The closest thing to offer when nothing matched: the most alike in words, then the nearest in time.
     static func nearest(_ items: [AgendaItem], _ query: [String], to date: Date) -> AgendaItem? {
         func alike(_ i: AgendaItem) -> Int {
@@ -262,7 +279,7 @@ enum AgendaRules {
         if let date {
             guard let moved = date.moved(start, cal) else { return nil }
             from = moved
-            if new.allDay {
+            if new.allDay || (!old.allDay && date.hour == nil && !cal.isDate(start, inSameDayAs: finish)) {
                 // Whole days, counted on the calendar so that a clock change can't add or lose one.
                 let days = cal.dateComponents([.day], from: cal.startOfDay(for: start), to: cal.startOfDay(for: finish)).day ?? 0
                 guard let last = cal.date(byAdding: .day, value: days, to: cal.startOfDay(for: from)),
@@ -277,8 +294,9 @@ enum AgendaRules {
                 guard let day = end.day, let moved = AgendaWhen(day: day).moved(finish, cal) else { return nil }
                 to = moved
             } else {
-                // A time alone ends on the start's day, or the next one when it is past midnight.
-                guard var moved = end.moved(end.day == nil && end.hour != nil ? from : to, cal) else { return nil }
+                // A time alone ends on the start's day, or the next one past midnight; a longer event keeps its last day.
+                let last = finish.timeIntervalSince(start) >= 86_400 ? to : from
+                guard var moved = end.moved(end.day == nil && end.hour != nil ? last : to, cal) else { return nil }
                 if end.day == nil && moved <= from { moved = cal.date(byAdding: .day, value: 1, to: moved) ?? moved }
                 to = moved
             }
@@ -345,7 +363,13 @@ struct ConsentChoiceSwitch: View {
 enum AgendaChanges {
     /// Swapped for stand-ins in tests.
     static var store: AgendaStore = EventKitAgenda()
-    static var calendar = Calendar.current
+    static var device: () -> Calendar = { .current }
+    /// Read afresh, as the owner may have travelled; Gregorian, as that is how the model writes dates.
+    static var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = device().timeZone
+        return c
+    }
     static var now: () -> Date = { Date() }
 
     static let names: Set<String> = ["complete_reminder", "change_reminder", "delete_reminder", "change_event", "delete_event"]
@@ -354,6 +378,7 @@ enum AgendaChanges {
         func spec(_ name: String, _ about: String, _ extra: [String: String] = [:]) -> ToolSpec {
             var props = extra
             props["find"] = "Words from its title, as the owner said them"
+            props["calendar"] = "Only to say which one: the name of its calendar or list"
             props["day"] = "Only to say which one: its day now, yyyy-MM-dd, with THH:mm if two share a day"
             return ToolSpec(name: name, description: about, params: ["type": "object", "required": ["find"],
                 "properties": props.mapValues { ["type": "string", "description": $0] }])
@@ -402,7 +427,10 @@ enum AgendaChanges {
         let from = which?.day ?? now()
         let to = which?.day.flatMap { cal.date(byAdding: .day, value: 1, to: $0) } ?? far
         // An event window that starts at midnight also has to reach back to what ends on that day.
-        let found = AgendaRules.matches(await store.items(kind, from: from, to: to), query, which, cal)
+        let named = AgendaRules.words(arg("calendar"))
+        var found = AgendaRules.matches(await store.items(kind, from: from, to: to), query, which, cal)
+            .filter { named.isEmpty || AgendaRules.words($0.calendar) == named }
+        if found.count > 1, let one = AgendaRules.whole(found, query, cal) { found = [one] }
         func told(_ line: String) -> String { Tools.untrusted(env, source, line) }
 
         if found.isEmpty {
@@ -415,6 +443,9 @@ enum AgendaChanges {
             return env.fail("bad_input", told("I can't find that \(noun), master. The nearest is \(AgendaRules.named(near, cal)). Is that the one?"))
         }
         if found.count > 1 {
+            if Set(found.map { "\(AgendaRules.named($0, cal))\n\($0.calendar)" }).count == 1 {
+                return env.fail("bad_input", told("There are \(found.count) alike, master: \(AgendaRules.named(found[0], cal)), in \(found[0].calendar). I can't tell them apart, so please use the \(kind == .event ? "Calendar" : "Reminders") app."))
+            }
             let same = Set(found.map { AgendaRules.named($0, cal) }).count < found.count
             let list = found.prefix(4).map { AgendaRules.named($0, cal) + (same ? ", in \($0.calendar)" : "") }.joined(separator: "; ")
             let more = found.count > 4 ? " There are more; tell me the day." : ""
@@ -431,7 +462,7 @@ enum AgendaChanges {
             guard let new = AgendaRules.changed(old, title: title, date: date, end: end, place: place, cal) else {
                 return env.fail("bad_input", "Those times don't fit together, master.")
             }
-            guard new != old else { return told("It is already like that, master.") }
+            guard new != old else { return env.fail("nothing_to_change", told("It is already like that, master.")) }
             edit = .change(new)
         }
 
@@ -461,11 +492,14 @@ enum AgendaChanges {
             return Tools.consentDenied(env, "\(done) that \(noun)")
         }
         let following = choice?.on ?? false
+        // Nothing is written on the two refusals below, so the request may still make its one change.
         if kind == .reminder && choice != nil && !following {
+            env.sideEffectCount -= 1
             return env.fail("consent_denied", "I haven't \(done) it, master. For just one of them, please use the Reminders app.")
         }
         // The sheet can stay up a long while; what was approved must still be what is there.
         guard await store.reread(old) == old else {
+            env.sideEffectCount -= 1
             return env.fail("item_changed", "That \(noun) has changed or gone since I looked, master. I've left it alone.")
         }
         AgendaHistory.keep(AgendaUndo(old: old, edit: edit, following: following))

@@ -76,6 +76,7 @@ enum ActionLog {
         "board_not_read": "I couldn't read a chessboard.",
         "agent_unreadable": "I couldn't read that agent file.",
         "item_changed": "It had changed, so I left it alone.",
+        "nothing_to_change": "It was already like that.",
         unknown: "No reason noted."
     ]
 
