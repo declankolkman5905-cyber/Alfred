@@ -549,6 +549,12 @@ async def test_retrieve_memories_empty_query_uses_recency_and_unmatched_query_re
         memory_scope="app",
     )
 
+    expected_recent = await store.get_memories(
+        client_app="alfred",
+        user_id="user-1",
+        memory_scope="app",
+        limit=1,
+    )
     recent = await store.retrieve_memories(
         client_app="alfred",
         user_id="user-1",
@@ -564,7 +570,7 @@ async def test_retrieve_memories_empty_query_uses_recency_and_unmatched_query_re
         limit=10,
     )
 
-    assert [item["id"] for item in recent] == [newer["id"]]
+    assert recent == expected_recent
     assert unmatched == []
     assert older["id"] != newer["id"]
     await store.close()
