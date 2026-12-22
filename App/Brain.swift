@@ -282,6 +282,8 @@ struct AgentOutcome {
     var actions: [PendingAction]
     /// An untrusted tool result reached the model during the run.
     var sawOutsideContent = false
+    /// The answer may repeat other people's words (ConsentPolicy.carriesOthersWords).
+    var carriesOthersWords = false
 }
 
 enum Agent {
@@ -336,6 +338,7 @@ enum Agent {
             }
         }
         var restarted = false
+        var usedTools = false
         var final = ""
 
         func build() async -> Conversation {
@@ -343,14 +346,15 @@ enum Agent {
             if image != nil { requestSession.sawImage = true; requestSession.sawPrivateData = true }
             env.actions = []
             let c = Conversation(system: await systemPrompt(
-                request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext
+                request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext, session: requestSession
             ), tools: specs)
             c.noTools = specs.isEmpty // the services refuse an empty tool list
             // The current conversation always goes along, so follow-up questions work.
             if useHistory {
                 let recent = MemoryStore.shared.sessionTurns()
-                // A follow-up to an answer built on outside content can't send or open anything on a nod.
-                if let last = recent.last, MemoryStore.shared.outsideReplies.contains(last.a) { requestSession.personalText = true }
+                if !recent.isEmpty { requestSession.memoryAttached = true }
+                if recent.last?.carriesOthersWords == true { requestSession.followsOutside = true }
+                if recent.contains(where: { $0.carriesOthersWords }) { requestSession.outsideInHistory = true }
                 for t in recent {
                     c.msgs.append(LLM.hist("user", t.u))
                     c.msgs.append(LLM.hist("assistant", t.a))
@@ -381,6 +385,7 @@ enum Agent {
             if !r.text.isEmpty { final = r.text }
             var results: [ToolResult] = []
             for call in r.calls {
+                usedTools = true
                 let out = await Tools.run(call.name, call.args, env: env)
                 results.append(ToolResult(id: call.id, name: call.name, output: String(out.prefix(9000))))
             }
@@ -389,12 +394,12 @@ enum Agent {
         if final.isEmpty { final = env.actions.isEmpty ? "I ran out of steps on that one. Could you break it into smaller asks?" : "On it." }
         // Marked with everything the whole turn saw, including reads made after the action was queued.
         let facts = await env.facts()
-        if useHistory && (env.sawOutsideContent || env.hasImage) { MemoryStore.shared.outsideReplies.insert(String(final.prefix(1500))) }
         return AgentOutcome(text: final, actions: env.actions.map { ConsentPolicy.stamp($0, facts, mode: s.approvalMode) },
-                            sawOutsideContent: env.sawOutsideContent || env.hasImage)
+                            sawOutsideContent: env.sawOutsideContent || env.hasImage,
+                            carriesOthersWords: ConsentPolicy.carriesOthersWords(facts, usedTools: usedTools))
     }
 
-    static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool) async -> String {
+    static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession) async -> String {
         let s = Settings.shared
         let now = Date()
         let df = DateFormatter(); df.dateStyle = .full; df.timeStyle = .short
@@ -404,7 +409,9 @@ enum Agent {
             ? s.helpers.map { "- \"\($0.name)\": \($0.about)" }.joined(separator: "\n")
             : s.helpers.map { "- \"\($0.name)\"" }.joined(separator: "\n")
         let memory = includePrivateContext ? MemoryStore.shared.forPrompt(request) : ""
-        let earlier = includePrivateContext ? MemoryStore.shared.earlierNote() : ""
+        let (earlier, earlierOutside) = includePrivateContext ? MemoryStore.shared.earlierNote() : ("", false)
+        if !memory.isEmpty || !earlier.isEmpty { session.memoryAttached = true }
+        if earlierOutside { session.outsideInHistory = true }
         return """
         You are \(s.name), a personal AI butler living on the user's iPhone.\(others.isEmpty ? "" : " The user may also call you " + others.joined(separator: " or ") + ".") Personality: \(s.personality)
         \(s.callMe.isEmpty ? "Address the user naturally, without gendered honorifics such as sir or madam unless they ask for one." : "Address the user as \"\(s.callMe)\".")

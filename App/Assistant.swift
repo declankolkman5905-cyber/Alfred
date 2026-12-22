@@ -435,7 +435,7 @@ final class Assistant: ObservableObject {
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
             }
             let out = try await Agent.run(text, image: image)
-            MemoryStore.shared.addTurn(text, out.text)
+            MemoryStore.shared.addTurn(text, out.text, outside: out.carriesOthersWords)
             return out
         } catch is CancellationError {
             return AgentOutcome(text: "", actions: [])

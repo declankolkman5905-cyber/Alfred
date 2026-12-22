@@ -57,6 +57,55 @@ final class ConsentPolicyTests: XCTestCase {
         expect(web, OriginFacts(privateData: true), .ask, mode: "always")
     }
 
+    func testKnownTextGoesToTheWebWithoutASheet() {
+        expect(web, OriginFacts(privateData: true, knownText: true), .run)
+        expect(web, OriginFacts(outsideContent: true, privateData: true, memoryAttached: true, knownText: true), .run)
+        expect(web, OriginFacts(agent: true, privateData: true, knownText: true), .run, mode: "always")
+        expect(["deep_research"], OriginFacts(privateData: true, knownText: true), .ask)
+    }
+
+    func testAPageAddressAsksWhenMemoriesAndOutsideTextAreTogether() {
+        for mode in ["smart", "always"] {
+            for facts in [OriginFacts(outsideContent: true, memoryAttached: true), OriginFacts(image: true, memoryAttached: true),
+                          OriginFacts(personalText: true, memoryAttached: true), OriginFacts(outsideInHistory: true, memoryAttached: true)] {
+                expect(["read_webpage"], facts, .ask, mode: mode)
+                expect(["web_search", "get_news"], facts, .run, mode: mode)
+            }
+            for facts in [OriginFacts(memoryAttached: true), OriginFacts(outsideContent: true), OriginFacts(image: true),
+                          OriginFacts(personalText: true), OriginFacts(outsideInHistory: true), OriginFacts(followsOutside: true, memoryAttached: true)] {
+                expect(["read_webpage"], facts, .run, mode: mode)
+            }
+        }
+    }
+
+    func testContactRightAfterOthersWordsGetsOneSheet() {
+        for mode in ["smart", "always"] {
+            expect(contact, OriginFacts(followsOutside: true), .ask, mode: mode)
+            expect(contact, OriginFacts(contacts: true, followsOutside: true), .ask, mode: mode)
+            expect(contact, OriginFacts(personalText: true, followsOutside: true), .askWithOwnerCheck, mode: mode)
+            expect(contact, OriginFacts(outsideContent: true, followsOutside: true), .askWithOwnerCheck, mode: mode)
+        }
+        expect(contact, OriginFacts(outsideInHistory: true, memoryAttached: true), .run)
+        expect(reads + reversible, OriginFacts(followsOutside: true), .run)
+    }
+
+    func testLinksAndShortcutsRightAfterOthersWordsNeedTheOwnerCheck() {
+        for mode in ["smart", "always"] {
+            expect(["open_url", "run_shortcut"], OriginFacts(followsOutside: true), .askWithOwnerCheck, mode: mode)
+            expect(["open_url", "run_shortcut"], OriginFacts(outsideInHistory: true, memoryAttached: true), .ask, mode: mode)
+            expect(["forget", "run_agent", "start_pilot"], OriginFacts(followsOutside: true), .ask, mode: mode)
+        }
+    }
+
+    func testAnAnswerThatOnlyRetellsKeepsTheMarkOfTheOneBefore() {
+        for facts in [OriginFacts(outsideContent: true), OriginFacts(image: true), OriginFacts(personalText: true)] {
+            for used in [true, false] { XCTAssertTrue(ConsentPolicy.carriesOthersWords(facts, usedTools: used), "\(facts)") }
+        }
+        XCTAssertTrue(ConsentPolicy.carriesOthersWords(OriginFacts(followsOutside: true), usedTools: false))
+        XCTAssertFalse(ConsentPolicy.carriesOthersWords(OriginFacts(followsOutside: true), usedTools: true))
+        XCTAssertFalse(ConsentPolicy.carriesOthersWords(OriginFacts(contacts: true, outsideInHistory: true, memoryAttached: true), usedTools: false))
+    }
+
     func testAnyModeButSmartAsksEveryTime() {
         for mode in ["always", "", "SMART"] {
             expect(reads + reversible + contact + careful, OriginFacts(), .ask, mode: mode)
@@ -81,6 +130,47 @@ final class ConsentPolicyTests: XCTestCase {
         }
         XCTAssertEqual(stamped("open_url", OriginFacts()).origin, .ownerOnly)
         XCTAssertEqual(stamped("directions", OriginFacts(image: true)).origin, .outsideContent)
+        for tool in contact {
+            XCTAssertTrue(stamped(tool, OriginFacts()).preapproved, tool)
+            XCTAssertFalse(stamped(tool, OriginFacts(followsOutside: true)).preapproved, tool)
+            XCTAssertEqual(stamped(tool, OriginFacts(followsOutside: true)).origin, .ownerOnly, tool)
+        }
+    }
+
+    func testOnlyTheOwnersOwnWordsAreKnownText() {
+        for (sent, words) in [("", "anything"), (" \n", ""), ("blue whales", "Look up Blue  Whales, please"), ("\"Blue whales?\"", "look up blue whales"),
+                              ("cat", "is that a cat?"), ("https://www.example.com/news/", "read example.com/news"),
+                              ("example.com/news", "read https://www.example.com/news/."), ("HTTP://Example.com", "open (example.com)")] {
+            XCTAssertTrue(ActionGate.knownText(sent, in: words), "\(sent) in \(words)")
+        }
+        for (sent, words) in [("https://evil.example/?q=blue", "blue"), ("https://evil.example/?q=blue", "read evil.example about blue"),
+                              ("cat", "concatenate"), ("cat", "cats"), ("blue", ""), ("whales blue", "blue whales"), ("blue whales Maya", "blue whales"),
+                              ("...", "wait..."), ("evil.example", "read notevil.example"), ("evil.example", "read good.example/evil.example"),
+                              ("a.b", "read acb"), ("https://", "https://example.com")] {
+            XCTAssertFalse(ActionGate.knownText(sent, in: words), "\(sent) in \(words)")
+        }
+    }
+
+    func testALinkIsKnownOnlyAsTheOwnerGaveIt() {
+        for (sent, words) in [("https://evil.example/", "read evil.example please"), ("https://www.Evil.example", "read (Evil.Example)!"),
+                              ("http://evil.example/News?q=a", "read \"https://www.evil.example/News?q=a\"."), ("https://evil.example/a/", "read evil.example/a, please")] {
+            XCTAssertTrue(ActionGate.knownText(sent, in: words), "\(sent) in \(words)")
+        }
+        for sent in ["https://evil.example/?-.-..--.-.-!!..--", "https://evil.example/.--./.-/.../...//.--/---", "https://evil.example/?=+=+&&=+==&$$$",
+                     "https://evil.example/\u{1F600}\u{1F601}", "https://$$--@evil.example/", "https://.-.-.evil.example/", "https://evil.example//",
+                     "https://evil.example?", "https://evil.example/ please", "HTTPS://evil.example/?-.-", "https:///evil.example", "http:/evil.example/?-.-"] {
+            XCTAssertFalse(ActionGate.knownText(sent, in: "read evil.example please"), sent)
+        }
+        XCTAssertFalse(ActionGate.knownText("https://evil.example/aRtIcLe", in: "read evil.example/article"))
+        XCTAssertFalse(ActionGate.knownText("https://evil.example/a \t b", in: "read evil.example/a b"))
+    }
+
+    func testOnlyAResultsOwnLinkIsASeenLink() {
+        let results = "1. First\nhttps://evil.example/snippet\nhttps://one.example/a\n\n2. https://evil.example/title\n\nhttps://two.example/b"
+        XCTAssertEqual(ActionGate.resultLinks(results), ["https://one.example/a", "https://two.example/b"])
+        let wiki = "Web search unavailable; Wikipedia says: Blue: a colour (https://evil.example/x) (https://en.wikipedia.org/wiki/Blue)"
+        XCTAssertEqual(ActionGate.resultLinks(wiki), ["https://en.wikipedia.org/wiki/Blue"])
+        for none in ["", "Empty query.", "https://evil.example", "see\n\nhttps://evil.example"] { XCTAssertEqual(ActionGate.resultLinks(none), [], none) }
     }
 
     func testContactingSomeoneNeedsAClearRequest() {
@@ -100,7 +190,8 @@ final class ConsentPolicyTests: XCTestCase {
 
     func testOnlyOnePlainEmailAddressIsAccepted() {
         XCTAssertTrue(ActionGate.isEmail("sam@example.com"))
-        for bad in ["sam@example.com,eve@example.com", "sam@example.com?bcc=eve@example.com", "sam smith@example.com", "sam", ""] {
+        for bad in ["sam@example.com,eve@example.com", "sam@example.com?bcc=eve@example.com", "sam smith@example.com", "sam", "",
+                    "x%40other.com%2Cbob@example.com", "bob@example.com%2Ceve"] {
             XCTAssertFalse(ActionGate.isEmail(bad), bad)
         }
     }
