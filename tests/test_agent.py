@@ -64,7 +64,7 @@ async def test_agent_executes_calculator_then_returns_final_answer():
 async def test_agent_can_search_only_passed_saved_memories():
     provider = SequencedProvider([
         ProviderResult(
-            text='<alfred_tool_call>{"name":"search_memory","arguments":{"query":"preferred format"}}</alfred_tool_call>'
+            text='<alfred_tool_call>{"name":"search_memory","arguments":{"query":"technical summaries"}}</alfred_tool_call>'
         ),
         ProviderResult(text="You prefer concise technical summaries."),
     ])
