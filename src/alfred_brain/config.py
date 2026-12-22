@@ -1,5 +1,4 @@
 """Environment-backed service settings."""
-
 from functools import lru_cache
 import json
 from typing import Any, Literal
@@ -20,9 +19,12 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-helium"
     anthropic_api_key: SecretStr | None = None
-    # Sonnet is the current general-purpose default; covered models are opt-in.
     anthropic_model: str = "claude-sonnet-5-6"
-    default_provider: Literal["gemini", "claude"] = "gemini"
+    default_provider: Literal["auto", "local", "gemini", "claude"] = "auto"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5:3b"
+    ollama_timeout_seconds: float = Field(default=120.0, ge=1.0, le=600.0)
+    claude_collaboration_enabled: bool = False
     api_keys_json: SecretStr = Field(
         default="{}",
         validation_alias=AliasChoices("ALFRED_API_KEYS_JSON", "api_keys_json"),
@@ -74,20 +76,16 @@ class Settings(BaseSettings):
         return parsed
 
     def validate_runtime(self) -> None:
-        """Fail startup when the service has no usable client or default provider."""
+        """Fail startup when client authentication or a pinned provider is misconfigured."""
         if not self.client_api_keys:
             raise ValueError(
                 "ALFRED_API_KEYS_JSON must configure at least one client key before startup."
             )
 
         if self.default_provider == "gemini" and not self.gemini_api_key:
-            raise ValueError(
-                "GEMINI_API_KEY is required when DEFAULT_PROVIDER=gemini."
-            )
+            raise ValueError("GEMINI_API_KEY is required when DEFAULT_PROVIDER=gemini.")
         if self.default_provider == "claude" and not self.anthropic_api_key:
-            raise ValueError(
-                "ANTHROPIC_API_KEY is required when DEFAULT_PROVIDER=claude."
-            )
+            raise ValueError("ANTHROPIC_API_KEY is required when DEFAULT_PROVIDER=claude.")
 
 
 @lru_cache(maxsize=1)
