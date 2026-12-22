@@ -69,6 +69,22 @@ final class ScreenLinkTests: XCTestCase {
         XCTAssertEqual(ShareState.age(100), "2 minutes")
     }
 
+    func testThePictureFromBeforeAlfredIsNeverOlderThanTenMinutes() {
+        for maxAge in [nil, 600, 3600] as [TimeInterval?] {
+            XCTAssertEqual(ShareState.before(age: 600, maxAge: maxAge), .use)
+            XCTAssertEqual(ShareState.before(age: 601, maxAge: maxAge), .tooOld)
+        }
+        XCTAssertEqual(ShareState.before(age: 31, maxAge: 30), .tooOld)
+        XCTAssertEqual(ShareState.before(age: nil, maxAge: nil), .onlyAlfred)
+    }
+
+    func testATooOldPictureIsNotSaidToBeOnlyAlfred() {
+        XCTAssertEqual(ShareState.before(age: 700, maxAge: 600).why, ShareState.oldPicture)
+        XCTAssertEqual(ShareState.before(age: nil, maxAge: 600).why, ShareState.onlyAlfred)
+        XCTAssertTrue(ShareState.oldPicture.contains("more than ten minutes old"))
+        XCTAssertLessThan(ShareState.oldPicture.split(separator: " ").count, 30)
+    }
+
     func testThePicturesFromBeforeAlfredAreFound() {
         var r = RecentPictures()
         for s in 0..<20 { r.add(Data((s < 15 ? "chess" : s < 18 ? "home" : "alfred").utf8), at: at(Double(s))) }

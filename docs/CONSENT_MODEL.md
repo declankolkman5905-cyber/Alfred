@@ -43,7 +43,7 @@ When Alfred looks at the screen by himself, with the setting "Looking at the scr
 
 - When your words point at something shown, like "what does this say" or "translate this". "Dim the screen" does not count.
 - He uses the shared screen if sharing is on, otherwise your last screenshot. A screenshot older than ten minutes is used only when you name the screen or a screenshot (reading a chessboard takes the latest one).
-- Inside Alfred he uses the shared screen from just before you opened him, with the same ten minutes, and says how old it is.
+- Inside Alfred he uses the shared screen from just before you opened him, never one more than ten minutes old, even when you name a screenshot, and says how old it is.
 - In another app no sheet can be shown, so say "look at my screen", or choose "Every request".
 - A picture counts as outside content, so what follows in that request is in the right-hand column.
 - "Every request" sends the screen, or a screenshot from the last ten minutes, along each time without asking (unless "Ask before acting" is "Every time"). With a picture along, most actions need a sheet and Face ID. "Never" means he never looks.

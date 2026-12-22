@@ -738,7 +738,15 @@ enum Tools {
             }
         case "stop_sharing":
             let state = await MainActor.run { SharedScreen.state }
-            if !state.isRunning { return "Sharing is already off." }
+            if !state.isRunning {
+                // A pilot still waiting for the share would start if one began, so it ends here.
+                let waited = await MainActor.run { () -> Bool in
+                    guard let p = Assistant.shared.pilot, p.waiting else { return false }
+                    p.stop()
+                    return true
+                }
+                return waited ? "Sharing was already off. The pilot has stopped waiting for it." : "Sharing is already off."
+            }
             guard await askAction(env, "Stop sharing your screen?", "Alfred stops seeing your screen.", approve: "Stop sharing", action: "stop screen sharing") else { return consentDenied(env, "stopped sharing") }
             await MainActor.run { Assistant.shared.stopSharing() }
             return "Sharing is ending; iPhone shows a short notice."

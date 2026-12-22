@@ -82,6 +82,21 @@ enum ShareState: Equatable {
         }
     }
     static let onlyAlfred = "Sharing is on, master, but so far I've only seen myself. Go to the app you mean and say my name and “look at my screen”, or come back here afterwards."
+    static let oldPicture = "The last picture of your screen is more than ten minutes old, master, so I won't use it. Go to the app and say my name there."
+
+    /// A picture from before Alfred was opened is never used when older than this.
+    static let beforeLimit: TimeInterval = 600
+    /// What to do about that picture.
+    enum Before: Equatable {
+        case use, tooOld, onlyAlfred
+        /// Why there is none, when it is not used.
+        var why: String { self == .tooOld ? ShareState.oldPicture : ShareState.onlyAlfred }
+    }
+    /// `age` is nil when there is no picture; `maxAge` can only make the limit shorter.
+    static func before(age: TimeInterval?, maxAge: TimeInterval?) -> Before {
+        guard let age else { return .onlyAlfred }
+        return age <= min(maxAge ?? beforeLimit, beforeLimit) ? .use : .tooOld
+    }
 
     /// "12 seconds" or "4 minutes".
     static func age(_ t: TimeInterval) -> String {

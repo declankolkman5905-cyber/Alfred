@@ -487,8 +487,17 @@ final class Assistant: ObservableObject {
         return spoken
     }
 
+    /// "Stop the pilot", "cancel the screen pilot": `t` as nameless() leaves it.
+    static func stopsPilot(_ t: String) -> Bool {
+        t.range(of: "^(stop|cancel|end) (the )?(screen )?pilot$", options: .regularExpression) != nil
+    }
+
     private func localCommand(_ text: String) -> String? {
         let t = Self.nameless(text)
+        if Self.stopsPilot(t), let p = pilot, p.waiting || p.running {
+            pendingAction = nil; p.stop()
+            return "Very good. The pilot has stopped."
+        }
         if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil; pilot?.stop() }   // as the Stop buttons do
         if ["stop", "cancel", "never mind", "nevermind", "that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
             return "Very good."

@@ -38,6 +38,34 @@ import XCTest
         XCTAssertFalse(pilot.waiting)
     }
 
+    func testWordsThatStopThePilot() {
+        for words in ["stop pilot", "stop the pilot", "cancel the pilot", "end the screen pilot", "stop the screen pilot"] {
+            XCTAssertTrue(Assistant.stopsPilot(words), words)
+        }
+        for words in ["stop", "stop sharing", "start the pilot", "stop the pilot light from going out", "how do i stop the pilot"] {
+            XCTAssertFalse(Assistant.stopsPilot(words), words)
+        }
+    }
+
+    func testSayingStopThePilotEndsAWaitingPilot() async {
+        let pilot = PilotController()
+        pilot.startWhenShared(goal: "chess")
+        let said = await Assistant.shared.answer("Alfred, stop the pilot please", speak: false)
+        XCTAssertEqual(said, "Very good. The pilot has stopped.")
+        XCTAssertFalse(pilot.waiting)
+    }
+
+    func testStopSharingWhileOffStillEndsAWaitingPilot() async {
+        let pilot = PilotController()
+        pilot.startWhenShared(goal: "chess")
+        let env = ToolEnv(userText: "stop sharing")
+        let out = await Tools.run("stop_sharing", [:], env: env)
+        XCTAssertEqual(out, "Sharing was already off. The pilot has stopped waiting for it.")
+        XCTAssertFalse(pilot.waiting)
+        let again = await Tools.run("stop_sharing", [:], env: env)
+        XCTAssertEqual(again, "Sharing is already off.")
+    }
+
     func testThePilotIsToldTheOwnerMayStillBeOnTheWay() {
         XCTAssertTrue(PilotController.prompt(goal: "chess", history: []).contains("still on the way"))
     }
