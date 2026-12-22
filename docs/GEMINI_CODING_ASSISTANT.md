@@ -1,27 +1,47 @@
 # Gemini CLI coding assistant
 
-This repository includes Google's official Gemini CLI GitHub Action, adapted to ALFRED Brain's security boundaries.
+This repository includes Google's official Gemini CLI GitHub Action, adapted for ALFRED Brain.
 
-## How to ask Gemini for help
+## Read-only review
 
-After this setup pull request is merged into the default branch, comment on an issue or pull request as the repository owner:
+After this setup pull request is merged into the default branch and GitHub Actions runners are available, comment on an issue or pull request as the repository owner:
 
-`@gemini-cli Review PR #1 in depth. Focus on the CI failure, provider SDK compatibility, API authentication, memory isolation, SQLite lifecycle, and test coverage. Read the diff and repository instructions. Propose a prioritized plan with concrete file paths and acceptance criteria. Do not change files yet.`
+`@gemini-cli Review PR #1 in depth. Focus on API security, memory isolation, provider SDK behavior, SQLite lifecycle, dependency risk, tests, and CI. Report findings with file paths and line references. Do not change files.`
 
-Gemini responds with a plan. Review it carefully. To authorize the proposed code changes, reply with:
+Gemini will inspect the code and post findings or a plan. Planning is read-only apart from the review/plan comment.
 
-`@gemini-cli /approve <plan-comment-link-or-id>`
+## Authorizing code changes
 
-Gemini is then allowed to create a separate feature branch, edit repository files through the GitHub API, and open a pull request. It cannot merge that PR or write to the default branch.
+If Gemini proposes a plan, copy the exact comment ID or its full permalink. The owner must reply:
+
+`@gemini-cli /approve <comment-id-or-full-comment-permalink>`
+
+A bare approval command is rejected. The approval workflow checks the comment author, exact repository issue/PR, original plan author, unedited body, and creation time before writing a verified approval record.
+
+## Code-writing safety switch
+
+Code-writing is **disabled by default**. This is intentional: the GitHub Actions token needs repository contents write permission to create a feature branch and update files, and prompt instructions by themselves are not branch protection.
+
+Before enabling the write workflow:
+
+1. In GitHub repository Settings, protect `main` with a branch ruleset or branch-protection rule that requires pull requests and blocks direct updates. The protections must apply to GitHub Actions as well as normal users.
+2. Confirm direct pushes to `main` are rejected.
+3. In Settings → Secrets and variables → Actions → Variables, create `GEMINI_CODE_WRITES_ENABLED` with value `true`.
+
+Until that repository variable is enabled, an approval request only posts a note explaining the prerequisites; Gemini makes no code changes. The separate execution job is designed to create a feature branch and open a draft PR. It does not merge or deploy.
+
+For work on the initial Brain implementation, Gemini must base its feature branch on `feature/brain-v1-foundation` and target that same branch in its draft PR. It must not base changes on `main`, because the implementation is still in PR #1.
 
 ## Permissions and guardrails
 
-- Only comments from the repository owner that begin with `@gemini-cli` trigger the workflow.
-- Planning is read-only. Code changes require the separate `/approve` command.
-- The code-writing workflow has only the GitHub API tools needed to create a branch, update files, and open a pull request.
-- The workflows disable Gemini CLI's built-in core tools and do not grant a general shell, browser, or filesystem tool.
-- The action uses the existing `GEMINI_API_KEY` repository Actions secret. The key is not stored in the repository.
-- Gemini is instructed to work only in this ALFRED Brain repository and never modify the separate Jarvis or Alfred Ultron repositories.
-- Gemini changes remain subject to CI and human review. It cannot merge or deploy.
+- Only owner-authored comments beginning with `@gemini-cli` trigger the assistant.
+- Planning has read-only GitHub tools plus the ability to post one plan/review comment.
+- Execution is gated by a separately verified plan and the repository-level write-enable variable.
+- Gemini's general core tools are disabled. It receives only a narrow GitHub MCP tool allowlist.
+- The workflow uses the existing `GEMINI_API_KEY` Actions secret; no API key is committed.
+- Gemini is instructed to work only in this ALFRED Brain repository, never the separate Jarvis or Alfred Ultron repositories.
+- Gemini cannot merge or deploy. A separate human review and successful CI remain required.
 
-The workflows are based on Google's official assistant examples. They pin the patched `run-gemini-cli` Action to release commit `f77273f4c914e4bf38440cf36a0369cb64a37489` (v0.1.22) and pin the Gemini CLI package separately to stable version `0.74.1`. These are two different version numbers.
+## Version pins
+
+The workflows pin Google's `run-gemini-cli` Action to release commit `f77273f4c914e4bf38440cf36a0369cb64a37489` (v0.1.22) and the Gemini CLI package to `0.74.1`. These are two different version numbers.
