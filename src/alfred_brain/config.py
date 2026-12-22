@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-opus-5-6"
     default_provider: Literal["gemini", "claude"] = "gemini"
-    api_keys_json: str = Field(
+    api_keys_json: SecretStr = Field(
         default="{}",
         validation_alias=AliasChoices("ALFRED_API_KEYS_JSON", "api_keys_json"),
     )
@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     def client_api_keys(self) -> dict[str, str]:
         """Return the configured client-name -> secret map."""
         try:
-            data: Any = json.loads(self.api_keys_json)
+            data: Any = json.loads(self.api_keys_json.get_secret_value())
         except json.JSONDecodeError as exc:
             raise ValueError("ALFRED_API_KEYS_JSON must contain a JSON object.") from exc
 
