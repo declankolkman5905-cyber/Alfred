@@ -229,12 +229,12 @@ def test_api_persists_provider_state_without_exposing_it(api_client) -> None:
 
     first = client.post(
         "/v1/chat",
-        json=chat_payload(message="First turn"),
+        json=chat_payload(message="First turn", provider="gemini"),
         headers=headers,
     )
     second = client.post(
         "/v1/chat",
-        json=chat_payload(message="Second turn"),
+        json=chat_payload(message="Second turn", provider="gemini"),
         headers=headers,
     )
 
@@ -275,7 +275,7 @@ def test_provider_errors_are_generic(api_client) -> None:
     main.app.state.providers["gemini"] = FailingProvider("gemini")
     response = client.post(
         "/v1/chat",
-        json=chat_payload(),
+        json=chat_payload(provider="gemini"),
         headers={"Authorization": f"Bearer {api_key}"},
     )
 
