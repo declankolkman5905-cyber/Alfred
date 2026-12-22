@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     app_name: str = "ALFRED Brain"
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-helium"
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-opus-5-6"
     default_provider: Literal["gemini", "claude"] = "gemini"

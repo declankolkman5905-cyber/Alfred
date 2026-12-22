@@ -9,6 +9,7 @@
 - App-scoped memory by default; shared memory requires explicit opt-in and matching IDs.
 - Gemini and Anthropic provider keys are read from server environment configuration, not source files.
 - Provider selection is constrained to configured provider names; missing credentials fail closed.
+- Gemini interactions use `store=False`; conversation history is retained in the ALFRED Brain SQLite store.
 - The initial assistant has no shell, filesystem, browser, or general-purpose tool execution.
 - Provider errors are returned generically rather than exposing stack traces or credentials.
 

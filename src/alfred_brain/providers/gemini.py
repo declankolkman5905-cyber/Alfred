@@ -1,7 +1,6 @@
-"""Gemini provider adapter using Google's supported Gen AI Python SDK."""
+"""Gemini provider adapter using Google's current Interactions API."""
 
 from google import genai
-from google.genai import types
 
 
 class GeminiProvider:
@@ -17,33 +16,34 @@ class GeminiProvider:
         user_message: str,
         max_output_tokens: int,
     ) -> str:
-        contents: list[types.Content] = []
-        for item in history:
-            role = "model" if item["role"] == "assistant" else "user"
-            contents.append(
-                types.Content(
-                    role=role,
-                    parts=[types.Part.from_text(text=item["content"])],
-                )
-            )
-
-        contents.append(
-            types.Content(
-                role="user",
-                parts=[types.Part.from_text(text=user_message)],
-            )
+        # Keep conversation state in ALFRED Brain's database, not Gemini's server store.
+        # Interactions API steps preserve user/assistant roles for the model.
+        interaction_input = [
+            {
+                "type": "user_input" if item["role"] == "user" else "model_output",
+                "content": [{"type": "text", "text": item["content"]}],
+            }
+            for item in history
+        ]
+        interaction_input.append(
+            {
+                "type": "user_input",
+                "content": [{"type": "text", "text": user_message}],
+            }
         )
 
-        response = await self._client.aio.models.generate_content(
+        interaction = await self._client.aio.interactions.create(
             model=self.model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.4,
-                max_output_tokens=max_output_tokens,
-            ),
+            input=interaction_input,
+            system_instruction=system_instruction,
+            store=False,
+            generation_config={
+                "temperature": 0.4,
+                "max_output_tokens": max_output_tokens,
+                "thinking_level": "low",
+            },
         )
-        reply = (response.text or "").strip()
+        reply = (interaction.output_text or "").strip()
         if not reply:
             raise RuntimeError("Gemini returned an empty response.")
         return reply

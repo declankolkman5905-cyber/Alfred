@@ -21,10 +21,12 @@ You are a coding contributor to the ALFRED Brain repository. The objective is a 
 8. External or destructive actions require a separate permissioned tool and an explicit confirmation policy.
 9. Keep client identity derived from authentication, not from a caller-controlled body field.
 10. Document configuration changes and migration steps.
+11. Keep Gemini usage on the supported Google Gen AI SDK Interactions API and pin the SDK below its next breaking major version.
+12. Keep Claude usage on the official Anthropic Python SDK; never expose provider API keys to client applications.
 
 ## Collaboration brief
 
-Gemini is the first model provider at runtime. ChatGPT is acting as the architecture and review partner during development. Do not claim that ChatGPT's interactive session is available as a runtime API. An OpenAI provider must be separately implemented and configured with its own supported API model and credentials.
+Gemini is the default runtime provider and Claude is selectable per request. ChatGPT is acting as the architecture and review partner during development. Do not claim that ChatGPT's interactive session is available as a runtime API. An OpenAI provider must be separately implemented and configured with its own supported API model and credentials.
 
 ## First implementation review
 
@@ -32,7 +34,8 @@ Review the foundation for:
 - authentication bypasses and cross-client memory leakage;
 - unsafe exception or prompt logging;
 - SQLite concurrency and initialization behavior;
-- Gemini SDK usage and API error handling;
+- Gemini Interactions API and Claude Messages API usage/model configuration;
+- provider routing and missing-provider behavior;
 - missing tests, typing issues, and dependency problems.
 
 Fix concrete problems, add regression tests, and open a PR with a concise summary and test results. Do not perform speculative rewrites.

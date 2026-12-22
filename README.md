@@ -5,15 +5,15 @@ ALFRED Brain is the independent intelligence service intended to sit behind **AL
 ## What it provides
 
 - A consistent assistant persona and orchestration layer.
-- Gemini as the default everyday model provider.
-- Claude as an explicitly selectable provider for deeper reasoning and review.
+- Gemini Helium as the default everyday model provider, through Google's Interactions API.
+- Claude Opus 5.6 as an explicitly selectable provider for deeper reasoning and review.
 - Conversation memory with application-scoped isolation and an explicit shared namespace.
 - A provider interface so additional model backends can be added without changing the client applications.
 - A permissioned tool layer in a later phase. The model does not receive unrestricted shell, filesystem, or network access.
 
 ## Current status
 
-The v0.2 foundation contains a FastAPI service, Gemini and Claude provider adapters, SQLite conversation history, and initial tests. It is not yet deployed or production-ready. Voice, semantic long-term memory, external tools, browser control, and desktop automation are later milestones.
+The v0.3 foundation contains a FastAPI service, Gemini and Claude provider adapters, SQLite conversation history, API/provider tests, and CI configuration. It is not yet deployed or production-ready. Voice, semantic long-term memory, external tools, browser control, and desktop automation are later milestones.
 
 ## Quick start
 

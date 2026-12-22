@@ -29,9 +29,9 @@ FastAPI exposes a versioned API. Authentication maps a bearer token to a configu
 
 ### Model providers
 
-Gemini is the default provider. Claude is separately configured and may be selected per request. The provider adapters implement the same asynchronous interface, so client applications do not need provider-specific SDK code.
+Gemini Helium is the default provider, using Google's current Interactions API through the official `google-genai` Python SDK. Claude Opus 5.6 is separately configured and may be selected per request using Anthropic's official asynchronous Python SDK. Provider adapters implement the same interface, so client applications do not need provider-specific SDK code.
 
-The Gemini adapter uses Google's supported `google-genai` Python SDK. The Claude adapter uses Anthropic's official asynchronous Python SDK. Provider keys stay on the server and are never sent to clients.
+Provider keys stay on the server and are never sent to clients. Gemini interaction state is not stored by Google's API in this implementation; ALFRED Brain stores conversation history in its own database.
 
 The API currently selects one provider per request. It does not automatically fan out every prompt to both providers. Multi-model critique/orchestration can be added later with explicit policy, latency limits, and usage budgets.
 
