@@ -92,8 +92,14 @@ local tools using a complete JSON envelope:
 
 - `calculator`: AST-validated Decimal arithmetic only; no Python evaluation or executable names.
 - `current_time`: local timezone-aware clock using an IANA timezone identifier.
-- `search_memory`: token-overlap search over saved memories already retrieved for the authenticated
+- `search_memory`: search over the saved memories already retrieved for the authenticated
   app/user and the explicitly selected memory scope. It cannot query another user's memory.
+
+Before generation, chat retrieves up to the configured memory-context limit using a deterministic,
+offline BM25-style lexical ranker over at most 100 authorized memories. Relevant saved notes are
+preferred over merely recent notes. Empty queries fall back to recency; queries with no matching
+terms add no unrelated memories. This is lexical retrieval, not embedding-based semantic search,
+and it never bypasses app/user/shared-scope filtering.
 
 The agent executes at most `AGENT_MAX_TOOL_CALLS` calls per answer (default 2, range 0–3), then
 asks the selected provider to complete the answer. Each additional Gemini or Anthropic model
