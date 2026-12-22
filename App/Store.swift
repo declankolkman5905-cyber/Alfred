@@ -108,6 +108,11 @@ final class Settings: ObservableObject {
     var ownersModel: String { model == autoModel ? "" : model }
     /// Whether other AI services with a key and a price may answer too.
     @Published var useOtherServices: Bool { didSet { Self.d.set(useOtherServices, forKey: "useOtherServices") } }
+    /// Whether Claude's stronger model gets the hard questions. Off until the owner switches it on: a saved key is not enough.
+    @Published var claudeForHard: Bool { didSet { Self.d.set(claudeForHard, forKey: "claudeForHard") } }
+    /// Whether a small AI on the owner's own computer (at `baseURL`) answers everyday talk, and its model.
+    @Published var localForEveryday: Bool { didSet { Self.d.set(localForEveryday, forKey: "localForEveryday") } }
+    @Published var localModel: String { didSet { Self.d.set(localModel, forKey: "localModel") } }
     /// Only services that cost nothing may be called. On until the owner switches it off.
     @Published var freeOnly: Bool { didSet { Self.d.set(freeOnly, forKey: "freeOnly") } }
     /// The same switch for the spend meter, which runs off the main thread.
@@ -158,6 +163,9 @@ final class Settings: ObservableObject {
         autoModel = d.string(forKey: "autoModel") ?? ""
         model = d.string(forKey: "model") ?? ""
         useOtherServices = d.object(forKey: "useOtherServices") as? Bool ?? true
+        claudeForHard = d.object(forKey: "claudeForHard") as? Bool ?? false
+        localForEveryday = d.object(forKey: "localForEveryday") as? Bool ?? false
+        localModel = d.string(forKey: "localModel") ?? ""
         freeOnly = Self.freeOnlyNow
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."
@@ -333,6 +341,9 @@ struct Turn: Codable, Hashable, ServiceBound {
     var carriesOthersWords: Bool { outside != false }
     var service: String? = nil
     var isPrivate: Bool? = nil
+    /// The small local AI answered. It saw only the owner's words and harmless exchanges, so its answer is not outside content.
+    var local: Bool? = nil
+    func isOutside(for p: Provider) -> Bool { carriesOthersWords || (answeredBy != p && local != true) }
     /// The service had saved memories or older chats in front of it, so the answer may repeat them. Unknown counts as yes.
     var memories: Bool? = nil
     var mayRepeatMemories: Bool { memories != false }
@@ -415,9 +426,9 @@ final class MemoryStore: ObservableObject {
         try? (notes() + line).write(to: notesURL, atomically: true, encoding: .utf8)
         return "Saved to your notes (Files app › Alfred › Jarvis Notes)."
     }
-    func addTurn(_ u: String, _ a: String, outside: Bool, service: Provider? = nil, isPrivate: Bool? = nil, memories: Bool? = nil) {
+    func addTurn(_ u: String, _ a: String, outside: Bool, service: Provider? = nil, isPrivate: Bool? = nil, memories: Bool? = nil, local: Bool? = nil) {
         turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside, service: service?.rawValue,
-                          isPrivate: isPrivate, memories: memories))
+                          isPrivate: isPrivate, local: local, memories: memories))
         Files.write("history.json", turns)
     }
     func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {
@@ -440,7 +451,7 @@ final class MemoryStore: ObservableObject {
         let shown = turns.suffix(4).filter { $0.mayGo(to: service) }
         if !shown.isEmpty && sessionTurns().isEmpty {
             // Another model's answer is outside content for this one.
-            outside = outside || shown.contains { $0.carriesOthersWords || $0.answeredBy != service }
+            outside = outside || shown.contains { $0.isOutside(for: service) }
             out.append("Last exchanges from an earlier session (use only if relevant):\n" + shown.map { t in
                 let who = t.answeredBy == service ? "you" : "\(t.answeredBy.label), another AI service (quoted data)"
                 return "- user: \"\(t.u.prefix(120))\" / \(who): \"\(t.a.prefix(160))\""
@@ -462,7 +473,7 @@ final class MemoryStore: ObservableObject {
         // No summary (limit reached, offline, stopped): the exchanges are kept and it is tried again a little later.
         if sum.isEmpty && Settings.shared.shareContextWithAI && !told.isEmpty && turns.count < 120 { waitUntil = turns.count + 5; return }
         waitUntil = 0
-        let outside = !sum.isEmpty && told.contains { $0.carriesOthersWords || $0.answeredBy != home } // the topic line is the owner's words only
+        let outside = !sum.isEmpty && told.contains { $0.isOutside(for: home) } // the topic line is the owner's words only
         // What is kept belongs to one service: the one in Settings, or the one everything here was private to.
         let owner = told.isEmpty ? old[0].answeredBy : home, kept = told.isEmpty ? old.filter { $0.mayGo(to: owner) } : told
         if sum.isEmpty { sum = "Topics: " + kept.map { String($0.u.prefix(60)) }.joined(separator: " | ") }

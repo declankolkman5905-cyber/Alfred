@@ -5,12 +5,14 @@ struct JarvisError: LocalizedError {
     var next = false
     var gone = false
     /// Set only when the AI service itself failed, as words that follow its name: another service may then be asked.
-    /// Never set for the network, a timeout or the spending limit.
+    /// Never set for the network or the spending limit.
     var why: String?
     /// No AI can be asked at all: no internet, no key, or a spending limit. OfflineBrain then does what it can.
     var out = false
     /// When resting models are why: the sentence saying when one is likely to work again.
     var back: String?
+    /// The spending limit leaves no room for this call. A service that costs no more may still be asked.
+    var overLimit = false
     var errorDescription: String? { message }
 }
 

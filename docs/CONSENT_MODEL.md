@@ -64,13 +64,15 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 ## Which AI service answers
 - Everyday questions get a quick answer. A question that needs working out ("compare", "help me plan", "step by step") gets more thinking time from the same service, and "think hard" the most.
 - Each Gemini model has its own free daily limit. When one is used up, the next takes over, also halfway through a request.
-- The provider in Settings answers everyday questions. Another one takes part only when the owner has saved its key and entered its price, and "Use my other AI services too" is on.
+- The provider in Settings (Gemini, unless the owner chose another) answers, except where this list says otherwise. Another one takes part only when the owner has saved its key and entered its price, and "Use my other AI services too" is on. Settings, "Who answers what", shows who answers now and why.
+- "Small local AI for everyday talk" (off by default) sends clear small talk, simple facts and rephrasing to a small AI on the owner's own computer first. It must have a price of 0. It gets the question and at most three earlier exchanges that were not private, had no memories in view and hold nobody else's words; no tools, memories, names or places. It is called sir, madam or the like only if that is what you asked to be called, never by a name. Anything unclear, or that needs a tool, an action, fresh facts, the screen or memories, goes to the provider in Settings. With no good answer in 4 seconds, the provider in Settings gets the same question and nothing is said about it; after two failures in a row the local AI rests for five minutes. It may also step in for a plain question when the others fail, and then Alfred says so.
+- A server of the owner's own may use plain http only on their own network (localhost, .local names, private IPv4 addresses, fd00::/8) and only without a key. Anything else needs https.
 - "Only free services" (Settings, Spending) is on by default. While it is on, Claude, ChatGPT and the Bland voice are never called, even with a key and a price, and anything else only at a price of 0. The check sits in the spending meter, which every AI call and cloud voice passes. Alfred cannot see whether a Gemini key has billing switched on at Google.
-- "Ask Claude" (or Gemini, ChatGPT) at the start of a request picks one. "Think hard", "think carefully", "in depth", "pros and cons" or "analyse" picks Claude's stronger model.
+- "Ask Claude" (or Gemini, ChatGPT) at the start of a request picks one. "Think hard", "think carefully", "in depth", "pros and cons" or "analyse" picks Claude's stronger model, but only with "Use Claude for hard research" on (off by default), its key and price saved, "Only free services" off and room under the spending limit. Otherwise the provider in Settings answers.
 - "What does Claude think" and "get a second opinion" ask another service about the last answer. It gets no memories, can only look things up on the web, and what it says counts as outside content. If the last answer was given with memories in view, only your question goes to it, not that answer.
-- If a service refuses the key, is out of quota or fails, the next one answers and Alfred says so. This happens only at the start of a request, before any tool has run, and never with a picture, without a network, after a timeout or because of the spending limit. The one that steps in gets no memories: it can't search or delete them, or run a custom agent.
+- If a service refuses the key, is out of quota, fails, takes too long or doesn't fit under the spending limit, the next one answers and Alfred says so. The next one never costs more than the one before it, and Claude never steps in by itself. This happens only at the start of a request, before any tool has run, and never with a picture or without a network. The one that steps in gets no memories: it can't search or delete them, or run a custom agent.
 - An exchange that held private data (calendar, reminders, contacts, location, clipboard, pictures, searched memories) goes only to the service that answered it, and so do the answers that follow it, unless they only searched the web. "Get a second opinion" on one is refused. A summary of older chats that held such data stays with its service too.
-- What another service answered is quoted to the next one as data, and counts as other people's words.
+- What another service answered is quoted to the next one as data, and counts as other people's words. The small local AI is the exception: it is your own, saw only your words and harmless exchanges and had no tools, so its answer alone does not make the next request ask first. What the answer before it brought in still counts.
 - Background jobs, custom agents, research, the chess reader and the pilot never change service.
 - More services never mean fewer approvals. The sheets name the company that gets the data.
 
@@ -87,7 +89,8 @@ Text from pages, news, the screen, pictures, contacts, the calendar, memories an
 It keeps the time, the tool's name, the result, a fixed reason and, for paid calls, the cost. It never keeps message text, names, phone numbers, addresses, links or keys. If some entries could not be saved while the phone was locked, it says how many.
 
 ## Where it is in the code
-- App/ModelChoice.swift: which AI service answers and what may go along; Tests/ModelChoiceTests.swift
+- App/ModelChoice.swift: the owner's words, and what may go along; Tests/ModelChoiceTests.swift
+- App/WhoAnswers.swift: which AI services answer, in order, as one pure function; App/LocalBrain.swift: the small local AI and its address; Tests/WhoAnswersTests.swift
 - App/ActionGate.swift: ConsentPolicy.decide, the rules as one pure function
 - Tests/ConsentPolicyTests.swift: the same rules as tables
 - App/Tools.swift: askRead, askAction and the web check, before a tool runs

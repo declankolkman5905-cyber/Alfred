@@ -25,7 +25,7 @@ struct SpendingSection: View {
     private struct Row: Hashable { let key: String; let title: String; let voice: Bool }
 
     private var rows: [Row] {
-        let models = ModelChoice.priced(home: s.provider, homeModels: s.modelList, keys: brainKeys)
+        let models = ModelChoice.priced(home: s.provider, homeModels: s.modelList, keys: brainKeys, local: s.localForEveryday ? s.localModel.trimmingCharacters(in: .whitespaces) : "")
             .map { Row(key: Spending.modelKey($0.0, $0.1), title: $0.1, voice: false) }
         let voices = CloudProvider.allCases
             .filter { s.voiceEngine == $0.rawValue || voiceKeys.contains($0.rawValue) }
@@ -219,7 +219,7 @@ struct SpendingSection: View {
             let next = Spending.shared.snapshot()
             await MainActor.run {
                 snap = next
-                guard fillFields else { return }
+                guard fillFields else { NotificationCenter.default.post(name: Spending.changed, object: nil); return }
                 fillDrafts(from: next.prices)
                 if let st = next.settings {
                     cap = dollarText(st.capMicros)

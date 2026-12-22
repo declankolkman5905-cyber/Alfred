@@ -28,6 +28,8 @@ struct SpendSnapshot {
 /// Thread-safe: providers call `begin`/`finish` from background tasks.
 final class Spending: @unchecked Sendable {
     static let shared = Spending()
+    /// Posted after the owner saved prices or limits, or reset spending.
+    static let changed = Notification.Name("jarvis.spending.changed")
 
     // Technical limits. The owner can change Longest reply; prices, cap and window have no defaults.
     static let defaultMaxConcurrentCalls: UInt64 = 4
@@ -151,7 +153,7 @@ final class Spending: @unchecked Sendable {
 
     private static func refusal(_ e: MeterError) -> JarvisError {
         let r = SpendRules.refusal(e)
-        return JarvisError(message: r.message, next: r.tryNextModel, out: true)
+        return JarvisError(message: r.message, next: r.tryNextModel, out: true, overLimit: r.overLimit)
     }
 
     /// Whether the price list and the owner's switch would let a call to this model go out. Reserves nothing.

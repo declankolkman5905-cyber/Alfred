@@ -21,7 +21,8 @@ extension Provider {
 /// It reads the owner's own words only, never a model's.
 enum ModelChoice {
     /// `careful`: the everyday service, given more time to think.
-    enum Kind { case everyday, careful, hard, named, opinion, fallback }
+    /// `local`: the small local AI, which gets only the question (LocalBrain).
+    enum Kind { case everyday, careful, hard, named, opinion, fallback, local }
 
     /// How long the model may think: more only when the question needs it, as the owner is waiting.
     static func effort(_ kind: Kind) -> String { kind == .hard ? "high" : kind == .careful ? "medium" : "low" }
@@ -32,6 +33,8 @@ enum ModelChoice {
         var service: Provider
         var models: [String]
         var kind = Kind.everyday
+        /// What the owner calls it.
+        var short: String { kind == .local ? "the small local AI" : service.short }
     }
 
     enum Plan: Equatable {
@@ -59,7 +62,7 @@ enum ModelChoice {
     static let memoryTools: Set<String> = ["search_memory", "forget", "run_agent"]
     /// Whether the service answering as `kind` is offered this tool.
     static func offers(_ tool: String, to kind: Kind) -> Bool {
-        kind == .opinion ? webOnly.contains(tool) : getsMemories(kind) || !memoryTools.contains(tool)
+        kind == .local ? false : kind == .opinion ? webOnly.contains(tool) : getsMemories(kind) || !memoryTools.contains(tool)
     }
 
     // MARK: the owner's words
@@ -102,20 +105,17 @@ enum ModelChoice {
 
     // MARK: the rule
 
-    /// `home` is the service in Settings and `homeModels` its models. `usable`: the service has a key and the owner has
-    /// entered this model's price. `freeOnly`: services that charge are switched off. `last`: who answered the exchange just before this one, and whether it was private.
-    static func plan(_ words: String, names: [String], home: Provider, homeModels: [String], others: Bool, freeOnly: Bool = false,
-                     last: (service: Provider, isPrivate: Bool)?, usable: (Provider, String) -> Bool) -> Plan {
+    /// `more`: the request comes with something the small local AI doesn't get, like a picture. `last`: who answered the
+    /// exchange just before this one, and whether it was private.
+    static func plan(_ words: String, names: [String], facts: WhoAnswers.Facts, more: Bool = false,
+                     last: (service: Provider, isPrivate: Bool)?) -> Plan {
+        let home = facts.home, homeModels = facts.homeModels, others = facts.others, freeOnly = facts.freeOnly
         func mayJoin(_ p: Provider) -> Bool { others && p != home && order.contains(p) }
-        func ready(_ p: Provider) -> Bool { mayJoin(p) && usable(p, p.models[0]) }
+        func ready(_ p: Provider) -> Bool { mayJoin(p) && facts.usable(p, p.models[0]) }
         func stop(_ p: Provider, _ kind: Kind) -> Stop { Stop(service: p, models: p == home ? homeModels : [p.models[0]], kind: kind) }
-        /// `first`, then the everyday service, then the others.
-        func route(_ first: Stop) -> Plan {
-            var stops = [first]
-            if first.service != home { stops.append(stop(home, .fallback)) } else if first.models != homeModels { stops.append(stop(home, .everyday)) }
-            stops += order.filter { ready($0) && $0 != first.service }.map { stop($0, .fallback) }
-            return .go(stops)
-        }
+        func route(_ kind: Kind) -> Plan { .go(WhoAnswers.route(kind, more ? .more : WhoAnswers.fit(words, names: names), facts)) }
+        /// For a service the owner named.
+        func ask(_ p: Provider) -> Plan { .go(WhoAnswers.withFallbacks(p == home ? WhoAnswers.home(.everyday, facts) : stop(p, .named), facts)) }
         /// Why a service the owner named can't answer; nil when it can.
         func missing(_ p: Provider) -> String? {
             if p == home || ready(p) { return nil }
@@ -128,21 +128,18 @@ enum ModelChoice {
 
         switch want(words, names: names) {
         case .everyday:
-            return route(stop(home, .everyday))
+            return route(.everyday)
         case .careful:
-            return route(stop(home, .careful))
+            return route(.careful)
         case .hard:
-            if let own = homeModels.first, home.strong.contains(own) { return route(stop(home, .hard)) }
-            let best = ([home] + order).first { p in (p == home || mayJoin(p)) && p.hardModel.map { usable(p, $0) } == true }
-            guard let best, let model = best.hardModel else { return route(stop(home, .hard)) }
-            return route(Stop(service: best, models: [model], kind: .hard))
+            return route(.hard)
         case .named(let p):
             if let why = missing(p) { return .say(why) }
-            return route(stop(p, p == home ? .everyday : .named))
+            return ask(p)
         case .opinion(let p):
             if let why = missing(p) { return .say(why) }
             // The everyday service, asked about its own answer or about nothing yet: an ordinary question.
-            if p == home && (last?.service ?? home) == home { return route(stop(home, .everyday)) }
+            if p == home && (last?.service ?? home) == home { return ask(home) }
             return .go([stop(p, .opinion)])
         case .second(let p):
             if let p, let why = missing(p) { return .say(why) }
@@ -159,13 +156,14 @@ enum ModelChoice {
     }
 
     /// The models Alfred may call, for the price list: those of the service in Settings, and for each other service
-    /// with a key the one it answers with. The stronger model for hard questions comes last.
-    static func priced(home: Provider, homeModels: [String], keys: Set<Provider>) -> [(Provider, String)] {
+    /// with a key the one it answers with. The stronger model for hard questions and the small local one come last.
+    static func priced(home: Provider, homeModels: [String], keys: Set<Provider>, local: String = "") -> [(Provider, String)] {
         var all = homeModels.filter { !$0.isEmpty }.map { (home, $0) }
         for p in order where p != home && keys.contains(p) { all.append((p, p.models[0])) }
         for p in order where keys.contains(p) {
             if let m = p.hardModel, !all.contains(where: { $0 == (p, m) }) { all.append((p, m)) }
         }
+        if home != .custom && !local.isEmpty { all.append((.custom, local)) }
         return all
     }
 
@@ -176,12 +174,13 @@ enum ModelChoice {
         switch kind {
         case .fallback: return own
         case .opinion: return own || (isLast && !isPrivate)
+        case .local: return !isPrivate
         case .everyday, .careful, .hard, .named: return own || !isPrivate
         }
     }
 
     /// Memories go to the service chosen for the request, never to one that only steps in or gives an opinion.
-    static func getsMemories(_ kind: Kind) -> Bool { kind != .fallback && kind != .opinion }
+    static func getsMemories(_ kind: Kind) -> Bool { ![.fallback, .opinion, .local].contains(kind) }
 
     /// An answer stays private while it may still repeat a private one: only web lookups lead away from it.
     static func isPrivate(saw: Bool, sentPrivate: Bool, tools: Set<String>) -> Bool {
@@ -209,9 +208,9 @@ enum ModelChoice {
         let others = failed.filter { $0.service != stop.service }
         if !others.isEmpty {
             return others.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ")
-                + ", so \(stop.service.short) answered\(memories && !getsMemories(stop.kind) ? ", without your memories" : "")."
+                + ", so \(stop.short) answered\(memories && !getsMemories(stop.kind) ? ", without your memories" : "")."
         }
-        guard stop.service != home else { return nil }
+        guard stop.service != home, stop.kind != .local else { return nil }
         return stop.kind == .hard ? "I put this one to \(stop.service.short)." : "This is \(stop.service.short)'s answer."
     }
 }
