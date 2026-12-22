@@ -111,8 +111,14 @@ class SafeToolRegistry:
                 if isinstance(node.value, bool):
                     raise ToolExecutionError("Boolean values are not arithmetic operands.")
                 try:
-                    number = Decimal(str(node.value))
-                except InvalidOperation as exc:
+                    if isinstance(node.value, float):
+                        literal = ast.get_source_segment(normalized, node)
+                        if literal is None:
+                            raise ToolExecutionError("Invalid numeric constant.")
+                        number = Decimal(literal.replace("_", ""))
+                    else:
+                        number = Decimal(str(node.value))
+                except (InvalidOperation, ValueError) as exc:
                     raise ToolExecutionError("Invalid numeric constant.") from exc
                 if not number.is_finite() or abs(number) > MAX_ABS_RESULT:
                     raise ToolExecutionError("Number is outside the supported range.")
