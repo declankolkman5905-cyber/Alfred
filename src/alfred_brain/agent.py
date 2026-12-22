@@ -64,8 +64,8 @@ class AgentEngine:
         memory_items: list[dict[str, Any]] | None = None,
     ) -> ProviderResult:
         """Generate an answer and execute only validated local tool calls."""
-        agent_instruction = system_instruction + TOOL_SYSTEM_INSTRUCTIONS.format(
-            max_tool_calls=self._max_tool_calls
+        agent_instruction = system_instruction + TOOL_SYSTEM_INSTRUCTIONS.replace(
+            "{max_tool_calls}", str(self._max_tool_calls)
         )
         result = await self._generate(
             provider,
