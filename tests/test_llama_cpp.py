@@ -64,3 +64,9 @@ async def test_llama_cpp_provider_rejects_empty_native_response():
             max_output_tokens=64,
         )
     await provider.aclose()
+
+
+def test_llama_cpp_provider_fails_clearly_when_model_file_is_missing(tmp_path):
+    missing = tmp_path / "missing.gguf"
+    with pytest.raises(FileNotFoundError, match="configured GGUF model file"):
+        LlamaCppProvider(model_path=str(missing))
