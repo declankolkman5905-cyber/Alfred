@@ -3,6 +3,7 @@
 ## Current controls
 
 - Bearer authentication with a distinct configured key for each client application.
+- Startup validation rejects an empty client-key map, unknown client identities, and a missing credential for the configured default provider.
 - Server-derived client identity; clients cannot spoof another app in the request.
 - Constant-time comparison for configured API key values; client secrets must be unique, at least 32 characters, printable ASCII values, and generated from a cryptographically secure random source, and non-ASCII bearer tokens are rejected.
 - Local SQLite database files are created with owner-only (0600) permissions on POSIX systems.
