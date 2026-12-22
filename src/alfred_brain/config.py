@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     max_context_messages: int = Field(default=12, ge=0, le=100)
     max_context_memories: int = Field(default=12, ge=0, le=50)
     max_output_tokens: int = Field(default=1200, ge=1, le=8192)
+    agent_max_tool_calls: int = Field(default=2, ge=0, le=3)
     gemini_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
     anthropic_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
 
