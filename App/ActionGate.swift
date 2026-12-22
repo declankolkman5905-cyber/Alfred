@@ -137,6 +137,40 @@ extension ActionGate {
         return words.range(of: "\\b\(contactWords)\\b", options: options) != nil && words.range(of: denial, options: options) == nil
     }
 
+    private static let runWords = "(?:run|start|launch|use|execute|trigger|open)"
+
+    /// A shortcut that is not a listed helper: the owner said its name and asked for it in this request.
+    static func askedToRun(_ name: String, in words: String) -> Bool {
+        let named = "(?<![\\p{L}\\p{N}_])\(NSRegularExpression.escapedPattern(for: name))(?![\\p{L}\\p{N}_])"
+        let denial = "\\b(?:don['’]?t|do not|never|no need to)\\s+(?:(?:you|ever|please|actually|even|go|and|try|to)\\s+){0,3}\(runWords)\\b"
+        let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        return name.count > 2 && words.range(of: named, options: options) != nil
+            && words.range(of: "\\b\(runWords)\\b", options: options) != nil && words.range(of: denial, options: options) == nil
+    }
+
+    /// The travel mode Maps opens for a `dirflg` code.
+    static func travelMode(_ code: String?) -> String {
+        code == "w" ? "Walking" : code == "r" ? "Transit" : "Driving"
+    }
+
+    /// A model's on/off value: a boolean, 0 or 1, or a word for either. nil for anything else.
+    static func switchState(_ value: Any?) -> Bool? {
+        if let n = value as? NSNumber { return n.doubleValue == 1 ? true : n.doubleValue == 0 ? false : nil }
+        guard let s = value as? String else { return nil }
+        return ["true": true, "on": true, "1": true, "false": false, "off": false, "0": false][s.trimmingCharacters(in: .whitespaces).lowercased()]
+    }
+
+    /// A model's brightness as 0 to 1; above 1, or with a % sign, it is a percentage. nil for anything else.
+    static func brightness(_ value: Any?) -> Double? {
+        // A JSON true is also a number (1) to Foundation, but it is not a level.
+        if let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+        var text = (value as? String)?.trimmingCharacters(in: .whitespaces)
+        let percent = text?.hasSuffix("%") == true
+        if percent { text?.removeLast() }
+        guard let x = text.flatMap({ Double($0) }) ?? (value as? NSNumber)?.doubleValue, x >= 0, x <= 100 else { return nil }
+        return percent || x > 1 ? x / 100 : x
+    }
+
     static func isEmail(_ s: String) -> Bool {
         s.range(of: "^[^\\s@,;:/?&#]+@[^\\s@,;:/?&#]+$", options: .regularExpression) != nil
     }

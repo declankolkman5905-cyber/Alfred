@@ -97,6 +97,7 @@ final class ActionLogStore: ObservableObject {
     // Touched only on `queue`.
     private var held: [ActionLogEntry] = []
     private var pending: [ActionLogEntry] = []
+    private var dropped = 0
     private var loaded = false
 
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -124,6 +125,7 @@ final class ActionLogStore: ObservableObject {
         queue.async {
             self.held = []
             self.pending = []
+            self.dropped = 0
             self.loaded = true
             if self.write([]) { self.publish(notice: nil) }
         }
@@ -147,7 +149,10 @@ final class ActionLogStore: ObservableObject {
             }
         }
         pending.append(entry)
-        if pending.count > Self.maxPending { pending.removeFirst(pending.count - Self.maxPending) }
+        if pending.count > Self.maxPending {
+            dropped += pending.count - Self.maxPending
+            pending.removeFirst(pending.count - Self.maxPending)
+        }
         flush()
     }
 
@@ -165,7 +170,9 @@ final class ActionLogStore: ObservableObject {
         if write(combined) {
             held = combined
             pending = []
-            publish(notice: nil, keepNotice: true)
+            let lost = dropped > 0 ? "\(dropped) older \(dropped == 1 ? "entry" : "entries") could not be recorded while the phone was locked." : nil
+            dropped = 0
+            publish(notice: lost, keepNotice: true)
         }
     }
 

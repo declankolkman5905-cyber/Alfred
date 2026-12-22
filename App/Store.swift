@@ -114,8 +114,8 @@ final class Settings: ObservableObject {
     /// Arrival brief: opt-in, off by default. The home point stays on this phone (never sent to the model or logged).
     @Published var arrivalBriefOn: Bool { didSet { Self.d.set(arrivalBriefOn, forKey: "arrivalBriefOn") } }
     @Published var hasHomeLocation: Bool { didSet { Self.d.set(hasHomeLocation, forKey: "hasHomeLocation") } }
-    @Published var homeLat: Double { didSet { Self.d.set(homeLat, forKey: "homeLat") } }
-    @Published var homeLon: Double { didSet { Self.d.set(homeLon, forKey: "homeLon") } }
+    @Published var homeLat: Double { didSet { Self.saveHome(homeLat, homeLon) } }
+    @Published var homeLon: Double { didSet { Self.saveHome(homeLat, homeLon) } }
     @Published var briefingMinute: Int { didSet { Self.d.set(briefingMinute, forKey: "briefingMinute") } }
     @Published var language: String { didSet { Self.d.set(language, forKey: "language") } }
     @Published var helpers: [Helper] { didSet { Self.d.set(try? JSONEncoder().encode(helpers), forKey: "helpers") } }
@@ -151,12 +151,25 @@ final class Settings: ObservableObject {
         briefingOn = d.object(forKey: "briefingOn") as? Bool ?? false
         briefingHour = d.object(forKey: "briefingHour") as? Int ?? 7
         arrivalBriefOn = d.object(forKey: "arrivalBriefOn") as? Bool ?? false
-        hasHomeLocation = d.object(forKey: "hasHomeLocation") as? Bool ?? false
-        homeLat = d.object(forKey: "homeLat") as? Double ?? 0
-        homeLon = d.object(forKey: "homeLon") as? Double ?? 0
+        // A home point kept in defaults by an earlier version moves to the Keychain.
+        if let lat = d.object(forKey: "homeLat") as? Double, let lon = d.object(forKey: "homeLon") as? Double { Self.saveHome(lat, lon) }
+        let home = Self.homePoint(Keychain.get("home"))
+        hasHomeLocation = home != nil && d.bool(forKey: "hasHomeLocation")
+        homeLat = home?.lat ?? 0
+        homeLon = home?.lon ?? 0
         briefingMinute = d.object(forKey: "briefingMinute") as? Int ?? (d.object(forKey: "briefingHour") == nil ? 30 : 0)   // keep a time already chosen
         language = d.string(forKey: "language") ?? "en-US"
         if let data = d.data(forKey: "helpers"), let h = try? JSONDecoder().decode([Helper].self, from: data) { helpers = h } else { helpers = [] }
+    }
+
+    /// One item for the pair, never restored to another device; readable while locked, for the arrival brief.
+    private static func saveHome(_ lat: Double, _ lon: Double) {
+        guard Keychain.set("home", "\(lat),\(lon)", accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) else { return }
+        d.removeObject(forKey: "homeLat"); d.removeObject(forKey: "homeLon")
+    }
+    private static func homePoint(_ s: String) -> (lat: Double, lon: Double)? {
+        let p = s.split(separator: ",").compactMap { Double($0) }
+        return p.count == 2 ? (p[0], p[1]) : nil
     }
 
     var manner: Manner { Manner.from(mannerRaw) }
@@ -198,17 +211,19 @@ enum Keychain {
         return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
     }
     static let changed = Notification.Name("jarvis.keychain.changed")
-    static func set(_ account: String, _ value: String) {
+    /// False when the value could not be written.
+    @discardableResult
+    static func set(_ account: String, _ value: String, accessible: CFString = kSecAttrAccessibleAfterFirstUnlock) -> Bool {
         defer { NotificationCenter.default.post(name: changed, object: nil) }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
                                    kSecAttrAccount as String: account]
         SecItemDelete(base as CFDictionary)
         let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !v.isEmpty else { return }
+        guard !v.isEmpty else { return true }
         var add = base
         add[kSecValueData as String] = Data(v.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(add as CFDictionary, nil)
+        add[kSecAttrAccessible as String] = accessible
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 }
 

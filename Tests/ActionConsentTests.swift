@@ -76,7 +76,7 @@ final class ActionConsentTests: XCTestCase {
         XCTAssertEqual(ActionLog.reason("opened_for_review"), "The destination opened; any final step remains for you.")
     }
 
-    func testNestedAgentsShareConsentScopesAndActionBudget() {
+    func testTwoToolEnvsOnOneSessionShareItsState() {
         let session = ToolSession()
         let parent = ToolEnv(userText: "Plan my day.", session: session)
         let child = ToolEnv(userText: "Check my calendar.", session: session)
