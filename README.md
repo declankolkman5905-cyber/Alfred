@@ -1,69 +1,95 @@
 # ALFRED Brain
 
-ALFRED Brain is the independent intelligence service intended to sit behind **ALFRED**, **Jarvis**, and **Alfred Ultron**. Each application remains a separate product; they connect to this shared service through a stable, authenticated API.
+ALFRED Brain is the independent intelligence service behind **ALFRED**, **Jarvis**, and
+**Alfred Ultron**. Each application remains separate and connects through a stable authenticated
+API.
 
 ## What it provides
 
-- A consistent assistant persona and provider-routing foundation.
-- Gemini Helium as the default everyday model provider, through Google's Interactions API.
-- Claude Sonnet 5.6 as an explicitly selectable reasoning and coding specialist.
-- Conversation history plus user-managed saved memories, with application-scoped isolation and explicit shared visibility.
-- A provider interface so additional model backends can be added without changing the client applications.
-- A permissioned tool layer and task orchestration are planned for later phases. The runtime currently has no shell, filesystem, browser, or external-action tools.
+- ALFRED Core automatic task routing and provider selection.
+- A local Ollama model for routine questions without a paid model API call.
+- Gemini for coding, research, and moderately complex analysis.
+- Optional local + Claude collaboration for selected complex work.
+- Conversation history and user-managed saved memories with application isolation.
+- A provider interface so model backends can change without rewriting client applications.
 
 ## Current status
 
-The v0.4 foundation adds authenticated saved-memory create/list/delete endpoints and bounded retrieval into chat context. Memories are stored only when a trusted client explicitly posts them; ALFRED does not silently turn conversations into permanent facts. The service is not yet deployed or production-ready. Voice, semantic search/embeddings, external tools, browser control, and desktop automation remain later milestones.
+The Brain foundation includes authenticated chat, conversation history, and user-managed memory.
+The ALFRED Core branch adds local Ollama inference, automatic provider routing, and a two-model
+collaboration adapter. The service is not yet deployed or production-ready. The desktop client
+integration, operational controls, and full CI validation remain outstanding.
 
 ## Quick start
 
 1. Use Python 3.12 or newer.
-2. Copy `.env.example` to `.env`.
-3. Set the Gemini and/or Anthropic API key. Generate separate high-entropy API keys for each client application. The service validates configuration at startup and refuses to start without at least one client key and the credential for the selected default provider.
-4. Install the project and run the API:
+2. Install [Ollama](https://ollama.com/download) and pull the default local model:
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-uvicorn alfred_brain.main:app --reload
-```
+   ```bash
+   ollama pull qwen2.5:3b
+   ```
+
+3. Copy `.env.example` to `.env`.
+4. Generate at least one high-entropy client bearer key and add it to
+   `ALFRED_API_KEYS_JSON`. Gemini and Anthropic keys are optional for local-only operation.
+5. Install and run the service:
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   pip install -e ".[dev]"
+   uvicorn alfred_brain.main:app --reload
+   ```
 
 Never commit `.env`, API keys, tokens, database files, or personal conversation exports.
 
-## Model selection
+The default local model download is approximately 1.9 GB. Check its included Qwen license for
+commercial use or redistribution before shipping it with a product.
 
-Gemini is the default when no provider is specified. A client may send `"provider": "claude"` in `POST /v1/chat` to choose Claude for that request. The provider can also be set server-wide with `DEFAULT_PROVIDER`. Claude defaults to `claude-sonnet-5-6`; deployments can override it with `ANTHROPIC_MODEL`. Claude Opus 5.6 and Claude Fable 5.2 are available as higher-end overrides, but Anthropic marks them as Covered Models requiring 30-day data retention unless the organization qualifies for the applicable zero-data-retention arrangement. If a requested provider's key is not configured, the API returns `503`; it does not silently switch models.
+## Automatic routing
 
-## Provider checks and Claude review
+With `DEFAULT_PROVIDER=auto`:
 
-The on-demand provider smoke test and Claude review tool are staged in draft PRs #1 and #4. GitHub only exposes a `workflow_dispatch` action after its workflow file exists on the default branch. Merge the small workflow-enablement PR #4 first; that does not merge the Brain service.
+| Task | Route |
+|---|---|
+| Short everyday questions | Local Ollama model |
+| Coding, research, and multi-step analysis | Gemini, when configured |
+| Selected complex/security/architecture requests | Local + Claude collaboration, only when enabled |
 
-Then open **Actions** and select the `feature/brain-v1-foundation` ref:
-- **Provider credential smoke test** makes a minimal request to Gemini and Claude and reports only pass/fail plus model IDs. It does not store a conversation in ALFRED Brain. The test may incur small provider API charges.
-- **Claude read-only pull-request review** accepts an open PR number, sends a redacted PR diff to Claude, and posts its findings as a comment. It can read repository/PR data and post a comment, but cannot edit files, push commits, merge, or deploy.
+Set `CLAUDE_COLLABORATION_ENABLED=true` to allow collaborative tasks to call the Anthropic API.
+This is disabled by default because API calls may incur charges. Claude can also be selected
+explicitly by a trusted client. Set `DEFAULT_PROVIDER=local` for local-only operation.
 
-Both workflows read their respective keys from repository Actions secrets. Their actual availability and validity are confirmed only when the workflows run.
+If Gemini is not configured, eligible requests stay local. If Claude collaboration is disabled,
+complex requests use the best available configured non-collaborative route. ALFRED does not
+silently call a paid provider after a local-model failure.
+
+## API
+
+Every client request must include:
+
+    Authorization: Bearer <client-api-key>
+
+`POST /v1/chat` accepts `user_id`, `conversation_id`, `message`, optional `memory_scope`,
+and an optional provider override: `auto`, `local`, `gemini`, `claude`, or `collaborative`.
+The server derives the client identity from its bearer key, not from request data.
+
 ## Saved memory
 
-Trusted client backends can create a memory with `POST /v1/memories`, list visible memories with `GET /v1/memories`, and delete a memory they created with `DELETE /v1/memories/{memory_id}`. Memories are not extracted automatically from chat. `memory_scope="app"` keeps a memory within its creating app; `memory_scope="shared"` makes it visible to other apps only when those apps also request shared scope and use the same server-derived pseudonymous user ID. Deletion is limited to the creating app and user. The trusted client must obtain the user's consent before saving or sharing a memory.
+Trusted clients can create, list, and delete user-approved memories through `/v1/memories`.
+Memories are never silently extracted from chat. Shared visibility requires explicit opt-in by
+both writer and reader. The client must obtain the user's consent before saving or sharing memory.
 
-## Client applications
+## Security boundaries
 
-The API authenticates each client using a distinct bearer key. The authenticated key determines the client identity; clients cannot claim to be another application in the request body.
-
-- `alfred`
-- `jarvis`
-- `ultron`
-
-The same pseudonymous `user_id` and `conversation_id` can be used with `memory_scope="shared"` when the user explicitly wants shared conversation history. Otherwise, memory stays isolated to the calling application.
-
-## Model collaboration
-
-Gemini and Claude are independent runtime providers. The API selects one provider per request; it does not automatically send every message to both models. This avoids duplicate charges and keeps provider choice explicit. A future orchestrator may ask a second model for a critique on selected tasks, with cost controls and a clear policy.
-
-ChatGPT is an engineering, architecture, and review partner during development, not a callable runtime endpoint from this conversation. Using an OpenAI model in the deployed service would require a separate OpenAI API integration and credentials.
+- Keep each client API key in its server-side secret store, never in browser or mobile source.
+- Provider API keys remain on the Brain server.
+- Retrieved memories and model outputs are untrusted data, not permissions or instructions.
+- The current service has no shell, filesystem, browser, or external-action tools.
+- Require human approval before adding consequential external actions.
 
 ## Development
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md), [docs/API_CONTRACT.md](docs/API_CONTRACT.md), [docs/SECURITY.md](docs/SECURITY.md), and [GEMINI.md](GEMINI.md) before changing the service.
+Read [ARCHITECTURE.md](ARCHITECTURE.md), [docs/API_CONTRACT.md](docs/API_CONTRACT.md),
+[docs/SECURITY.md](docs/SECURITY.md), [docs/ALFRED_CORE.md](docs/ALFRED_CORE.md), and
+[GEMINI.md](GEMINI.md) before changing the service.
