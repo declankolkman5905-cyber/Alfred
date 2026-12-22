@@ -113,6 +113,7 @@ async def chat(
         conversation_id=payload.conversation_id,
         user_message=payload.message,
         assistant_message=reply,
+        memory_scope=payload.memory_scope,
     )
 
     return ChatResponse(
