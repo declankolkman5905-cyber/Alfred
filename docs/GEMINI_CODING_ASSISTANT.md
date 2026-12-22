@@ -6,7 +6,7 @@ This repository includes Google's official Gemini CLI GitHub Action, adapted for
 
 After this setup pull request is merged into the default branch and GitHub Actions runners are available, comment on an issue or pull request as the repository owner:
 
-`@gemini-cli Review PR #1 in depth. Focus on API security, memory isolation, provider SDK behavior, SQLite lifecycle, dependency risk, tests, and CI. Report findings with file paths and line references. Do not change files.`
+`@gemini-cli Review PR #1 in depth. Focus on API security, conversation and saved-memory isolation, shared-memory consent, memory deletion and quotas, saved-memory prompt-injection boundaries, provider SDK behavior, SQLite lifecycle, dependency risk, tests, and CI. Report findings with file paths and line references. Do not change files.`
 
 Gemini will inspect the code and post findings or a plan. Planning is read-only apart from the review/plan comment.
 
