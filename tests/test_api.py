@@ -32,6 +32,12 @@ def api_client(tmp_path, monkeypatch):
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": api_key}),
         gemini_api_key="g" * 64,
+        anthropic_api_key="a" * 64,
+        gemini_enabled=True,
+        anthropic_enabled=True,
+        claude_collaboration_enabled=True,
+        gemini_monthly_request_limit=10,
+        anthropic_monthly_request_limit=10,
         database_path=str(tmp_path / "api-test.db"),
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
@@ -81,6 +87,7 @@ def test_client_identity_cannot_be_spoofed_in_request_body(api_client) -> None:
 def test_requested_provider_without_key_returns_503(api_client) -> None:
     client, api_key = api_client
 
+    main.app.state.providers.pop("claude", None)
     response = client.post(
         "/v1/chat",
         json=chat_payload(provider="claude"),
@@ -449,3 +456,20 @@ def test_shared_saved_memories_require_writer_and_reader_opt_in(tmp_path, monkey
         )
         assert cannot_delete.status_code == 404
         assert can_delete.status_code == 204
+
+
+
+def test_usage_endpoint_requires_auth_and_discloses_only_counters(api_client) -> None:
+    client, api_key = api_client
+    unauthorized = client.get("/v1/usage")
+    assert unauthorized.status_code == 401
+
+    response = client.get(
+        "/v1/usage",
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["requests"]["gemini"] == {"used": 0, "limit": 10}
+    assert data["requests"]["anthropic"] == {"used": 0, "limit": 10}
+    assert "api_key" not in response.text.lower()
