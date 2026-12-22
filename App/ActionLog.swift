@@ -42,7 +42,7 @@ enum ActionLog {
         "get_weather": "Weather lookup", "get_location": "Read location", "device_status": "Read device status",
         "find_contact": "Look up contact", "list_reminders": "Read reminders", "list_events": "Read calendar",
         "deep_research": "Deep research", "list_agents": "Read custom agents", "run_agent": "Run custom agent",
-        "flashlight": "Flashlight", "set_brightness": "Screen brightness", unknown: "Something else"
+        "flashlight": "Flashlight", "set_brightness": "Screen brightness", "share_screen": "Share screen", "stop_sharing": "Stop sharing", unknown: "Something else"
     ]
 
     static let reasons: [String: String] = [

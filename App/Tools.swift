@@ -156,7 +156,7 @@ final class ToolEnv {
                     screenMentioned: Settings.shared.screenMode == "always" || ScreenGrab.wanted(userText),
                     clipboardMentioned: userText.range(of: "\\b(clipboard|copied|pasted?)\\b", options: [.regularExpression, .caseInsensitive]) != nil,
                     followsOutside: session.followsOutside, outsideInHistory: session.outsideInHistory,
-                    memoryAttached: session.memoryAttached)
+                    memoryAttached: session.memoryAttached, sharingOff: !SharedScreen.isLive)
     }
     func decide(_ tool: String) async -> ConsentDecision {
         ConsentPolicy.decide(tool, await facts(), mode: Settings.shared.approvalMode)
@@ -216,7 +216,9 @@ enum Tools {
         ToolSpec(name: "call", description: "Start a phone or FaceTime call (iPhone asks to confirm). Use find_contact first.", params: obj(["number": str("Phone number or FaceTime email"), "type": choice("Call type", ["phone", "facetime", "facetime_audio"])], ["number"])),
         ToolSpec(name: "open_app", description: "Open an app on the phone.", params: obj(["name": str("App name, e.g. Spotify, Settings, Maps")], ["name"])),
         ToolSpec(name: "open_url", description: "Open a website or app link.", params: obj(["url": str("Full URL")], ["url"])),
-        ToolSpec(name: "start_pilot", description: "Start the screen pilot for a multi-step task in another app: Alfred watches the shared screen and guides the user one step at a time. The user reviews the goal and presses Start.", params: obj(["goal": str("What the user wants done, e.g. Turn on Dark Mode in Settings")], ["goal"])),
+        ToolSpec(name: "share_screen", description: "Open iOS's screen sharing sheet so Alfred can watch the screen. Use for 'share my screen' or 'watch my screen'. The user taps Start Broadcast.", params: obj()),
+        ToolSpec(name: "stop_sharing", description: "Stop sharing the screen with Alfred.", params: obj()),
+        ToolSpec(name: "start_pilot", description: "Start the screen pilot for a multi-step task in another app: Alfred watches the shared screen and guides the user one step at a time. The user reviews the goal and presses Start. If sharing is off, the sharing sheet opens and the pilot starts by itself once the user has tapped Start Broadcast. Use it for guiding through a chess game, homework on the screen, or steps in another app.", params: obj(["goal": str("What the user wants done, e.g. Turn on Dark Mode in Settings")], ["goal"])),
         ToolSpec(name: "directions", description: "Open Maps with directions.", params: obj(["destination": str("Place or address"), "mode": choice("Travel mode", ["driving", "walking", "transit"])], ["destination"])),
         ToolSpec(name: "play_music", description: "Open Apple Music or Spotify to search results (the user taps play).", params: obj(["query": str("What to play"), "app": choice("Music app", ["apple", "spotify"])], ["query"])),
         ToolSpec(name: "run_shortcut", description: "Run one of the user's Apple Shortcuts by name (helpers listed in your instructions, or one the user named).", params: obj(["name": str("Exact shortcut name"), "input": str("Optional text input")], ["name"])),
@@ -313,7 +315,7 @@ enum Tools {
         "find_checkmate", "remember", "forget", "search_memory", "save_note", "read_clipboard", "copy_to_clipboard",
         "get_weather", "get_location", "device_status", "find_contact", "list_reminders", "list_events",
         "deep_research", "list_agents", "run_agent", "send_message", "send_email", "call", "open_app", "open_url",
-        "directions", "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot",
+        "directions", "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot", "share_screen", "stop_sharing",
         "create_reminder", "create_event", "flashlight", "set_brightness"
     ]
 
@@ -720,26 +722,49 @@ enum Tools {
                   u.range(of: "^(javascript|data|file|shortcuts):", options: [.regularExpression, .caseInsensitive]) == nil else { return env.fail("link_not_allowed", "That link isn't allowed.") }
             guard u.count <= 1000 else { return env.fail("link_not_allowed", "That link is too long to show you in full, so I won't open it.") }
             return queue(env, u, ActionGate.linkLabel(u), preview: u)
+        case "share_screen":
+            let state = await MainActor.run { SharedScreen.state }
+            if state.isLive { return "Screen sharing is already on." }
+            // The pilot covers the main screen and has a Screen button of its own.
+            if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail("pilot_open", "The pilot is open, master. Tap Screen there.") }
+            if state.isImpossible { return env.fail("no_access", state.line) }
+            guard await askAction(env, "Share your screen?", "iPhone's sharing sheet opens. Nothing is shared until you tap Start Broadcast.", approve: "Open the sheet", action: "open screen sharing") else { return consentDenied(env, "opened screen sharing") }
+            return await MainActor.run {
+                if UIApplication.shared.applicationState == .background {
+                    return env.fail("no_access", "I can only open the sharing sheet while you are looking at me, master. Open me and ask again.")
+                }
+                Assistant.shared.shareScreen()
+                return "The sharing sheet is opening. Tell the user in one short sentence to tap Start Broadcast."
+            }
+        case "stop_sharing":
+            let state = await MainActor.run { SharedScreen.state }
+            if !state.isLive && state != .starting && state != .noPicture { return "Sharing is already off." }
+            guard await askAction(env, "Stop sharing your screen?", "Alfred stops seeing your screen.", approve: "Stop sharing", action: "stop screen sharing") else { return consentDenied(env, "stopped sharing") }
+            await MainActor.run { Assistant.shared.stopSharing() }
+            return "Sharing is ending; iPhone shows a short notice."
         case "start_pilot":
             let goal = s(a, "goal").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
             // An open pilot blocks every sheet, so say so instead of asking.
             if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail("pilot_open", "The pilot is already open.") }
+            // Only when the owner asked and sharing is off (ConsentPolicy): their tap on Start Broadcast is still to come.
+            let sharesFirst = await env.decide("start_pilot") == .run
             guard await askAction(env, "Start the screen pilot?", "Alfred will open the screen pilot for this goal. The pilot may read on-screen information that you choose to share:\n\n\(goal)", approve: "Open pilot", action: "start screen pilot") else {
                 return consentDenied(env, "started the screen pilot")
             }
             let opened = await MainActor.run { () -> Bool in
                 if Assistant.shared.pilotOpen { return false }
-                Assistant.shared.pilotRequest = goal
+                Assistant.shared.pilotRequest = PilotRequest(goal: goal, sharesFirst: sharesFirst)
                 return true
             }
-            return opened ? "Opening the pilot." : env.fail("pilot_open", "The pilot is already open.")
+            guard opened else { return env.fail("pilot_open", "The pilot is already open.") }
+            return sharesFirst ? "Opening the pilot and the sharing sheet. Tell the user in one short sentence to tap Start Broadcast and go to the app." : "Opening the pilot."
         case "directions":
             let mode = ["walking": "w", "transit": "r"][s(a, "mode")] ?? "d"
             return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))")
         case "play_music":
             let q = s(a, "query")
-            if s(a, "app") == "spotify" { return queue(env, "spotify:search:\(urlEncode(q))", "Spotify opens to results for \(q); the user taps play") }
+            if s(a, "app") == "spotify" { return queue(env, "https://open.spotify.com/search/\(urlEncode(q))", "Spotify opens to results for \(q); the user taps play", preview: "Search: \(q)") }
             return queue(env, "https://music.apple.com/search?term=\(urlEncode(q))", "Apple Music opens to results for \(q); the user taps play", preview: "Search: \(q)")
         case "run_shortcut":
             let nm = s(a, "name"), low = nm.lowercased()
@@ -927,7 +952,7 @@ enum CustomAgents {
     /// native approval and device-owner authentication in addition to the run approval.
     private static let phoneActionTools: Set<String> = [
         "send_message", "send_email", "call", "open_app", "open_url", "directions",
-        "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot"
+        "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot", "share_screen", "stop_sharing"
     ]
 
     static func run(_ def: Def, task: String, env: ToolEnv) async -> String {

@@ -91,6 +91,8 @@ struct OriginFacts: Equatable {
     var memoryAttached = false
     /// What a web tool would send is the owner's own words, empty, or a link this turn's searches listed.
     var knownText = false
+    /// Screen sharing is off, so the owner's own tap on Start Broadcast still has to come.
+    var sharingOff = false
 
     var ownerDirect: Bool { !(outsideContent || image || agent || background || pilot) }
 }
@@ -101,7 +103,7 @@ enum ConsentPolicy {
                                              "search_memory", "device_status", "read_clipboard", "look_at_screen", "agent_file"]
     private static let reversible: Set<String> = ["set_timer", "set_alarm", "create_reminder", "create_event", "set_brightness",
                                                   "flashlight", "copy_to_clipboard", "save_note", "remember", "directions",
-                                                  "play_music", "open_app", "deep_research"]
+                                                  "play_music", "open_app", "deep_research", "share_screen", "stop_sharing"]
     private static let contactTools: Set<String> = ["send_message", "send_email", "call"]
     private static let webTools: Set<String> = ["web_search", "get_news", "read_webpage"]
 
@@ -127,6 +129,8 @@ enum ConsentPolicy {
         if tool == "deep_research" && f.privateData { return .ask }
         if contactTools.contains(tool) && f.followsOutside { return .ask }
         if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
+        // Nothing is seen before the owner taps Start Broadcast; that tap is the approval.
+        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.personalText { return .run }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents"].contains(tool) { return .ask }
         return .askWithOwnerCheck
     }

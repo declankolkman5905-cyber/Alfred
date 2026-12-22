@@ -6,7 +6,10 @@ struct PilotView: View {
     @StateObject private var pilot = PilotController()
     /// A goal to prefill, such as one from the start_pilot tool.
     var initialGoal = ""
+    /// Sharing is off: open iOS's sheet and begin once another app can be seen.
+    var sharesFirst = false
     @State private var goal = ""
+    @State private var presses = 0
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -38,7 +41,16 @@ struct PilotView: View {
                 // A sheet that goes away unanswered declines its own request only, never a newer one.
                 .onDisappear { pilot.resolveConfirmation(request.id, allowed: false) }
         }
-        .onAppear { if goal.isEmpty { goal = initialGoal } }
+        .onAppear {
+            if goal.isEmpty { goal = initialGoal }
+            if sharesFirst && !SharedScreen.state.isImpossible && !SharedScreen.isLive {
+                pilot.startWhenShared(goal: goal)
+                // The pilot's own sheet has to be up before iOS's can open over it.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    presses += 1
+                }
+            }
+        }
         // Leaving the pilot stops it: the confirmation sheet lives here.
         .onDisappear { pilot.stop() }
     }
@@ -46,12 +58,16 @@ struct PilotView: View {
     private func content(_ state: ShareState) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if !state.isLive && !pilot.running { sharingHelp(state) }
+            if state.isLive && pilot.waiting {
+                Text("Sharing is on, master. Go to the app you mean and I'll begin there.")
+                    .font(.callout).foregroundStyle(Theme.highlight)
+            }
 
             HStack {
                 TextField("What should Alfred help you do?", text: $goal, axis: .vertical)
                     .lineLimit(1...3)
                     .textFieldStyle(.roundedBorder)
-                    .disabled(pilot.running)
+                    .disabled(pilot.running || pilot.waiting)
                 Button("Start") { pilot.start(goal: goal) }
                     .buttonStyle(.borderedProminent)
                     .disabled(pilot.running || !state.isLive || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -107,11 +123,15 @@ struct PilotView: View {
             Label("I can't see your screen", systemImage: "rectangle.on.rectangle.slash")
                 .font(.headline).foregroundStyle(Theme.warning)
             Text(state.line).font(.callout)
+            if pilot.waiting {
+                Text("Tap Start Broadcast, then go to the app you mean. I'll begin by myself, master.")
+                    .font(.callout).foregroundStyle(Theme.highlight)
+            }
             if !state.isImpossible {
                 Text("If the button below doesn't open a sheet: Control Center, long-press Screen Recording, choose “Alfred Screen”, then Start Broadcast.")
                     .font(.footnote).foregroundStyle(Theme.mutedText)
             }
-            ShareTile().foregroundStyle(Theme.accent)
+            ShareTile(presses: presses).foregroundStyle(Theme.accent)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.warning.opacity(0.5)))

@@ -6,13 +6,25 @@ final class ConsentPolicyTests: XCTestCase {
     private let reads = ["list_events", "list_reminders", "find_contact", "get_location", "get_weather", "search_memory",
                          "device_status", "agent_file"]
     private let reversible = ["set_timer", "set_alarm", "create_reminder", "create_event", "set_brightness", "flashlight",
-                              "copy_to_clipboard", "save_note", "remember", "directions", "play_music", "open_app", "deep_research"]
+                              "copy_to_clipboard", "save_note", "remember", "directions", "play_music", "open_app", "deep_research", "share_screen", "stop_sharing"]
     private let contact = ["send_message", "send_email", "call"]
     private let careful = ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot"]
     private let web = ["web_search", "get_news", "read_webpage"]
 
     private func expect(_ tools: [String], _ facts: OriginFacts, _ expected: ConsentDecision, mode: String = "smart", line: UInt = #line) {
         for t in tools { XCTAssertEqual(ConsentPolicy.decide(t, facts, mode: mode), expected, "\(t), mode \(mode), \(facts)", line: line) }
+    }
+
+    func testAskingForThePilotWithSharingOffNeedsNoSecondSheet() {
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(sharingOff: true), mode: "smart"), .run)
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(sharingOff: true), mode: "always"), .ask)
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(sharingOff: false), mode: "smart"), .ask)
+        for f in [OriginFacts(outsideContent: true, sharingOff: true), OriginFacts(image: true, sharingOff: true), OriginFacts(agent: true, sharingOff: true), OriginFacts(background: true, sharingOff: true), OriginFacts(pilot: true, sharingOff: true)] {
+            XCTAssertEqual(ConsentPolicy.decide("start_pilot", f, mode: "smart"), .askWithOwnerCheck)
+        }
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(followsOutside: true, sharingOff: true), mode: "smart"), .ask)
+        XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(personalText: true, sharingOff: true), mode: "smart"), .ask)
+        XCTAssertEqual(ConsentPolicy.decide("run_agent", OriginFacts(sharingOff: true), mode: "smart"), .ask)
     }
 
     func testTheOwnersOwnRequestsRunAtOnce() {

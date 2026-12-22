@@ -38,6 +38,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         folder.remove(.stop)       // an old note never stops a new share
         folder.removePictures()    // left behind if iOS closed the last one
         status = ShareStatus(started: Date())
+        alfredSince = folder.front(now: Date())   // the first picture may come before the first tick, and it shows Alfred himself
         folder.write(status)
         let timer = DispatchSource.makeTimerSource(queue: io)
         timer.schedule(deadline: .now() + 0.25, repeating: 0.25, leeway: .milliseconds(50))
@@ -164,6 +165,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// Ends the share from here; iOS shows the owner the sentence. Not under `lock`: iOS may call back at once.
     private func end(saying line: String) {
         finish()
-        finishBroadcastWithError(NSError(domain: "Alfred", code: 1, userInfo: [NSLocalizedDescriptionKey: line]))
+        finishBroadcastWithError(NSError(domain: "Alfred", code: 1, userInfo: [NSLocalizedDescriptionKey: line, NSLocalizedFailureReasonErrorKey: line]))
     }
 }

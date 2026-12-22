@@ -17,6 +17,8 @@ final class PilotController: ObservableObject {
         let reasons: [String]
     }
 
+    @Published private(set) var waiting = false
+    private var shareWait: Task<Void, Never>?
     @Published private(set) var entries: [PilotLogEntry] = []
     /// The latest instruction Jarvis spoke. The only model text shown.
     @Published private(set) var spoken: String?
@@ -50,7 +52,46 @@ final class PilotController: ObservableObject {
 
     // MARK: run and stop
 
+    /// Begins by itself once the owner has tapped Start Broadcast and gone to another app.
+    func startWhenShared(goal: String) {
+        let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !running, !waiting, !goal.isEmpty else { return }
+        waiting = true
+        outcome = nil
+        let asked = Date()
+        Assistant.shared.voice.beginKeepAlive() // iOS would suspend Alfred when the owner goes to the other app.
+        shareWait = Task { [weak self] in
+            let deadline = Date().addingTimeInterval(120)
+            while !Task.isCancelled, Date() < deadline {
+                if SharedScreen.isLive, let other = SharedScreen.folder?.status?.other, other > asked {
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.waiting = false
+                let seen = SharedScreen.isLive && (SharedScreen.folder?.status?.other ?? .distantPast) > asked
+                if seen {
+                    self.start(goal: goal)
+                    if !self.running {
+                        Assistant.shared.voice.endKeepAlive()
+                    }
+                } else {
+                    Assistant.shared.voice.endKeepAlive()
+                    self.outcome = SharedScreen.isLive ? ShareState.onlyAlfred : SharedScreen.state.line
+                }
+            }
+        }
+    }
+
     func start(goal: String) {
+        if waiting {
+            shareWait?.cancel()
+            shareWait = nil
+            waiting = false
+        }
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, !goal.isEmpty, SharedScreen.isLive else { return }
         stopFlag.reset()
@@ -73,6 +114,13 @@ final class PilotController: ObservableObject {
 
     /// The emergency stop: sets the flag, cancels the run and answers any open question with no.
     func stop() {
+        if waiting {
+            shareWait?.cancel()
+            shareWait = nil
+            waiting = false
+            Assistant.shared.voice.endKeepAlive()
+            return
+        }
         guard running else { return }
         stopFlag.stop()
         task?.cancel()
@@ -206,12 +254,25 @@ final class PilotController: ObservableObject {
         entries.sort { $0.step < $1.step }
     }
 
+    /// Extra rules for the model when the goal is a chess game or homework.
+    nonisolated static func hint(for goal: String) -> String {
+        let lower = goal.lowercased()
+        let words = Set(lower.split { !$0.isLetter }.map(String.init))
+        if words.contains("chess") || words.contains("checkmate") {
+            return "\nChess: say exactly one move at a time, as piece, from-square and to-square, for the side the user plays. Look again after the opponent has moved. If you can't read the board for certain, say so instead of guessing. In your first sentence add that chess sites forbid help in live games against other people."
+        }
+        if words.contains("homework") || words.contains("maths") || words.contains("math") || words.contains("assignment") || words.contains("worksheet") {
+            return "\nHomework: read the question on the screen, explain the way in short steps, and give the final answer when the user asks for it. If you can't read something, say so."
+        }
+        return ""
+    }
+
     /// The goal plus a compact JSON history of earlier steps.
     nonisolated static func prompt(goal: String, history: [PilotHistoryEntry]) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = (try? encoder.encode(history)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        return "Goal: \(goal)\nEarlier steps (JSON): \(json)"
+        return "Goal: \(goal)\(hint(for: goal))\nEarlier steps (JSON): \(json)"
     }
 
     /// The latest shared-screen frame: its bytes, pixel size and modification time.
@@ -413,4 +474,11 @@ enum PilotLog {
             try? handle.write(contentsOf: line)
         }
     }
+}
+
+/// What opens the pilot from outside: the start_pilot tool.
+struct PilotRequest: Equatable {
+    var goal: String
+    /// Sharing is still off: open iOS's sheet too, and begin once another app can be seen.
+    var sharesFirst = false
 }

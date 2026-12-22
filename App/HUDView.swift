@@ -147,6 +147,7 @@ struct TelemetryBar: View {
 /// Alfred's own icon and caption for screen sharing, with iOS's sharing button spread over all of it. That button's
 /// own icon can be black on black, and only iOS's button may open the sharing sheet.
 struct ShareTile: View {
+    var presses = 0
     var body: some View {
         // Re-checks every second: nothing tells the app when a share begins or ends.
         TimelineView(.periodic(from: .now, by: 1)) { _ in tile(SharedScreen.state) }
@@ -161,7 +162,7 @@ struct ShareTile: View {
                     .accessibilityLabel("Screen sharing isn't possible on this install")
             } else {
                 label.accessibilityHidden(true).overlay {
-                    BroadcastButton().accessibilityLabel(state.isLive ? "Sharing your screen" : "Share your screen")
+                    BroadcastButton(presses: presses).accessibilityLabel(state.isLive ? "Sharing your screen" : "Share your screen")
                 }
             }
         }
@@ -181,6 +182,7 @@ struct ShareTile: View {
 
 /// iOS's own button for the sharing sheet, with Alfred Screen chosen. It shows nothing itself; ShareTile draws it.
 struct BroadcastButton: UIViewRepresentable {
+    var presses = 0
     final class Spread: UIView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         override func layoutSubviews() {
@@ -193,6 +195,11 @@ struct BroadcastButton: UIViewRepresentable {
             }
         }
     }
+    final class Coordinator {
+        var last: Int
+        init(last: Int) { self.last = last }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(last: presses) }
     func makeUIView(context: Context) -> Spread {
         let v = Spread()
         v.picker.preferredExtension = SharedScreen.extensionID
@@ -200,7 +207,23 @@ struct BroadcastButton: UIViewRepresentable {
         v.addSubview(v.picker)
         return v
     }
-    func updateUIView(_ uiView: Spread, context: Context) {}
+    func updateUIView(_ uiView: Spread, context: Context) {
+        if context.coordinator.last != presses {
+            context.coordinator.last = presses
+            DispatchQueue.main.async {
+                func findButton(in view: UIView) -> UIButton? {
+                    for subview in view.subviews {
+                        if let b = subview as? UIButton { return b }
+                        if let b = findButton(in: subview) { return b }
+                    }
+                    return nil
+                }
+                // A copy SwiftUI only measures has no window; the sheet must open once.
+                guard uiView.window != nil else { return }
+                findButton(in: uiView.picker)?.sendActions(for: .touchUpInside)
+            }
+        }
+    }
 }
 
 struct CameraPicker: UIViewControllerRepresentable {
@@ -240,6 +263,7 @@ struct HUDView: View {
     @State private var photoPickerItem: PhotosPickerItem?
     @State private var showPilot = false
     @State private var pilotGoal = ""
+    @State private var pilotSharesFirst = false
 
     var body: some View {
         ZStack {
@@ -308,7 +332,7 @@ struct HUDView: View {
             }
         }
         // What waited for the pilot to close is presented once its sheet is gone.
-        .sheet(isPresented: $showPilot, onDismiss: { a.pilotOpen = false; a.runWaiting() }) { PilotView(initialGoal: pilotGoal) }
+        .sheet(isPresented: $showPilot, onDismiss: { a.pilotOpen = false; a.runWaiting() }) { PilotView(initialGoal: pilotGoal, sharesFirst: pilotSharesFirst) }
         .onAppear { openPilotRequest() }
         .onChange(of: a.pilotRequest) { _, _ in openPilotRequest() }
         .onChange(of: showPilot) { _, open in a.pilotOpen = open }
@@ -319,10 +343,11 @@ struct HUDView: View {
 
     /// Opens the pilot prefilled with a request from the start_pilot tool.
     private func openPilotRequest() {
-        guard let goal = a.pilotRequest else { return }
+        guard let request = a.pilotRequest else { return }
         a.pilotRequest = nil
         guard !showPilot else { return }
-        pilotGoal = goal
+        pilotGoal = request.goal
+        pilotSharesFirst = request.sharesFirst
         showPilot = true
     }
 
@@ -403,9 +428,9 @@ struct HUDView: View {
     }
 
     @ViewBuilder private var controlsRowTwo: some View {
-        ShareTile()
+        ShareTile(presses: a.sharingSheet)
         Button { a.runBriefing() } label: { Label("Briefing", systemImage: "sun.max.fill") }
-        Button { pilotGoal = ""; showPilot = true } label: { Label("Pilot", systemImage: "scope") }
+        Button { pilotGoal = ""; pilotSharesFirst = false; showPilot = true } label: { Label("Pilot", systemImage: "scope") }
             .accessibilityHint("Opens the screen pilot")
     }
 

@@ -197,7 +197,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Screen")
                 } footer: {
-                    Text("To let Alfred watch, tap Screen on the main tab, choose Alfred Screen, then Start Broadcast. Go to the app you mean and ask him by name. Asked from inside Alfred, he looks at your screen from just before you opened him. Without sharing he uses your last screenshot, and says so.")
+                    Text("To let Alfred watch, tap Screen on the main tab, choose Alfred Screen, then Start Broadcast. Or just say “share my screen”. Go to the app you mean and ask him by name. Asked from inside Alfred, he looks at your screen from just before you opened him. Without sharing he uses your last screenshot, and says so.")
                 }
 
                 Section {

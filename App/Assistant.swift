@@ -51,9 +51,11 @@ final class Assistant: ObservableObject {
     @Published var consentPrompt: ConsentPrompt?
     @Published var micReady = false
     /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
-    @Published var pilotRequest: String?
+    @Published var pilotRequest: PilotRequest?
     /// A photo the owner picked for the next question. Memory only; it is used once, then dropped.
     @Published var pendingPhoto: UIImage?
+    /// Goes up when the owner asks to share; the Screen button then opens iOS's sheet itself.
+    @Published private(set) var sharingSheet = 0
     /// Whether the pilot sheet is open (the HUD keeps it current).
     var pilotOpen = false
     /// True while a pilot run owns the shared voice: wake words and spoken turns wait until it ends.
@@ -320,6 +322,32 @@ final class Assistant: ObservableObject {
     func sharingChanged(to new: ShareState) {
         defer { lastSharing = new }
         if new != lastSharing && (new == .lost || new == .noPicture) { tell(new.line) }
+    }
+
+    private var shareWait: Task<Void, Never>?
+    /// Opens iOS's sharing sheet; says when the screen can be seen, or why it can't.
+    func shareScreen() {
+        sharingSheet += 1
+        shareWait?.cancel()
+        shareWait = Task { @MainActor [weak self] in
+            let start = Date()
+            while Date().timeIntervalSince(start) < 45 {
+                if Task.isCancelled { return }
+                if SharedScreen.isLive {
+                    self?.tell("I can see your screen, master. Go to the app you mean and ask me there by name.")
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            if !Task.isCancelled {
+                self?.tell(SharedScreen.state.line)
+            }
+        }
+    }
+
+    func stopSharing() {
+        shareWait?.cancel()
+        SharedScreen.stop()
     }
 
     /// A sentence of the app's own: always shown, and spoken unless something else is going on.
