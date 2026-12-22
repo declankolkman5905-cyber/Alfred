@@ -71,7 +71,7 @@ not a promise that the whole machine or deployment has literally zero operating 
 ## Remaining work
 
 - Execute the complete CI suite on a working GitHub Actions runner and address any failures.
-- Add local Ollama readiness/model discovery checks separate from liveness.
+- Add local model download/selection controls to the desktop client; authenticated Ollama readiness checks are implemented.
 - Add stronger cost telemetry if cloud providers are ever enabled; request limits are not dollar
   budgets.
 - Integrate the service into the ALFRED desktop client with visible provider and cost controls.
