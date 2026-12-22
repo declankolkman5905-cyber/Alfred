@@ -11,14 +11,27 @@ Every client request must include:
 The server maps the key to the client identity configured in `ALFRED_API_KEYS_JSON`. Keys must
 be unique, high entropy, and different for ALFRED, Jarvis, and Alfred Ultron. The caller must not
 send an `app_id` field to impersonate another client. Only `alfred`, `jarvis`, and `ultron`
-are accepted client names. At least one client key is required. Local-only operation does not
-require Gemini or Anthropic API credentials.
+are accepted client names.
+
+## Zero-cloud-cost default
+
+The default server configuration uses local Ollama only:
+
+- `GEMINI_ENABLED=false`
+- `ANTHROPIC_ENABLED=false`
+- `CLAUDE_COLLABORATION_ENABLED=false`
+- `GEMINI_MONTHLY_REQUEST_LIMIT=0`
+- `ANTHROPIC_MONTHLY_REQUEST_LIMIT=0`
+- `DEFAULT_PROVIDER=auto`
+
+Provider keys can remain stored in GitHub Actions Secrets; secrets being present does not enable
+their provider in the runtime. Cloud providers are not constructed unless explicitly enabled.
+The API does not silently use a paid provider when Ollama fails.
 
 ## Health
 
-`GET /health` is a liveness endpoint and returns only service status. It does not expose
-provider keys, model configuration, database details, or secrets. Liveness does not guarantee
-that the local Ollama server or a configured cloud provider is available.
+`GET /health` is a public liveness endpoint. It returns only service status and does not reveal
+provider keys, model configuration, or database details. It does not guarantee Ollama readiness.
 
 ## Chat
 
@@ -28,9 +41,9 @@ Example request:
 
     {
       "user_id": "stable-pseudonymous-user-id",
-      "conversation_id": "shared-session-001",
+      "conversation_id": "session-001",
       "message": "Please review this plan carefully.",
-      "memory_scope": "shared",
+      "memory_scope": "app",
       "provider": "auto"
     }
 
@@ -38,48 +51,53 @@ Fields:
 
 | Field | Type | Notes |
 |---|---|---|
-| `user_id` | string | Stable pseudonymous ID derived by the trusted client backend from its authenticated account; never accept it directly from an untrusted browser payload or use an email address/direct identifier. |
-| `conversation_id` | string | Stable session ID. Use the same value in multiple clients only when intentionally sharing a conversation. |
+| `user_id` | string | Stable pseudonymous ID derived by the trusted client backend; never use an email address/direct identifier or accept it from an untrusted browser payload. |
+| `conversation_id` | string | Stable session ID. Reuse across clients only when intentionally sharing context. |
 | `message` | string | User message, 1–20,000 characters. |
 | `memory_scope` | `app` or `shared` | Defaults to `app`. Shared visibility requires explicit opt-in by writer and reader. |
-| `provider` | `auto`, `local`, `gemini`, `claude`, or `collaborative` | Optional trusted-client override. Omit or use `auto` to apply automatic routing. |
+| `provider` | `auto`, `local`, `gemini`, `claude`, or `collaborative` | Optional trusted-client override. Omit or use `auto` for automatic routing. |
 
-### Automatic routing
+With `DEFAULT_PROVIDER=auto`, routine prompts route to local Ollama. Coding, research, and
+multi-step tasks route to Gemini only when Gemini is enabled, configured, and under its monthly
+request ceiling. Selected high-impact tasks route to local + Claude collaboration only when
+Anthropic and collaboration are explicitly enabled and under the Anthropic request ceiling.
+Otherwise the automatic router remains on a configured non-paid route.
 
-With `DEFAULT_PROVIDER=auto`:
+Explicitly selecting a disabled or unconfigured cloud provider returns `503`. An explicit cloud
+request that has exhausted its monthly request ceiling returns `429`. An automatic cloud route
+that hits its ceiling falls back to local Ollama and reports that decision. A local Ollama failure
+returns `502` and never triggers a paid fallback.
 
-- Short, routine prompts route to local Ollama.
-- Coding, research, and multi-step prompts route to Gemini when configured; otherwise the router
-  remains on the local tier.
-- Selected complex/security/architecture prompts route to local + Claude collaboration only
-  when `CLAUDE_COLLABORATION_ENABLED=true` and the Anthropic key is configured.
-- If a model call fails, the API reports failure rather than secretly retrying a paid provider.
-
-Claude collaboration is disabled by default. Enabling it permits selected request content and
-context to be sent to Anthropic and may incur API charges. Explicitly selecting `claude` also
-uses Anthropic when configured. Local inference requires Ollama to be installed, running, and
-loaded with the configured model.
-
-### Example response
+Example response:
 
     {
-      "conversation_id": "shared-session-001",
+      "conversation_id": "session-001",
       "client_app": "alfred",
       "provider": "local",
       "model": "qwen2.5:3b",
       "reply": "Here is the answer...",
-      "route_reason": "A short conversational or deterministic request."
+      "route_reason": "A routine request with no strong signal for more expensive model routing."
     }
 
-The `client_app` field is derived by the server from the bearer key. The `provider`, `model`,
-and `route_reason` fields identify the actual route. Provider-specific continuation metadata is
+The `client_app` field is derived from the bearer key. The `provider`, `model`, and
+`route_reason` fields identify the actual route. Provider-specific continuation metadata is
 stored internally and is never included in this response.
+
+## Cloud request usage
+
+`GET /v1/usage` requires client bearer authentication. It reports the current UTC-month cloud
+request counters, configured monthly request ceilings, and whether each cloud provider is
+enabled. It never returns provider credentials.
+
+These are request-count ceilings, not dollar-denominated billing limits. They do not model
+token prices, and they are not a guarantee of a specific maximum invoice. Failed/time-out cloud
+requests count against the request cap because an upstream provider may already have processed
+them. Local Ollama requests are not counted.
 
 ## Saved memories
 
 All saved-memory endpoints require the same client bearer authentication as chat. `user_id`
-must be a stable pseudonymous ID derived by the trusted client backend from the authenticated
-end-user session. Do not accept it directly from a browser or mobile request.
+must be a stable pseudonymous ID derived by the trusted client backend.
 
 - `POST /v1/memories` creates one memory after the client has obtained the user's consent. The
   JSON body contains `user_id`, `content` (1–2,000 characters), and optional `memory_scope`
@@ -96,20 +114,20 @@ and cannot override system instructions or authorize actions.
 
 - `401`: missing, malformed, or invalid client key.
 - `422`: invalid request payload or unknown provider name.
-- `503`: selected provider is not configured or collaboration is disabled.
-- `502`: selected model provider request failed or the local Ollama service is unavailable.
+- `429`: explicit cloud request exceeded the configured monthly request ceiling.
+- `503`: selected provider is disabled or not configured.
+- `502`: selected model provider request failed or local Ollama is unavailable.
 
 Error responses must not include API keys, provider request headers, raw stack traces, or private
-server configuration. The automatic router does not silently switch to a paid provider after a
-provider failure.
+server configuration.
 
 ## Client integration rules
 
-- Keep each API key in the client application's server-side secret store, never in browser or
-  mobile source code.
-- Derive the stable pseudonymous user ID server-side from the authenticated client session.
+- Keep each client API key in its server-side secret store, never in browser or mobile source.
+- Keep provider API keys on the Brain server. Do not expose them to desktop/browser clients.
+- Derive the stable pseudonymous user ID server-side from authenticated client sessions.
 - Use `memory_scope="app"` unless the user explicitly enables sharing.
 - Persist the returned `conversation_id` and send it on subsequent turns.
-- Use `provider="auto"` or omit the provider to use ALFRED Core's routing policy.
+- Use `provider="auto"` or omit the provider to use ALFRED Core routing.
 - Do not assume a model response means an external task has been completed. The service has no
   action-execution tools yet.
