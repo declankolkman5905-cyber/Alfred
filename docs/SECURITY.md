@@ -14,19 +14,24 @@
 - The initial assistant has no shell, filesystem, browser, or general-purpose tool execution.
 - Provider errors are returned generically rather than exposing stack traces or credentials.
 
+### Identity boundary
+
+Client bearer keys authenticate the calling application, not the individual end user. The service accepts a pseudonymous `user_id` from that trusted client backend; therefore, each client must derive it from its own authenticated user session and must never pass through an arbitrary user ID supplied by a browser or mobile caller. Cross-client shared memory is only safe when all clients use a consistent, server-derived pseudonymous identity and enforce the user’s sharing consent.
+
 ## Required before public/production deployment
 
-1. Put the service behind HTTPS and a trusted reverse proxy.
-2. Store API keys in a deployment secret manager; never in source control or client-side code.
-3. Ensure the hosting platform injects `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
-4. Add per-client rate limits, request quotas, and abuse monitoring.
-5. Implement key rotation and revocation without requiring a source-code change.
-6. Configure database encryption/volume protection, backups, retention, and deletion workflows.
-7. Define user consent, privacy notices, and a policy for shared memory.
-8. Add request IDs, structured audit events, and metrics while excluding secrets and private message bodies.
-9. Restrict CORS to exact trusted origins if browser clients are introduced.
-10. Add dependency scanning, static analysis, and CI security checks.
-11. Complete a threat model and independent review before enabling external actions.
+1. Derive `user_id` server-side in every client from its authenticated end-user session; do not trust browser/mobile-supplied IDs.
+2. Put the service behind HTTPS and a trusted reverse proxy.
+3. Store API keys in a deployment secret manager; never in source control or client-side code.
+4. Ensure the hosting platform injects `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
+5. Add per-client rate limits, request quotas, and abuse monitoring.
+6. Implement key rotation and revocation without requiring a source-code change.
+7. Configure database encryption/volume protection, backups, retention, and deletion workflows.
+8. Define user consent, privacy notices, and a policy for shared memory.
+9. Add request IDs, structured audit events, and metrics while excluding secrets and private message bodies.
+10. Restrict CORS to exact trusted origins if browser clients are introduced.
+11. Add dependency scanning, static analysis, and CI security checks.
+12. Complete a threat model and independent review before enabling external actions.
 
 ## Future tool safety
 
