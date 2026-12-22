@@ -18,14 +18,19 @@ class LlamaCppProvider:
         n_threads: int = 4,
         model: Any | None = None,
     ) -> None:
-        self.model_path = model_path
-        self.model = Path(model_path).name
+        resolved_path = str(Path(model_path).expanduser())
+        self.model_path = resolved_path
+        self.model = Path(resolved_path).name
         self._lock = threading.Lock()
         self._closed = False
 
         if model is not None:
             self._model = model
         else:
+            if not Path(resolved_path).is_file():
+                raise FileNotFoundError(
+                    f"The configured GGUF model file was not found: {resolved_path}"
+                )
             try:
                 from llama_cpp import Llama
             except ImportError:
@@ -48,10 +53,9 @@ class LlamaCppProvider:
         max_output_tokens: int,
     ) -> str:
         """Serialize access to the native model; one model instance handles one request."""
-        if self._closed:
-            raise RuntimeError("The local llama.cpp model has been closed.")
-
         with self._lock:
+            if self._closed:
+                raise RuntimeError("The local llama.cpp model has been closed.")
             response = self._model.create_chat_completion(
                 messages=messages,
                 max_tokens=max_output_tokens,
