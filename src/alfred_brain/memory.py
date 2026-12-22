@@ -445,6 +445,8 @@ class MemoryStore:
         """
         if limit < 0 or limit > 100:
             raise ValueError("Memory limit must be between 0 and 100.")
+        if memory_scope not in {"app", "shared"}:
+            raise ValueError("memory_scope must be 'app' or 'shared'.")
         if limit == 0:
             return []
 
