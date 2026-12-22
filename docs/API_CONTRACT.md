@@ -32,7 +32,7 @@ Fields:
 
 | Field | Type | Notes |
 |---|---|---|
-| `user_id` | string | Stable pseudonymous ID supplied by the client; never use an email address or other direct identifier. |
+| `user_id` | string | Stable pseudonymous ID derived by the trusted client backend from its authenticated account; never accept it directly from an untrusted browser payload or use an email address/direct identifier. The same opaque subject mapping must be used across clients only when shared memory is intended. |
 | `conversation_id` | string | Stable session ID. Use the same value in both clients only when intentionally sharing a conversation. |
 | `message` | string | User message, 1–20,000 characters. |
 | `memory_scope` | `app` or `shared` | Defaults to `app`. A turn becomes cross-client-visible only when its writer explicitly stores it as `shared`; a reader must also request `shared` and use the same user and conversation IDs. Existing private turns stay private. |
@@ -62,7 +62,7 @@ Error responses must not include API keys, provider request headers, raw stack t
 ## Client integration rules
 
 - Keep each API key in the client application's server-side secret store, never in browser or mobile source code.
-- Send a stable pseudonymous user ID. The same user must map to the same opaque ID across clients only when shared memory is intended.
+- Derive the stable pseudonymous user ID server-side from the client application’s authenticated session. Do not trust an end-user-supplied `user_id` from a browser or mobile request. The same user must map to the same opaque ID across clients only when shared memory is intended.
 - Use `memory_scope="app"` unless the user explicitly enables sharing. Sharing requires the writer and the reader to opt in; a shared read never exposes another client's app-private turns.
 - Persist the returned `conversation_id` and send it on subsequent turns.
 - Set `provider="claude"` only for requests intended to use Claude; omit it for the default provider.
