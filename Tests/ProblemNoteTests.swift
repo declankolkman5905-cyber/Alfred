@@ -118,6 +118,41 @@ import XCTest
         XCTAssertEqual(CrashReport.frames(fromCallStackJSON: Data("[]".utf8)), [])
     }
 
+    func testAVeryDeepStackKeepsItsInnermostFrames() {
+        let depth = 3_000
+        // Callers first: a frame's own name can follow everything nested in it. Brackets in a name are not nesting.
+        let tree = String(repeating: "{\"subFrames\":[", count: depth - 1) + "{\"binaryName\":\"x\",\"offsetIntoBinaryTextSegment\":0}"
+            + (1..<depth).reversed().map { "],\"binaryName\":\"a\\\"}]\",\"offsetIntoBinaryTextSegment\":\($0)}" }.joined()
+        let json = "{\"callStacks\":[{\"callStackRootFrames\":[\(tree)],\"threadAttributed\":true}]}"
+        let frames = CrashReport.frames(fromCallStackJSON: Data(json.utf8))
+        XCTAssertEqual(frames.count, CrashReport.maxFrames)
+        XCTAssertEqual(frames.first, .init(binary: "a\"}]", offset: 1))
+        XCTAssertEqual(frames.last, .init(binary: "a\"}]", offset: CrashReport.maxFrames))
+    }
+
+    func testItWaitsForAnOpenQuestion() async {
+        let a = Assistant.shared
+        let asked = Task { await a.requestConsent(title: "t", message: "m") }
+        for _ in 0..<100 where a.consentPrompt == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertNotNil(a.consentPrompt)
+        let said = await a.answer("make a problem note", speak: false)
+        XCTAssertEqual(said, "Answer my question first, master, then ask me again.")
+        XCTAssertFalse(a.problemNoteAsked)
+        a.resolveConsent(false)
+        _ = await asked.value
+    }
+
+    func testTheChessShortcutDoesNotCallItARefusalUnderTheNote() async throws {
+        let a = Assistant.shared, s = Settings.shared
+        let old = (s.screenMode, s.approvalMode)
+        (s.screenMode, s.approvalMode) = ("auto", "always")
+        a.problemNoteOpen = true
+        defer { a.problemNoteClosed(); (s.screenMode, s.approvalMode) = old }
+        _ = try await FindCheckmateIntent().perform()
+        let entry = await ActionLogStore.shared.snapshot().first
+        XCTAssertEqual(entry?.code, "needs_approval")
+    }
+
     func testOnlyTheWholeSentenceAsksForIt() async {
         let a = Assistant.shared
         defer { a.problemNoteAsked = false }

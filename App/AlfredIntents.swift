@@ -37,7 +37,7 @@ struct FindCheckmateIntent: AppIntent {
         var ready = !assistant.pilotActive
         if ask && ready {
             // Siri can run this before the app is active; a refusal then would not be the owner's.
-            ready = await assistant.waitUntilActive() && !assistant.pilotOpen && assistant.consentPrompt == nil
+            ready = await assistant.waitUntilActive() && assistant.canShowPrompt
         }
         guard ready else {
             let code = assistant.pilotActive || assistant.pilotOpen ? "pilot_open" : "needs_approval"

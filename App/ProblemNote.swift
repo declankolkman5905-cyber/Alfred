@@ -234,7 +234,7 @@ struct CrashReport: Codable, Equatable {
 
     /// The stack that crashed, innermost first, from MetricKit's call stack tree.
     static func frames(fromCallStackJSON data: Data) -> [Frame] {
-        guard let tree = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let tree = (try? JSONSerialization.jsonObject(with: trimmed(data))) as? [String: Any],
               let stacks = tree["callStacks"] as? [[String: Any]],
               let stack = stacks.first(where: { $0["threadAttributed"] as? Bool == true }) ?? stacks.first else { return [] }
         var out: [Frame] = []
@@ -244,6 +244,30 @@ struct CrashReport: Codable, Equatable {
                 out.append(Frame(binary: String(name.prefix(64)), offset: offset))
             }
             next = (frame["subFrames"] as? [[String: Any]])?.first
+        }
+        return out
+    }
+
+    /// Every caller nests two levels deeper and JSONSerialization refuses about 512, so a runaway recursion
+    /// would leave no frames. Whatever lies deeper than the frames we keep is emptied first.
+    private static func trimmed(_ data: Data) -> Data {
+        let deepest = 2 * maxFrames + 10
+        var out = Data(), depth = 0, inString = false, escaped = false
+        for byte in data {
+            var keep = depth <= deepest
+            if inString {
+                if escaped { escaped = false }
+                else if byte == UInt8(ascii: "\\") { escaped = true }
+                else if byte == UInt8(ascii: "\"") { inString = false }
+            } else if byte == UInt8(ascii: "\"") {
+                inString = true
+            } else if byte == UInt8(ascii: "{") || byte == UInt8(ascii: "[") {
+                depth += 1
+            } else if byte == UInt8(ascii: "}") || byte == UInt8(ascii: "]") {
+                depth -= 1
+                keep = depth <= deepest
+            }
+            if keep { out.append(byte) }
         }
         return out
     }
@@ -306,6 +330,7 @@ extension Assistant {
             return "Unlock your iPhone, open Alfred, and ask me again, master."
         }
         guard !pilotOpen, !pilotActive else { return "Close the pilot first, master, then ask me again." }
+        guard consentPrompt == nil else { return "Answer my question first, master, then ask me again." }
         problemNoteAsked = true
         return "Here is the note, master. Nothing is sent unless you send it."
     }
