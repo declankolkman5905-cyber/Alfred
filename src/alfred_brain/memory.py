@@ -1,4 +1,4 @@
-"""SQLite-backed conversation history with explicit memory and provider-state scoping."""
+"""SQLite-backed conversation history and explicitly saved user memories."""
 
 from contextlib import asynccontextmanager
 import json
@@ -7,6 +7,10 @@ from typing import Any
 from uuid import uuid4
 
 import aiosqlite
+
+
+MAX_MEMORY_ITEMS_PER_CLIENT_USER = 100
+MAX_MEMORY_CONTENT_CHARS = 2_000
 
 
 class MemoryStore:
@@ -87,10 +91,35 @@ class MemoryStore:
                 ON messages (user_id, conversation_id, memory_scope, id)
                 """
             )
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS memories (
+                    id TEXT PRIMARY KEY,
+                    client_app TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    content TEXT NOT NULL CHECK (length(content) BETWEEN 1 AND 2000),
+                    memory_scope TEXT NOT NULL DEFAULT 'app'
+                        CHECK (memory_scope IN ('app', 'shared')),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            await db.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_memories_owner
+                ON memories (user_id, client_app, created_at DESC)
+                """
+            )
+            await db.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_memories_shared
+                ON memories (user_id, memory_scope, created_at DESC)
+                """
+            )
             await db.commit()
 
         if not self._use_uri:
-            # Conversation and model continuation data are private credentials-adjacent data.
+            # Conversation and saved memory data are private user information.
             Path(self.database_path).chmod(0o600)
 
     async def close(self) -> None:
@@ -205,3 +234,128 @@ class MemoryStore:
                 ],
             )
             await db.commit()
+
+    async def add_memory(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        content: str,
+        memory_scope: str,
+    ) -> dict[str, str]:
+        """Save one explicitly supplied memory under the authenticated app identity."""
+        normalized = content.strip()
+        if not normalized or len(normalized) > MAX_MEMORY_CONTENT_CHARS:
+            raise ValueError("Memory content must contain between 1 and 2000 characters.")
+        if memory_scope not in {"app", "shared"}:
+            raise ValueError("memory_scope must be 'app' or 'shared'.")
+
+        memory_id = uuid4().hex
+        async with self._connection() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                """
+                SELECT COUNT(*) FROM memories
+                WHERE client_app = ? AND user_id = ?
+                """,
+                (client_app, user_id),
+            )
+            row = await cursor.fetchone()
+            await cursor.close()
+            if row is None or row[0] >= MAX_MEMORY_ITEMS_PER_CLIENT_USER:
+                await db.rollback()
+                raise ValueError("The saved-memory limit for this app and user has been reached.")
+
+            await db.execute(
+                """
+                INSERT INTO memories (id, client_app, user_id, content, memory_scope)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (memory_id, client_app, user_id, normalized, memory_scope),
+            )
+            cursor = await db.execute(
+                """
+                SELECT id, content, memory_scope, created_at
+                FROM memories WHERE id = ?
+                """,
+                (memory_id,),
+            )
+            saved = await cursor.fetchone()
+            await cursor.close()
+            await db.commit()
+
+        if saved is None:
+            raise RuntimeError("Saved memory could not be read after insertion.")
+        return {
+            "id": saved[0],
+            "content": saved[1],
+            "memory_scope": saved[2],
+            "created_at": saved[3],
+        }
+
+    async def get_memories(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        memory_scope: str,
+        limit: int = 20,
+    ) -> list[dict[str, str]]:
+        """Return app-owned memories, plus other apps' shared memories when opted in."""
+        if limit < 0 or limit > 100:
+            raise ValueError("Memory limit must be between 0 and 100.")
+        if memory_scope not in {"app", "shared"}:
+            raise ValueError("memory_scope must be 'app' or 'shared'.")
+        if limit == 0:
+            return []
+
+        if memory_scope == "shared":
+            query = """
+                SELECT id, content, memory_scope, created_at FROM memories
+                WHERE user_id = ?
+                  AND (client_app = ? OR memory_scope = 'shared')
+                ORDER BY created_at DESC, id DESC LIMIT ?
+            """
+            params: tuple[object, ...] = (user_id, client_app, limit)
+        else:
+            query = """
+                SELECT id, content, memory_scope, created_at FROM memories
+                WHERE user_id = ? AND client_app = ?
+                ORDER BY created_at DESC, id DESC LIMIT ?
+            """
+            params = (user_id, client_app, limit)
+
+        async with self._connection() as db:
+            cursor = await db.execute(query, params)
+            rows = await cursor.fetchall()
+            await cursor.close()
+        return [
+            {
+                "id": row[0],
+                "content": row[1],
+                "memory_scope": row[2],
+                "created_at": row[3],
+            }
+            for row in rows
+        ]
+
+    async def delete_memory(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        memory_id: str,
+    ) -> bool:
+        """Delete a saved memory only when called by its owning app and user."""
+        async with self._connection() as db:
+            cursor = await db.execute(
+                """
+                DELETE FROM memories
+                WHERE id = ? AND client_app = ? AND user_id = ?
+                """,
+                (memory_id, client_app, user_id),
+            )
+            deleted = cursor.rowcount > 0
+            await cursor.close()
+            await db.commit()
+        return deleted
