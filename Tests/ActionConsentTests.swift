@@ -233,6 +233,48 @@ final class ConsentGateTests: XCTestCase {
         _ = await task.value
     }
 
+    func testACancelWithTheNameDropsTheWaitingAction() async {
+        for words in ["Cancel, Alfred", "Stop, Alfred", "Alfred, never mind"] {
+            a.pilotOpen = true
+            a.perform(action(preapproved: false))
+            XCTAssertNotNil(a.pendingAction)
+            a.ask(words)
+            await until { a.pendingAction == nil }
+            XCTAssertNil(a.pendingAction, words)
+        }
+    }
+
+    func testAReplyCutOffLeavesItsActionWaiting() async {
+        let cuts: [(String, () -> Void)] = [("a call", { self.a.voiceInterrupted() }), ("microphone off", { self.a.voice.stop() }),
+                                            ("other speech", { self.a.previewVoice() })]
+        for (what, cut) in cuts {
+            await reset()
+            a.pilotOpen = true   // holds the action back so it can be seen
+            a.speakingAction = action(preapproved: false)
+            cut()
+            XCTAssertNil(a.speakingAction, what)
+            XCTAssertNotNil(a.pendingAction, what)
+        }
+    }
+
+    func testACallDuringListeningLetsTheWaitingActionBeOffered() async throws {
+        a.pilotOpen = true
+        a.perform(action(preapproved: false))
+        a.pilotOpen = false
+        a.voice.listenForCommand(timeout: 60)
+        try XCTSkipUnless(a.voice.mode == .command, "needs a microphone")
+        XCTAssertFalse(a.runWaiting(), "the owner is talking")
+        a.voiceInterrupted()
+        a.voiceSettled()
+        await until { a.consentPrompt != nil }
+        XCTAssertNotNil(a.consentPrompt)
+    }
+
+    func testOnlyTheNameIsNotACommand() {
+        for name in ["Hey Alfred", "Alfred", "hey, Jarvis!"] { XCTAssertTrue(Assistant.isOnlyName(name), name) }
+        for command in ["", "Hey", "Please", "OK, Alfred", "Cancel, Alfred"] { XCTAssertFalse(Assistant.isOnlyName(command), command) }
+    }
+
     func testOnlyAWholeClearUtteranceAnswersTheSheet() {
         for yes in ["Yes.", "Approve", "Go ahead, please", "yes, Alfred"] {
             XCTAssertEqual(Assistant.spokenAnswer(yes), true, yes)
