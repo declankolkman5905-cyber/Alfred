@@ -54,7 +54,8 @@ OpenAI API integration is required.
 
 **Local inference** supports two selectable backends. **Ollama** uses configurable
 `OLLAMA_BASE_URL` and `OLLAMA_MODEL`; by default, the URL must be localhost/loopback so prompts
-cannot silently be sent to a remote endpoint. The default model is `qwen2.5:3b`. The current
+cannot silently be sent to a remote endpoint. The default model is `qwen3:0.6b` (approximately 523 MB in Ollama). The optional llama.cpp
+path uses the Qwen3 0.6B Q4_K_M GGUF file (approximately 484 MB, Apache-2.0 licensed). The current
 Ollama macOS application requires macOS 14 or newer. **llama.cpp Python bindings** are an optional
 in-process CPU backend that loads a local GGUF model. It can be built with Metal disabled, but
 Catalina compatibility has not been validated. Both backends run without model API credits and
