@@ -5,7 +5,7 @@ final class ActionConsentTests: XCTestCase {
     func testFindCheckmateRequiresScreenApproval() async {
         let result = await ChessFlow.find(moves: 5, authorize: { false })
         XCTAssertNil(result)
-        XCTAssertTrue(FindCheckmateIntent.openAppWhenRun)
+        XCTAssertFalse(FindCheckmateIntent.openAppWhenRun)
     }
 
     func testReadConsentScopesDoNotCrossPeopleOrPurposes() {

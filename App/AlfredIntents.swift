@@ -2,8 +2,8 @@ import AppIntents
 
 // MARK: - "Find Checkmate" for Siri, Shortcuts and the Action button
 
-/// Opens Alfred so the owner can approve screen sharing before any frame is captured
-/// or sent to the configured AI provider. Declined or unavailable UI fails closed.
+/// Answers without opening Alfred, so the game stays on screen. With "Only when it matters" the owner asking is
+/// enough; with "Every time" he must be asked in Alfred first, so Siri only says where to ask.
 struct FindCheckmateIntent: AppIntent {
     static var title: LocalizedStringResource = "Find Checkmate"
     static var description = IntentDescription("Reads the chess board on your screen and looks for a forced mate.")
@@ -20,10 +20,13 @@ struct FindCheckmateIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         guard Settings.shared.screenMode != "never" else {
             let disabled = "Screen reading is turned off in Alfred's Settings, master."
+            ActionLogStore.shared.record(tool: "find_checkmate", outcome: .failed, code: "no_access")
             return .result(value: disabled, dialog: "\(disabled)")
         }
         let assistant = Assistant.shared
-        let unasked = "I haven't read the board, master. I need you to open Alfred to approve that, then ask me again."
+        let unasked = assistant.pilotActive
+            ? "I haven't read the board, master. The pilot is at work; ask me again when it has finished."
+            : "I haven't read the board, master. You've set me to ask every time, so please open Alfred and ask me there."
         // Running this is the owner asking for exactly this, so smart mode adds no sheet and leaves the game on screen.
         let ask = Settings.shared.approvalMode != "smart"
         var ready = !assistant.pilotActive
@@ -31,7 +34,10 @@ struct FindCheckmateIntent: AppIntent {
             // Siri can run this before the app is active; a refusal then would not be the owner's.
             ready = await assistant.waitUntilActive() && !assistant.pilotOpen && assistant.consentPrompt == nil
         }
-        guard ready else { return .result(value: unasked, dialog: "\(unasked)") }
+        guard ready else {
+            ActionLogStore.shared.record(tool: "find_checkmate", outcome: .waited, code: "needs_approval")
+            return .result(value: unasked, dialog: "\(unasked)")
+        }
         let backgrounds = assistant.backgroundCount
         let sentence = await ChessFlow.find(moves: moves) {
             if !ask { return true }
@@ -42,10 +48,15 @@ struct FindCheckmateIntent: AppIntent {
             )
         }
         guard let sentence else {
-            if assistant.backgroundCount != backgrounds { return .result(value: unasked, dialog: "\(unasked)") }
+            if assistant.backgroundCount != backgrounds {
+                ActionLogStore.shared.record(tool: "find_checkmate", outcome: .waited, code: "needs_approval")
+                return .result(value: unasked, dialog: "\(unasked)")
+            }
             let declined = "I haven't read the board, master. You didn't approve sharing the screen."
+            ActionLogStore.shared.record(tool: "find_checkmate", outcome: .declined, code: "consent_denied")
             return .result(value: declined, dialog: "\(declined)")
         }
+        ActionLogStore.shared.record(tool: "find_checkmate", outcome: .done, code: "ok")
         return .result(value: sentence, dialog: "\(sentence)")
     }
 }
