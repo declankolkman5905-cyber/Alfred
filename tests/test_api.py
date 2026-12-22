@@ -341,3 +341,61 @@ def test_memory_api_rejects_invalid_scope_and_unknown_memory(api_client) -> None
         headers=headers,
     )
     assert missing.status_code == 404
+
+
+def test_shared_saved_memories_require_writer_and_reader_opt_in(tmp_path, monkeypatch) -> None:
+    jarvis_key = "j" * 64
+    ultron_key = "u" * 64
+    settings = Settings(
+        api_keys_json=json.dumps({"jarvis": jarvis_key, "ultron": ultron_key}),
+        database_path=str(tmp_path / "shared-memory-api.db"),
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    with TestClient(main.app) as client:
+        jarvis_headers = {"Authorization": f"Bearer {jarvis_key}"}
+        ultron_headers = {"Authorization": f"Bearer {ultron_key}"}
+        private = client.post(
+            "/v1/memories",
+            json={
+                "user_id": "same-user",
+                "content": "Jarvis-only information.",
+                "memory_scope": "app",
+            },
+            headers=jarvis_headers,
+        )
+        shared = client.post(
+            "/v1/memories",
+            json={
+                "user_id": "same-user",
+                "content": "Information explicitly shared by the user.",
+                "memory_scope": "shared",
+            },
+            headers=jarvis_headers,
+        )
+        assert private.status_code == 201
+        assert shared.status_code == 201
+
+        ultron_app_scope = client.get(
+            "/v1/memories?user_id=same-user&memory_scope=app",
+            headers=ultron_headers,
+        )
+        ultron_shared_scope = client.get(
+            "/v1/memories?user_id=same-user&memory_scope=shared",
+            headers=ultron_headers,
+        )
+        assert ultron_app_scope.json() == []
+        assert [item["id"] for item in ultron_shared_scope.json()] == [
+            shared.json()["id"]
+        ]
+
+        cannot_delete = client.delete(
+            f"/v1/memories/{shared.json()['id']}?user_id=same-user",
+            headers=ultron_headers,
+        )
+        can_delete = client.delete(
+            f"/v1/memories/{shared.json()['id']}?user_id=same-user",
+            headers=jarvis_headers,
+        )
+        assert cannot_delete.status_code == 404
+        assert can_delete.status_code == 204
