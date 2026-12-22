@@ -5,7 +5,7 @@ account, or external-action tools are exposed to model output.
 """
 import ast
 from datetime import datetime
-from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
+from decimal import Decimal, DecimalException, DivisionByZero, InvalidOperation, localcontext
 import json
 import re
 from typing import Any
@@ -135,7 +135,7 @@ class SafeToolRegistry:
                         raise ToolExecutionError("Only basic arithmetic operators are supported.")
                     try:
                         result = operation(left, right)
-                    except (DivisionByZero, InvalidOperation, ZeroDivisionError) as exc:
+                    except (DecimalException, ZeroDivisionError) as exc:
                         raise ToolExecutionError("Arithmetic operation is undefined.") from exc
                 if not result.is_finite() or abs(result) > MAX_ABS_RESULT:
                     raise ToolExecutionError("Result is outside the supported range.")
@@ -146,7 +146,7 @@ class SafeToolRegistry:
             with localcontext() as context:
                 context.prec = 40
                 result = evaluate(root.body)
-        except (InvalidOperation, OverflowError) as exc:
+        except (DecimalException, OverflowError) as exc:
             raise ToolExecutionError("Could not safely evaluate that expression.") from exc
         rendered = format(result.normalize(), "f")
         if "." in rendered:
