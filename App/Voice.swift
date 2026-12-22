@@ -74,8 +74,10 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     /// Starts the microphone. If "always listen" is on, it waits for one of your wake words.
+    /// `forCommand`: a question follows at once. Waiting for a wake word first would switch the microphone off
+    /// again on a phone that can't recognize speech offline.
     @discardableResult
-    func start() -> Bool {
+    func start(forCommand: Bool = false) -> Bool {
         if isRunning { return true }
         do {
             try configureSession()
@@ -91,7 +93,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             try engine.start()
             isRunning = true
             problem = ""
-            if Settings.shared.alwaysListen && mode != .speaking { resume() }   // speech resumes it when it ends
+            if Settings.shared.alwaysListen && !forCommand && mode != .speaking { resume() }   // speech resumes it when it ends
             return true
         } catch {
             problem = "Microphone error: \(error.localizedDescription)"
@@ -190,7 +192,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     /// Push-to-talk, follow-up questions, and "Jarvis?" with nothing after it.
     func listenForCommand(timeout: TimeInterval = 7) {
-        guard start() else { return }
+        guard start(forCommand: true) else { return }
         synth.stopSpeaking(at: .immediate)
         stopCloud()
         mode = .command

@@ -116,6 +116,8 @@ enum ConsentPolicy {
             let outside = f.outsideContent || f.image || f.personalText || f.outsideInHistory
             return tool == "read_webpage" && f.memoryAttached && outside ? .ask : .run
         }
+        // Ending the share gives nothing away, and from another app no sheet could be shown.
+        if tool == "stop_sharing" && !f.agent && !f.background { return .run }
         let smart = mode == "smart"
         if reads.contains(tool) {
             let mentioned = (tool != "look_at_screen" || f.screenMentioned) && (tool != "read_clipboard" || f.clipboardMentioned)
@@ -129,8 +131,8 @@ enum ConsentPolicy {
         if tool == "deep_research" && f.privateData { return .ask }
         if contactTools.contains(tool) && f.followsOutside { return .ask }
         if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
-        // Nothing is seen before the owner taps Start Broadcast; that tap is the approval.
-        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.personalText { return .run }
+        // Nothing is seen before the owner taps Start Broadcast; that tap is the approval. The goal must be the owner's own idea.
+        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts { return .run }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents"].contains(tool) { return .ask }
         return .askWithOwnerCheck
     }

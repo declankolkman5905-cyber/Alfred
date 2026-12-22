@@ -58,6 +58,8 @@ final class Assistant: ObservableObject {
     @Published private(set) var sharingSheet = 0
     /// Whether the pilot sheet is open (the HUD keeps it current).
     var pilotOpen = false
+    /// The pilot that waits or runs, so a spoken "stop" reaches it.
+    weak var pilot: PilotController?
     /// True while a pilot run owns the shared voice: wake words and spoken turns wait until it ends.
     private(set) var pilotActive = false
 
@@ -216,7 +218,7 @@ final class Assistant: ObservableObject {
     }
 
     private func heardCommand(_ text: String) {
-        guard !pilotActive else { return }
+        if pilotActive { heardDuringPilot(text); return }
         if let ask = voiceAnswer { heardAnswer(text, ask); return }
         if let prompt = consentPrompt { heardOverSheet(text, prompt.id); return }
         if Self.isOnlyName(text) { heardNothing(); return }
@@ -229,6 +231,16 @@ final class Assistant: ObservableObject {
         } else {
             run(text, speak: true, image: photo)
         }
+    }
+
+    /// While the pilot runs, Alfred obeys one kind of word: stop.
+    private func heardDuringPilot(_ text: String) {
+        let t = Self.nameless(text)
+        if t == "stop" || t == "cancel" || t.hasPrefix("stop ") {
+            if t.contains("shar") || t.contains("screen") { stopSharing() } else { pilot?.stop() }
+        }
+        phase = .sleeping
+        voice.resume()
     }
 
     /// True once per "Alfred" wake, when the greeting is still allowed.
@@ -334,7 +346,7 @@ final class Assistant: ObservableObject {
             while Date().timeIntervalSince(start) < 45 {
                 if Task.isCancelled { return }
                 if SharedScreen.isLive {
-                    self?.tell("I can see your screen, master. Go to the app you mean and ask me there by name.")
+                    self?.tell("I can see your screen, master. Go to the app you mean, then say my name and “look at my screen”. For help step by step, ask me for the pilot here first.")
                     return
                 }
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -345,7 +357,9 @@ final class Assistant: ObservableObject {
         }
     }
 
+    /// Ends the pilot too: without the screen it has nothing to go by.
     func stopSharing() {
+        pilot?.stop()
         shareWait?.cancel()
         SharedScreen.stop()
     }
@@ -366,7 +380,7 @@ final class Assistant: ObservableObject {
 
     /// Wake word with nothing after it: answer once, then go back to standing by.
     private func heardNothing() {
-        guard !pilotActive else { return }
+        if pilotActive { heardDuringPilot(""); return }
         if let ask = voiceAnswer { heardAnswer("", ask); return }
         if let prompt = consentPrompt { heardOverSheet("", prompt.id); return }
         if takeGreeting() {
@@ -453,7 +467,8 @@ final class Assistant: ObservableObject {
         guard pilotActive else { return }
         pilotActive = false
         voice.endKeepAlive()
-        phase = .sleeping
+        if voice.mode == .busy { voice.resume() }   // a microphone that ran all along waits for the name again
+        phase = voice.isRunning && settings.alwaysListen ? .listening : .sleeping
         // From the background iOS may ignore UIApplication.open, so keep any pending action for the next return to the app.
         if UIApplication.shared.applicationState == .active { appBecameActive() }
     }
@@ -474,7 +489,7 @@ final class Assistant: ObservableObject {
 
     private func localCommand(_ text: String) -> String? {
         let t = Self.nameless(text)
-        if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil }   // as the Stop button does
+        if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil; pilot?.stop() }   // as the Stop buttons do
         if ["stop", "cancel", "never mind", "nevermind", "that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
             return "Very good."
         }

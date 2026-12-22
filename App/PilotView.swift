@@ -23,7 +23,7 @@ struct PilotView: View {
             }
             // Pinned below the content, so no amount of text or Dynamic Type can push it off screen.
             .safeAreaInset(edge: .bottom) {
-                if pilot.running { stopButton }
+                if pilot.running || pilot.waiting { stopButton }
             }
             .navigationTitle("Pilot")
             .navigationBarTitleDisplayMode(.inline)
@@ -43,7 +43,7 @@ struct PilotView: View {
         }
         .onAppear {
             if goal.isEmpty { goal = initialGoal }
-            if sharesFirst && !SharedScreen.state.isImpossible && !SharedScreen.isLive {
+            if sharesFirst && !SharedScreen.state.isImpossible && !SharedScreen.state.isRunning {
                 pilot.startWhenShared(goal: goal)
                 // The pilot's own sheet has to be up before iOS's can open over it.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -68,9 +68,10 @@ struct PilotView: View {
                     .lineLimit(1...3)
                     .textFieldStyle(.roundedBorder)
                     .disabled(pilot.running || pilot.waiting)
-                Button("Start") { pilot.start(goal: goal) }
+                // Begins at the first picture of another app: what is shared right now is this screen.
+                Button("Start") { pilot.startWhenShared(goal: goal) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(pilot.running || !state.isLive || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(pilot.running || pilot.waiting || !state.isLive || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
             if let spoken = pilot.spoken {
@@ -124,11 +125,11 @@ struct PilotView: View {
                 .font(.headline).foregroundStyle(Theme.warning)
             Text(state.line).font(.callout)
             if pilot.waiting {
-                Text("Tap Start Broadcast, then go to the app you mean. I'll begin by myself, master.")
+                Text("Tap Start Broadcast (Start Sharing on iOS 27), then go to the app you mean. I'll begin by myself, master.")
                     .font(.callout).foregroundStyle(Theme.highlight)
             }
             if !state.isImpossible {
-                Text("If the button below doesn't open a sheet: Control Center, long-press Screen Recording, choose “Alfred Screen”, then Start Broadcast.")
+                Text("If the button below doesn't open a sheet: Control Center, long-press Screen Recording, choose “Alfred Screen”, then Start Broadcast (Start Sharing on iOS 27).")
                     .font(.footnote).foregroundStyle(Theme.mutedText)
             }
             ShareTile(presses: presses).foregroundStyle(Theme.accent)

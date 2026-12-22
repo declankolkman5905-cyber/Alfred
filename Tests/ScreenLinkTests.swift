@@ -56,6 +56,11 @@ final class ScreenLinkTests: XCTestCase {
         XCTAssertEqual(state(nil, 0, captured: true), .unseen)
     }
 
+    func testAShareRunsFromTheTapOnStartBroadcast() {
+        for s in [ShareState.live(still: 0), .starting, .noPicture] { XCTAssertTrue(s.isRunning) }
+        for s in [ShareState.noExtension, .noFolder, .never, .ended, .lost, .unseen] { XCTAssertFalse(s.isRunning) }
+    }
+
     func testEveryTroubleSaysWhatToDo() {
         for s in [ShareState.noExtension, .noFolder, .never] { XCTAssertTrue(s.line.contains("screenshot"), s.line) }
         for s in [ShareState.never, .ended, .lost, .unseen] { XCTAssertTrue(s.line.contains("Start Broadcast"), s.line) }

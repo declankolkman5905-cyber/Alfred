@@ -58,6 +58,7 @@ final class PilotController: ObservableObject {
         guard !running, !waiting, !goal.isEmpty else { return }
         waiting = true
         outcome = nil
+        Assistant.shared.pilot = self
         let asked = Date()
         Assistant.shared.voice.beginKeepAlive() // iOS would suspend Alfred when the owner goes to the other app.
         shareWait = Task { [weak self] in
@@ -79,8 +80,15 @@ final class PilotController: ObservableObject {
                         Assistant.shared.voice.endKeepAlive()
                     }
                 } else {
-                    Assistant.shared.voice.endKeepAlive()
-                    self.outcome = SharedScreen.isLive ? ShareState.onlyAlfred : SharedScreen.state.line
+                    let line = SharedScreen.isLive ? ShareState.onlyAlfred : SharedScreen.state.line
+                    self.outcome = line
+                    Task { @MainActor in
+                        // The owner may be in the other app, waiting for him to begin.
+                        if UIApplication.shared.applicationState != .active {
+                            await Notify.schedule(title: "\(Settings.shared.name): the pilot didn't begin", body: line, at: Date().addingTimeInterval(1))
+                        }
+                        if !self.running && !self.waiting { Assistant.shared.voice.endKeepAlive() }
+                    }
                 }
             }
         }
@@ -102,6 +110,7 @@ final class PilotController: ObservableObject {
         ownerAway = false
         unanswered = false
         running = true
+        Assistant.shared.pilot = self
         // The pilot and the Assistant share one VoiceEngine: the Assistant stands aside until the run ends.
         Assistant.shared.pilotBegan()
         let run = PilotRun(goal: goal, dependencies: dependencies())
@@ -180,14 +189,14 @@ final class PilotController: ObservableObject {
             },
             confirm: { [weak self] step, reasons in
                 guard let self, !flags.isStopped else { return false }
-                let allowed = await self.askOwner(step: step, reasons: reasons)
+                let allowed = await self.askOwner(action: step.action, reasons: reasons)
                 if allowed { flags.setConfirmed(step.action) }
                 return allowed
             },
             perform: { [weak self] action in
                 guard let self else { throw CancellationError() }
                 // True only for the high-risk step the owner just allowed.
-                let confirmed = flags.takeConfirmed(action)
+                var confirmed = flags.takeConfirmed(action)
                 switch action {
                 case .point, .say:
                     if let text = action.spokenText { await self.speak(text) }
@@ -196,6 +205,14 @@ final class PilotController: ObservableObject {
                     if case let .openURL(url) = action { target = url }
                     if case let .runShortcut(name) = action { target = URL(string: Tools.shortcutLink(name, "")) }
                     guard let url = target else { throw JarvisError(message: "That step couldn't be turned into a link.") }
+                    // PilotRun asks before a contact link or a Shortcut; a web link it leaves to the model's own rating.
+                    if !confirmed, url.scheme?.lowercased() == "https" {
+                        confirmed = await self.askOwner(action: action, reasons: ["it opens a web link"])
+                        guard confirmed else {
+                            await self.setProblem("That link wasn't allowed, so the pilot stopped.")
+                            throw CancellationError()
+                        }
+                    }
                     // iOS opens links and shows Face ID only while Jarvis is in front.
                     guard await self.waitForOwner() else { throw CancellationError() }
                     let scheme = url.scheme?.lowercased() ?? ""
@@ -273,6 +290,7 @@ final class PilotController: ObservableObject {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = (try? encoder.encode(history)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         return "Goal: \(goal)\(hint(for: goal))\nEarlier steps (JSON): \(json)"
+            + "\nIf the screen shows only the Home Screen, the app switcher or Alfred himself, the user is still on the way to the app: reply wait, not done, unless the goal is on that screen."
     }
 
     /// The latest shared-screen frame: its bytes, pixel size and modification time.
@@ -321,13 +339,13 @@ final class PilotController: ObservableObject {
         return !stopFlag.isStopped
     }
 
-    private func askOwner(step: PilotStep, reasons: [String]) async -> Bool {
+    private func askOwner(action: PilotAction, reasons: [String]) async -> Bool {
         guard await waitForOwner() else { return false }
         let summary: String
-        switch step.action {
+        switch action {
         case let .openURL(url): summary = "Open \(url.absoluteString.prefix(200))"
         case let .runShortcut(name): summary = "Run the Shortcut “\(name)”"
-        default: summary = step.action.spokenText ?? step.action.name
+        default: summary = action.spokenText ?? action.name
         }
         guard !stopFlag.isStopped else { return false }
         let request = Confirmation(summary: summary, reasons: reasons)
@@ -395,14 +413,18 @@ final class PilotController: ObservableObject {
                 waited += 1
             }
         }
+        // The owner is just saying something, perhaps "Alfred, stop": let them finish.
+        for _ in 0..<100 where voice.mode == .command && !stopFlag.isStopped {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
         guard !stopFlag.isStopped else { return }
         spoken = text
         speechToken += 1
         let token = speechToken
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             speechWait = (token, continuation)
-            // No voice.resume() here: the Assistant restores listening when the run ends.
-            voice.speak(text) { [weak self] in
+            voice.speak(text) { [weak self, weak voice] in
+                voice?.resume()   // so "Alfred, stop" is heard between two lines
                 Task { @MainActor in self?.endSpeech(token) }
             }
             Task { [weak self] in

@@ -16,10 +16,14 @@ This request has seen no outside content and no picture, it is not a custom agen
 | Things that are easy to undo (timer, alarm, reminder, event, brightness, flashlight, copy, note, remember, directions, music, open app) | runs | asks, then Face ID |
 | Deep research | runs, but asks after private data was read | asks, then Face ID |
 | Message, email, call (only when you asked for one) | opens it for you to finish | asks, then Face ID |
-| Delete a memory, run a Shortcut, open a link, run a custom agent, start the pilot | asks | asks, then Face ID |
+| Open iPhone's sharing sheet (nothing is shared until you tap Start Broadcast) | runs | asks, then Face ID |
+| Stop sharing the screen | runs, with either setting | runs; an agent or a job asks, then Face ID |
+| Start the pilot while sharing is off | runs, your tap on Start Broadcast is the approval; asks if other people's words, private text or a contact are in the conversation | asks, then Face ID |
+| Delete a memory, run a Shortcut, open a link, run a custom agent, start the pilot while sharing is on | asks | asks, then Face ID |
 | A tool Alfred does not know | refused | refused |
 
-- With "Every time", everything that "runs" or "opens" above asks first.
+- With "Every time", everything that "runs" or "opens" above asks first, except stopping the share.
+- The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too. Every web link it wants to open asks, then Face ID.
 - Weather for a place that you or Alfred name never asks, with either setting and in either column.
 - A message, email or call in your own request, right after an answer built on other people's words, shows one sheet, without Face ID.
 - Calendar, reminder and memory text can carry other people's words. After reading it, messages, emails, calls, links and Shortcuts ask and then need Face ID. Looking up a contact alone does not do this to a message or a call.
@@ -39,6 +43,8 @@ When Alfred looks at the screen by himself, with the setting "Looking at the scr
 
 - When your words point at something shown, like "what does this say" or "translate this". "Dim the screen" does not count.
 - He uses the shared screen if sharing is on, otherwise your last screenshot. A screenshot older than ten minutes is used only when you name the screen or a screenshot (reading a chessboard takes the latest one).
+- Inside Alfred he uses the shared screen from just before you opened him, with the same ten minutes, and says how old it is.
+- In another app no sheet can be shown, so say "look at my screen", or choose "Every request".
 - A picture counts as outside content, so what follows in that request is in the right-hand column.
 - "Every request" sends the screen, or a screenshot from the last ten minutes, along each time without asking (unless "Ask before acting" is "Every time"). With a picture along, most actions need a sheet and Face ID. "Never" means he never looks.
 

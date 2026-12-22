@@ -156,7 +156,7 @@ final class ToolEnv {
                     screenMentioned: Settings.shared.screenMode == "always" || ScreenGrab.wanted(userText),
                     clipboardMentioned: userText.range(of: "\\b(clipboard|copied|pasted?)\\b", options: [.regularExpression, .caseInsensitive]) != nil,
                     followsOutside: session.followsOutside, outsideInHistory: session.outsideInHistory,
-                    memoryAttached: session.memoryAttached, sharingOff: !SharedScreen.isLive)
+                    memoryAttached: session.memoryAttached, sharingOff: !SharedScreen.state.isRunning)
     }
     func decide(_ tool: String) async -> ConsentDecision {
         ConsentPolicy.decide(tool, await facts(), mode: Settings.shared.approvalMode)
@@ -724,21 +724,21 @@ enum Tools {
             return queue(env, u, ActionGate.linkLabel(u), preview: u)
         case "share_screen":
             let state = await MainActor.run { SharedScreen.state }
-            if state.isLive { return "Screen sharing is already on." }
+            if state.isRunning { return state.isLive ? "Screen sharing is already on." : state.line }
             // The pilot covers the main screen and has a Screen button of its own.
             if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail("pilot_open", "The pilot is open, master. Tap Screen there.") }
             if state.isImpossible { return env.fail("no_access", state.line) }
-            guard await askAction(env, "Share your screen?", "iPhone's sharing sheet opens. Nothing is shared until you tap Start Broadcast.", approve: "Open the sheet", action: "open screen sharing") else { return consentDenied(env, "opened screen sharing") }
+            guard await askAction(env, "Share your screen?", "iPhone's sharing sheet opens. Nothing is shared until you tap Start Broadcast (Start Sharing on iOS 27).", approve: "Open the sheet", action: "open screen sharing") else { return consentDenied(env, "opened screen sharing") }
             return await MainActor.run {
                 if UIApplication.shared.applicationState == .background {
                     return env.fail("no_access", "I can only open the sharing sheet while you are looking at me, master. Open me and ask again.")
                 }
                 Assistant.shared.shareScreen()
-                return "The sharing sheet is opening. Tell the user in one short sentence to tap Start Broadcast."
+                return "The sharing sheet is opening. Tell the user in one short sentence to tap Start Broadcast, called Start Sharing on iOS 27."
             }
         case "stop_sharing":
             let state = await MainActor.run { SharedScreen.state }
-            if !state.isLive && state != .starting && state != .noPicture { return "Sharing is already off." }
+            if !state.isRunning { return "Sharing is already off." }
             guard await askAction(env, "Stop sharing your screen?", "Alfred stops seeing your screen.", approve: "Stop sharing", action: "stop screen sharing") else { return consentDenied(env, "stopped sharing") }
             await MainActor.run { Assistant.shared.stopSharing() }
             return "Sharing is ending; iPhone shows a short notice."
@@ -747,18 +747,23 @@ enum Tools {
             guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
             // An open pilot blocks every sheet, so say so instead of asking.
             if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail("pilot_open", "The pilot is already open.") }
-            // Only when the owner asked and sharing is off (ConsentPolicy): their tap on Start Broadcast is still to come.
-            let sharesFirst = await env.decide("start_pilot") == .run
+            let state = await MainActor.run { SharedScreen.state }
+            if state.isImpossible { return env.fail("no_access", state.line) }
+            // The pilot and the sharing sheet can only open in front of the owner.
+            if await MainActor.run(body: { UIApplication.shared.applicationState == .background }) {
+                return env.fail("needs_approval", "I can only open the pilot while you are looking at me, master. Open me and ask again; then go to the app and I'll begin there.")
+            }
             guard await askAction(env, "Start the screen pilot?", "Alfred will open the screen pilot for this goal. The pilot may read on-screen information that you choose to share:\n\n\(goal)", approve: "Open pilot", action: "start screen pilot") else {
                 return consentDenied(env, "started the screen pilot")
             }
+            let sharesFirst = await MainActor.run { !SharedScreen.state.isRunning }
             let opened = await MainActor.run { () -> Bool in
                 if Assistant.shared.pilotOpen { return false }
                 Assistant.shared.pilotRequest = PilotRequest(goal: goal, sharesFirst: sharesFirst)
                 return true
             }
             guard opened else { return env.fail("pilot_open", "The pilot is already open.") }
-            return sharesFirst ? "Opening the pilot and the sharing sheet. Tell the user in one short sentence to tap Start Broadcast and go to the app." : "Opening the pilot."
+            return sharesFirst ? "Opening the pilot and the sharing sheet. Tell the user in one short sentence to tap Start Broadcast, called Start Sharing on iOS 27, and go to the app." : "Opening the pilot."
         case "directions":
             let mode = ["walking": "w", "transit": "r"][s(a, "mode")] ?? "d"
             return queue(env, "https://maps.apple.com/?daddr=\(urlEncode(s(a, "destination")))&dirflg=\(mode)", "Maps opens with directions to \(s(a, "destination"))")

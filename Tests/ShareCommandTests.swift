@@ -30,6 +30,18 @@ import XCTest
         XCTAssertFalse(pilot.running)
     }
 
+    func testStopSharingAlsoEndsAWaitingPilot() {
+        let pilot = PilotController()
+        pilot.startWhenShared(goal: "chess")
+        XCTAssertTrue(Assistant.shared.pilot === pilot)
+        Assistant.shared.stopSharing()
+        XCTAssertFalse(pilot.waiting)
+    }
+
+    func testThePilotIsToldTheOwnerMayStillBeOnTheWay() {
+        XCTAssertTrue(PilotController.prompt(goal: "chess", history: []).contains("still on the way"))
+    }
+
     func testAnAgentCannotOpenTheSharingSheet() {
         for tool in ["share_screen", "stop_sharing", "start_pilot"] {
             XCTAssertEqual(ConsentPolicy.decide(tool, OriginFacts(agent: true, sharingOff: true), mode: "smart"), .askWithOwnerCheck, tool)

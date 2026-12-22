@@ -6,15 +6,19 @@ import PhotosUI
 struct RootView: View {
     @ObservedObject private var assistant = Assistant.shared
     @Environment(\.scenePhase) private var scenePhase
+    @State private var tab = 0
 
     var body: some View {
-        TabView {
-            HUDView().tabItem { Label("Alfred", systemImage: "waveform.circle") }
-            MemoryView().tabItem { Label("Memory", systemImage: "brain.head.profile") }
-            ReportsView().tabItem { Label("Reports", systemImage: "doc.text.magnifyingglass") }
-            SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
+        TabView(selection: $tab) {
+            HUDView().tabItem { Label("Alfred", systemImage: "waveform.circle") }.tag(0)
+            MemoryView().tabItem { Label("Memory", systemImage: "brain.head.profile") }.tag(1)
+            ReportsView().tabItem { Label("Reports", systemImage: "doc.text.magnifyingglass") }.tag(2)
+            SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }.tag(3)
         }
         .tint(Theme.accent)
+        // The sharing sheet and the pilot open from Alfred's own tab, and his name is heard on every tab.
+        .onChange(of: assistant.sharingSheet) { _, _ in tab = 0 }
+        .onChange(of: assistant.pilotRequest) { _, request in if request != nil { tab = 0 } }
         .sheet(item: $assistant.consentPrompt) { prompt in
             ConsentApprovalSheet(
                 prompt: prompt,
@@ -208,21 +212,25 @@ struct BroadcastButton: UIViewRepresentable {
         return v
     }
     func updateUIView(_ uiView: Spread, context: Context) {
-        if context.coordinator.last != presses {
-            context.coordinator.last = presses
-            DispatchQueue.main.async {
-                func findButton(in view: UIView) -> UIButton? {
-                    for subview in view.subviews {
-                        if let b = subview as? UIButton { return b }
-                        if let b = findButton(in: subview) { return b }
-                    }
-                    return nil
-                }
-                // A copy SwiftUI only measures has no window; the sheet must open once.
-                guard uiView.window != nil else { return }
-                findButton(in: uiView.picker)?.sendActions(for: .touchUpInside)
-            }
+        guard context.coordinator.last != presses else { return }
+        context.coordinator.last = presses
+        DispatchQueue.main.async { Self.press(uiView, tries: 10) }
+    }
+    /// Waits up to 2 s for a window: the tab may just be coming to the front. A copy SwiftUI only measures
+    /// never gets one, so the sheet opens once.
+    private static func press(_ view: Spread, tries: Int) {
+        guard view.window != nil else {
+            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { press(view, tries: tries - 1) } }
+            return
         }
+        func findButton(in view: UIView) -> UIButton? {
+            for subview in view.subviews {
+                if let b = subview as? UIButton { return b }
+                if let b = findButton(in: subview) { return b }
+            }
+            return nil
+        }
+        findButton(in: view.picker)?.sendActions(for: .touchUpInside)
     }
 }
 

@@ -289,7 +289,8 @@ enum ScreenGrab {
                 return Grab(pictures: [now], note: "a live capture of the user's screen (screen sharing is on)"
                     + (still < 60 ? "" : "; nothing on it has changed for about \(ShareState.age(still))"))
             }
-            if inFront, let s = folder.status, let taken = s.before, let last = picture(.before) {
+            if inFront, let s = folder.status, let taken = s.before, Date().timeIntervalSince(taken) <= (maxAge ?? .infinity),
+               let last = picture(.before) {
                 let age = Date().timeIntervalSince(taken), ago = ShareState.age(age)
                 let old = s.earlier.flatMap { _ in picture(.earlier) }
                 let what = old == nil ? "the user's screen \(ago) ago, just before they opened Alfred"

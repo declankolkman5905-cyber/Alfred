@@ -60,12 +60,14 @@ enum ShareState: Equatable {
     }
 
     var isLive: Bool { if case .live = self { return true }; return false }
+    /// The owner has tapped Start Broadcast, whether or not a picture has come yet.
+    var isRunning: Bool { isLive || self == .starting || self == .noPicture }
     /// Sharing cannot work on this install, whatever the owner taps.
     var isImpossible: Bool { self == .noExtension || self == .noFolder }
 
     /// What to say and do, for the answer, the screen and the system check alike.
     var line: String {
-        let how = "Tap Screen in Alfred, choose Alfred Screen, then Start Broadcast."
+        let how = "Tap Screen in Alfred, choose Alfred Screen, then Start Broadcast, called Start Sharing on iOS 27."
         let instead = "Until then, take a screenshot and ask me about it."
         switch self {
         case .noExtension: return "I can't watch your screen, master: this install left out Alfred Screen. Install me again with iloader and keep the app extensions. \(instead)"
@@ -79,7 +81,7 @@ enum ShareState: Equatable {
         case .live: return "I can see your screen, master."
         }
     }
-    static let onlyAlfred = "Sharing is on, master, but so far I've only seen myself. Go to the app you mean and ask me there by name, or come back here afterwards."
+    static let onlyAlfred = "Sharing is on, master, but so far I've only seen myself. Go to the app you mean and say my name and “look at my screen”, or come back here afterwards."
 
     /// "12 seconds" or "4 minutes".
     static func age(_ t: TimeInterval) -> String {
