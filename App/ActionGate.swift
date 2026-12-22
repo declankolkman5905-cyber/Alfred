@@ -261,7 +261,9 @@ extension ActionGate {
         patterns.contains { text.range(of: "\\b" + $0, options: .regularExpression) != nil }
     }
 
-    /// The screen or a screenshot by name, so an older screenshot may be meant. The word "screen" counts
+    static func namesScreenshot(_ words: String) -> Bool { anyMatch(["screen[ -]?(?:shot|grab)s?\\b"], screenWords(words)) }
+
+    /// The screen or a screenshot by name. The word "screen" counts
     /// only when something is on it or it is to be looked at, not when the device is to do something with it.
     static func namesScreen(_ words: String) -> Bool {
         let kind = "(?:(?:phone|iphone|lock|home) )?screen\\b"

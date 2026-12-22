@@ -16,20 +16,7 @@ enum ButlerReminders {
     }
 
     static func parseExpirationDate(from data: Data) -> Date? {
-        guard let xmlStart = "<?xml".data(using: .utf8),
-              let plistEnd = "</plist>".data(using: .utf8) else {
-            return nil
-        }
-        guard let startRange = data.range(of: xmlStart),
-              let endRange = data.range(of: plistEnd, in: startRange.lowerBound..<data.endIndex) else {
-            return nil
-        }
-        let plistData = data.subdata(in: startRange.lowerBound..<endRange.upperBound)
-        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
-              let expirationDate = plist["ExpirationDate"] as? Date else {
-            return nil
-        }
-        return expirationDate
+        InstallProfile.plist(data)?["ExpirationDate"] as? Date
     }
 
     static func refreshSigningReminder() async {

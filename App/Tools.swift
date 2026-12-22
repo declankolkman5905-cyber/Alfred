@@ -463,7 +463,7 @@ enum Tools {
             if settings.screenMode == "never" { return "Screen looking is off in Settings, master." }
             if env.session.screenWaiting { return env.fail("needs_approval", env.waitingLine) }
             if env.screenAccessDenied { return "The owner declined screen access for this request. Do not ask again during this turn; answer without screen data." }
-            return env.hasImage ? "The image is attached to the user's message. Look at it." : "No recent screen image is available. If they still need help, ask them to take a new screenshot, or to say \"my screenshot\" if they mean an older one."
+            return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Tell the user: \"\(await SharedScreen.state.line)\" If they mean an older screenshot, they can say \"my screenshot\"."
         case "find_checkmate":
             if env.screenAccessDenied {
                 return env.fail("consent_denied", "You declined screen access for this request, master. I won't ask again.")

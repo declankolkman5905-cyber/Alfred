@@ -315,6 +315,21 @@ final class Assistant: ObservableObject {
         voice.speak(line) { [weak self] in self?.standDown() }
     }
 
+    private var lastSharing: ShareState?
+    /// A Screen button noticed a change (the pilot has one too). Only a share that went wrong is worth a word, once.
+    func sharingChanged(to new: ShareState) {
+        defer { lastSharing = new }
+        if new != lastSharing && (new == .lost || new == .noPicture) { tell(new.line) }
+    }
+
+    /// A sentence of the app's own: always shown, and spoken unless something else is going on.
+    func tell(_ line: String) {
+        addLog(settings.name, line)
+        guard !pilotActive, !pilotOpen, consentPrompt == nil, voice.mode != .command, phase == .listening || phase == .sleeping else { return }
+        phase = .speaking
+        voice.speak(line) { [weak self] in self?.standDown() }
+    }
+
     private func afterAgenda() {
         guard pendingAction == nil, consentPrompt == nil else { standDown(); return }
         voice.listenForCommand(timeout: 6)
@@ -911,7 +926,8 @@ final class Assistant: ObservableObject {
         lines.append((await Web.news("")).hasPrefix("Top") ? "✅ News" : "⚠️ News unavailable")
         lines.append(SFSpeechRecognizer.authorizationStatus() == .authorized ? "✅ Speech recognition" : "⚠️ Speech recognition not allowed")
         lines.append(AVAudioApplication.shared.recordPermission == .granted ? "✅ Microphone" : "⚠️ Microphone not allowed")
-        lines.append(SharedScreen.container != nil ? "✅ Screen sharing link ready" : "⚠️ Screen sharing can't connect (app group missing); screenshots still work")
+        let sharing = SharedScreen.state
+        lines.append(([.noExtension, .noFolder, .noPicture, .lost, .unseen].contains(sharing) ? "⚠️ " : "✅ Screen sharing can connect. ") + sharing.line)
         lines.append(voice.isRunning ? "✅ Listening for: \(settings.wakeList.joined(separator: ", "))" : "⏸ Not listening right now")
         return lines.joined(separator: "\n")
     }

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = NotificationHandler.shared
         UIDevice.current.isBatteryMonitoringEnabled = true
+        _ = SharedScreen.launched
         Assistant.shared.boot()
         UltronHost.shared.start()
         Task { @MainActor in ArrivalBriefManager.shared.setup() }

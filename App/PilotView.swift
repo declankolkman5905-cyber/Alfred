@@ -15,7 +15,7 @@ struct PilotView: View {
                 Theme.background.ignoresSafeArea()
                 // Re-checks screen sharing every second.
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    content(live: SharedScreen.isLive)
+                    content(SharedScreen.state)
                 }
             }
             // Pinned below the content, so no amount of text or Dynamic Type can push it off screen.
@@ -43,9 +43,9 @@ struct PilotView: View {
         .onDisappear { pilot.stop() }
     }
 
-    private func content(live: Bool) -> some View {
+    private func content(_ state: ShareState) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !live && !pilot.running { sharingHelp }
+            if !state.isLive && !pilot.running { sharingHelp(state) }
 
             HStack {
                 TextField("What should Alfred help you do?", text: $goal, axis: .vertical)
@@ -54,7 +54,7 @@ struct PilotView: View {
                     .disabled(pilot.running)
                 Button("Start") { pilot.start(goal: goal) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(pilot.running || !live || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(pilot.running || !state.isLive || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
             if let spoken = pilot.spoken {
@@ -102,14 +102,16 @@ struct PilotView: View {
         .background(Theme.background)
     }
 
-    private var sharingHelp: some View {
+    private func sharingHelp(_ state: ShareState) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Screen sharing is off", systemImage: "rectangle.on.rectangle.slash")
+            Label("I can't see your screen", systemImage: "rectangle.on.rectangle.slash")
                 .font(.headline).foregroundStyle(Theme.warning)
-            Text("The pilot needs to see your screen. Open Control Center, long-press Screen Recording, choose “Alfred Screen”, then tap Start Broadcast. Or tap the button below.")
-                .font(.callout)
-            BroadcastButton().frame(width: 44, height: 44)
-                .accessibilityLabel("Start screen sharing")
+            Text(state.line).font(.callout)
+            if !state.isImpossible {
+                Text("If the button below doesn't open a sheet: Control Center, long-press Screen Recording, choose “Alfred Screen”, then Start Broadcast.")
+                    .font(.footnote).foregroundStyle(Theme.mutedText)
+            }
+            ShareTile().foregroundStyle(Theme.accent)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.warning.opacity(0.5)))

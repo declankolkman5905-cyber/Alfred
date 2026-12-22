@@ -216,8 +216,8 @@ final class PilotController: ObservableObject {
 
     /// The latest shared-screen frame: its bytes, pixel size and modification time.
     nonisolated static func readFrame() throws -> PilotFrame {
-        guard let dir = SharedScreen.container else { throw JarvisError(message: "Screen sharing isn't set up.") }
-        let url = dir.appendingPathComponent("screen.jpg")
+        guard let folder = SharedScreen.folder else { throw JarvisError(message: ShareState.noFolder.line) }
+        let url = folder.place(.screen)
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let capturedAt = attributes[.modificationDate] as? Date else {
             throw JarvisError(message: "Screen sharing is off.")

@@ -82,6 +82,7 @@ targets:
     platform: iOS
     sources:
       - path: Broadcast
+      - path: App/ScreenLink.swift
     info:
       path: Broadcast/Info.plist
       properties:

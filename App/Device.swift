@@ -233,40 +233,57 @@ enum Notify {
 
 // MARK: Screen: live frames from the "Alfred Screen" broadcast, or your latest screenshot
 enum SharedScreen {
-    static let baseGroup = "group.com.myjarvis.app"
+    /// The folder shared with Alfred Screen. It belongs to the install, so it is looked up once.
+    static let folder = ShareFolder.find()
+    static var container: URL? { folder?.url }
+    private static let extensionURL = ShareFolder.broadcastExtension(in: Bundle.main.bundleURL)
+    static var extensionID: String? { extensionURL.flatMap { Bundle(url: $0)?.bundleIdentifier } }
 
-    /// Sideloading tools rename app groups (adding your team ID), so try every likely name.
-    static var container: URL? {
-        var candidates: [String] = []
-        if let alt = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] { candidates += alt }
-        let id = Bundle.main.bundleIdentifier ?? ""
-        for part in id.split(separator: ".") where part.count == 10 && part.allSatisfy({ $0.isUppercase || $0.isNumber }) {
-            candidates.append(baseGroup + "." + part)
-        }
-        candidates.append(baseGroup)
-        for g in candidates {
-            if let u = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: g) { return u }
-        }
-        return nil
+    @MainActor static var state: ShareState {
+        if extensionURL == nil { return .noExtension }
+        guard let folder else { return .noFolder }
+        return .of(folder.status, now: Date(), captured: UIScreen.main.isCaptured)
     }
-    static func latestFrame(maxAge: TimeInterval = 20) -> UIImage? {
-        guard let dir = container else { return nil }
-        let url = dir.appendingPathComponent("screen.jpg")
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let mod = attrs[.modificationDate] as? Date, Date().timeIntervalSince(mod) < maxAge else { return nil }
-        return UIImage(contentsOfFile: url.path)
+    @MainActor static var isLive: Bool { state.isLive }
+
+    /// Ends the share: Alfred Screen sees the note within about a second.
+    @MainActor static func stop() {
+        guard isLive || state == .starting || state == .noPicture else { return }
+        folder?.write(Data(), .stop)
     }
-    static var isLive: Bool { latestFrame(maxAge: 6) != nil }
-    static var extensionID: String? {
-        guard let dir = Bundle.main.builtInPlugInsURL,
-              let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return nil }
-        for u in items where u.pathExtension == "appex" {
-            if let id = Bundle(url: u)?.bundleIdentifier, id.lowercased().contains("broadcast") { return id }
+
+    /// If iOS closed Alfred Screen before it could tidy up, its last picture goes now.
+    static func tidy() {
+        if let folder, ShareState.of(folder.status, now: Date(), captured: false) == .lost { folder.removePictures() }
+    }
+
+    // Alfred Screen can't tell which app it is looking at, so the app says when that is Alfred himself.
+    static let launched = Date()
+    private static let frontQueue = DispatchQueue(label: "alfred.in-front")
+    private static var frontTimer: DispatchSourceTimer?
+
+    /// Finished when it returns, so the mark is gone before iOS suspends the app.
+    static func setInFront(_ on: Bool) {
+        guard let folder else { return }
+        frontQueue.sync {
+            guard on == (frontTimer == nil) else { return }
+            frontTimer?.cancel()
+            frontTimer = nil
+            guard on else { folder.remove(.front); return }
+            // A launch takes a moment, and Alfred already covers the screen then.
+            let now = Date(), since = now.timeIntervalSince(launched) < 5 ? launched : now
+            let timer = DispatchSource.makeTimerSource(queue: frontQueue)
+            timer.schedule(deadline: .now(), repeating: 1)
+            timer.setEventHandler { folder.markFront(since: since) }
+            frontTimer = timer
+            timer.resume()
         }
-        return nil
     }
+
     /// Pass maxAge (seconds) to ignore old screenshots, so private old images are never sent automatically.
-    static func latestScreenshot(maxAge: TimeInterval? = nil) async -> UIImage? {
+    static func latestScreenshot(maxAge: TimeInterval? = nil, mayAsk: Bool = true) async -> (image: UIImage, taken: Date?)? {
+        // Away from Alfred iOS can't show its question about Photos, and waiting for the answer would hang.
+        guard mayAsk || PHPhotoLibrary.authorizationStatus(for: .readWrite) != .notDetermined else { return nil }
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         guard status == .authorized || status == .limited,
               let album = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenshots, options: nil).firstObject
@@ -278,17 +295,29 @@ enum SharedScreen {
             opts.predicate = NSPredicate(format: "creationDate > %@", Date().addingTimeInterval(-maxAge) as NSDate)
         }
         guard let asset = PHAsset.fetchAssets(in: album, options: opts).firstObject else { return nil }
-        return await withCheckedContinuation { cont in
+        let image: UIImage? = await withCheckedContinuation { cont in
             let o = PHImageRequestOptions()
             o.deliveryMode = .highQualityFormat
             o.isNetworkAccessAllowed = true
             PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 1400, height: 1400),
                                                   contentMode: .aspectFit, options: o) { img, _ in cont.resume(returning: img) }
         }
+        return image.map { ($0, asset.creationDate) }
     }
 }
 
 extension UIImage {
+    /// Two screens in one picture: this one left of the other, or above it when they are wide.
+    func beside(_ other: UIImage) -> UIImage {
+        let wide = size.width > size.height
+        let whole = wide ? CGSize(width: max(size.width, other.size.width), height: size.height + other.size.height)
+                         : CGSize(width: size.width + other.size.width, height: max(size.height, other.size.height))
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        return UIGraphicsImageRenderer(size: whole, format: fmt).image { _ in
+            draw(at: .zero)
+            other.draw(at: wide ? CGPoint(x: 0, y: size.height) : CGPoint(x: size.width, y: 0))
+        }
+    }
     /// Shrinks and JPEG-encodes an image for the AI.
     func jpegBase64(maxSide: CGFloat = 1280) -> String? {
         let scale = min(1, maxSide / max(size.width, size.height))

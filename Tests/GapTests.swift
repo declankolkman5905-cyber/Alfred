@@ -147,7 +147,7 @@ final class GapTests: XCTestCase {
     }
 
     func testAChessRunThatReadNoBoardSaysSo() async {
-        let found = await ChessFlow.find(moves: 5, authorize: { true }, grab: { nil })
+        let found = await ChessFlow.find(moves: 5, authorize: { true }, grab: { ScreenGrab.Grab() })
         XCTAssertEqual(found?.boardRead, false)
         XCTAssertNotEqual(ActionLog.reason("board_not_read"), ActionLog.reason(ActionLog.unknown))
     }

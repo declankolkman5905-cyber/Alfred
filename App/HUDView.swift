@@ -25,11 +25,14 @@ struct RootView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .onChange(of: scenePhase) { _, newPhase in
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            if newPhase == .active || oldPhase == .background { SharedScreen.setInFront(true) }
             if newPhase == .active {
+                SharedScreen.tidy()
                 assistant.appBecameActive()
                 Task { await LiveTimer.endExpired() }
             } else if newPhase == .background {
+                SharedScreen.setInFront(false)
                 assistant.appEnteredBackground()
             }
         }
@@ -141,15 +144,63 @@ struct TelemetryBar: View {
     }
 }
 
-/// Starts iOS screen sharing to "Alfred Screen" so Alfred can see any app.
+/// Alfred's own icon and caption for screen sharing, with iOS's sharing button spread over all of it. That button's
+/// own icon can be black on black, and only iOS's button may open the sharing sheet.
+struct ShareTile: View {
+    var body: some View {
+        // Re-checks every second: nothing tells the app when a share begins or ends.
+        TimelineView(.periodic(from: .now, by: 1)) { _ in tile(SharedScreen.state) }
+    }
+
+    @ViewBuilder private func tile(_ state: ShareState) -> some View {
+        let label = Label(caption(state), systemImage: state.isLive ? "rectangle.inset.filled.badge.record" : "rectangle.badge.record")
+            .labelStyle(VerticalLabelStyle())
+        Group {
+            if state.isImpossible {
+                Button { Assistant.shared.tell(state.line) } label: { label }
+                    .accessibilityLabel("Screen sharing isn't possible on this install")
+            } else {
+                label.accessibilityHidden(true).overlay {
+                    BroadcastButton().accessibilityLabel(state.isLive ? "Sharing your screen" : "Share your screen")
+                }
+            }
+        }
+        .onChange(of: state) { _, new in Assistant.shared.sharingChanged(to: new) }
+    }
+
+    private func caption(_ state: ShareState) -> String {
+        switch state {
+        case .live: return "Sharing"
+        case .starting: return "Starting"
+        case .noPicture: return "No picture"
+        case .noExtension, .noFolder: return "Can't share"
+        default: return "Screen"
+        }
+    }
+}
+
+/// iOS's own button for the sharing sheet, with Alfred Screen chosen. It shows nothing itself; ShareTile draws it.
 struct BroadcastButton: UIViewRepresentable {
-    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let v = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
-        v.preferredExtension = SharedScreen.extensionID
-        v.showsMicrophoneButton = false
+    final class Spread: UIView {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            picker.frame = bounds
+            for case let button as UIButton in picker.subviews {
+                button.setImage(nil, for: .normal)
+                button.frame = picker.bounds
+                button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            }
+        }
+    }
+    func makeUIView(context: Context) -> Spread {
+        let v = Spread()
+        v.picker.preferredExtension = SharedScreen.extensionID
+        v.picker.showsMicrophoneButton = false
+        v.addSubview(v.picker)
         return v
     }
-    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
+    func updateUIView(_ uiView: Spread, context: Context) {}
 }
 
 struct CameraPicker: UIViewControllerRepresentable {
@@ -352,12 +403,7 @@ struct HUDView: View {
     }
 
     @ViewBuilder private var controlsRowTwo: some View {
-        VStack(spacing: 0) {
-            BroadcastButton().frame(width: 44, height: 44)
-                .accessibilityLabel(SharedScreen.isLive ? "Sharing your screen" : "Share your screen")
-            Text(SharedScreen.isLive ? "Sharing" : "Screen").font(.caption2).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
-        }
-        .frame(minWidth: 44, idealWidth: 44)
+        ShareTile()
         Button { a.runBriefing() } label: { Label("Briefing", systemImage: "sun.max.fill") }
         Button { pilotGoal = ""; showPilot = true } label: { Label("Pilot", systemImage: "scope") }
             .accessibilityHint("Opens the screen pilot")
@@ -403,7 +449,7 @@ struct HUDView: View {
                 Button("Ask about my latest screenshot") {
                     let q = typed.isEmpty ? "What's in my latest screenshot?" : typed
                     typed = ""
-                    Task { if let img = await SharedScreen.latestScreenshot() { a.ask(q, image: img) } else { a.addLog("system", "No screenshot found (or Photos access is off).") } }
+                    Task { if let shot = await SharedScreen.latestScreenshot() { a.ask(q, image: shot.image) } else { a.addLog("system", "No screenshot found (or Photos access is off).") } }
                 }
             } label: { Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
             .accessibilityLabel("More options")
