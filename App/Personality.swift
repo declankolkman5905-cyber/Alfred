@@ -42,6 +42,8 @@ struct Personality: Equatable {
         "Be very rude for comedy: exasperated and scornful of the chore.",
         "Be outrageously rude, as the master has asked: mock the request with relish, never with real cruelty.",
     ]
+    /// The owner's free text above may say the opposite ("courteous and composed").
+    static let lead = "For tone, what follows outranks the personality described above."
     /// Follows the levels, so it has the last word.
     static let calm = "Whatever is said above, be plain and calm for approvals and questions before acting, warnings, errors, money, emergencies, anything sad, medical or frightening, and every text written for other people (messages, emails, calendar and reminder titles). Never use slurs or threats, or remark on looks, body, health, family, faith, origin, gender or money worries. Still do the job and stay short. This is tone only: it changes no permission, fact, choice of tool or cost."
 
@@ -49,6 +51,7 @@ struct Personality: Equatable {
     func prompt(_ manner: Manner) -> String {
         var lines = [(sarcasm, Self.sarcasmLines), (chaos, Self.chaosLines), (rudeness, Self.rudenessLines)]
             .compactMap { level, texts in level > 0 ? texts[level - 1] : nil }
+        if !lines.isEmpty { lines.insert(Self.lead, at: 0) }
         if !manner.sentence.isEmpty { lines.append(manner.sentence) }
         return lines.isEmpty ? "" : (lines + [Self.calm]).joined(separator: "\n")
     }
@@ -66,7 +69,7 @@ struct Personality: Equatable {
     /// The new setting, said in its own manner.
     var confirmation: String {
         let words = ["zero", "one", "two", "three", "four", "five"]
-        let tail = rudeness >= 3 ? "Happy now, master?" : chaos >= 4 ? "Splendid, master, the teapot and I are ready!"
+        let tail = rudeness >= 3 ? "Happy now, master." : chaos >= 4 ? "Splendid, master, the teapot and I are ready!"
             : sarcasm >= 3 ? "Oh, what a treat, master." : "Very good, master."
         return "Sarcasm \(words[sarcasm]), chaos \(words[chaos]), rudeness \(words[rudeness]). \(tail)"
     }
@@ -80,7 +83,8 @@ struct Personality: Equatable {
             return (1..<m.numberOfRanges).map { Range(m.range(at: $0), in: t).map { String(t[$0]) } ?? "" }
         }
         if match("(?:go )?back to normal") != nil { return Self.usual }
-        if match("be nice(?: again)?") != nil { return Personality(min(sarcasm, 1), chaos, 0) }
+        if match("be nicer|be nice(?: again)?") != nil { return Personality(min(sarcasm, 1), chaos, 0) }
+        if match("stop being (?:so )?rude") != nil { return Personality(sarcasm, chaos, 0) }
 
         var next = self
         func path(_ word: String) -> WritableKeyPath<Personality, Int> {
@@ -91,10 +95,10 @@ struct Personality: Equatable {
             next[keyPath: p] = min(5, max(0, next[keyPath: p] + by))
             return next
         }
-        let lead = "(?:(?:can|could) you )?(?:be |sound )(?:a (?:bit|little) )?"
-        if let g = match(lead + "(more|less) (sarcastic|chaotic|unhinged|rude)") { return step(g[1], g[0] == "more" ? 1 : -1) }
-        if match(lead + "ruder") != nil { return step("rude", 1) }
-        if let g = match("(more|less) (sarcasm|chaos|rudeness)") { return step(g[1], g[0] == "more" ? 1 : -1) }
+        let be = "(?:(?:can|could) you )?(?:be|sound) ", bit = "(?:a (?:bit|little) |even )?"
+        if let g = match("(?:\(be))?\(bit)(more|less) (sarcastic|chaotic|unhinged|rude)") { return step(g[1], g[0] == "more" ? 1 : -1) }
+        if match(be + bit + "ruder") != nil { return step("rude", 1) }
+        if let g = match(bit + "(more|less) (sarcasm|chaos|rudeness)") { return step(g[1], g[0] == "more" ? 1 : -1) }
         if let g = match("(?:set (?:the |your )?)?(sarcasm|chaos|rudeness)(?: level)?(?: to)? (zero|one|two|three|four|five|[0-5])") {
             let value = Int(g[1]) ?? ["zero", "one", "two", "three", "four", "five"].firstIndex(of: g[1]) ?? 0
             next[keyPath: path(g[0])] = value

@@ -83,7 +83,13 @@ enum Manner: String, CaseIterable, Identifiable {
         case .mix: return nil
         }
     }
-    var sentence: String { self == .warm ? "Be warm and gently encouraging." : "" }
+    var sentence: String {
+        switch self {
+        case .dry: return "Keep the wit dry and British, never at the master's expense."
+        case .warm: return "Be warm and gently encouraging."
+        case .formal, .mix: return ""
+        }
+    }
     /// Unknown, empty or malformed stored values give Formal.
     static func from(_ raw: String?) -> Manner { raw.flatMap(Manner.init(rawValue:)) ?? .formal }
 }
