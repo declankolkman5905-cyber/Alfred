@@ -257,3 +257,30 @@ async def test_concurrent_initialization_serializes_schema_migrations(tmp_path) 
     assert history
     await first.close()
     await second.close()
+
+
+
+@pytest.mark.asyncio
+async def test_context_window_never_starts_with_assistant(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "context-window.db"))
+    await store.initialize()
+    for index in range(3):
+        await store.append_turn(
+            client_app="alfred",
+            user_id="user-1",
+            conversation_id="conversation-1",
+            user_message=f"Question {index}",
+            assistant_message=f"Answer {index}",
+            memory_scope="app",
+        )
+
+    context = await store.get_context(
+        client_app="alfred",
+        user_id="user-1",
+        conversation_id="conversation-1",
+        memory_scope="app",
+        limit=3,
+    )
+    assert [item["role"] for item in context] == ["user", "assistant"]
+    assert [item["content"] for item in context] == ["Question 2", "Answer 2"]
+    await store.close()
