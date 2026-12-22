@@ -36,6 +36,8 @@ enum ActionLog {
         "open_url": "Open a link", "directions": "Directions", "play_music": "Play music",
         "run_shortcut": "Run a shortcut", "set_timer": "Timer", "set_alarm": "Alarm", "cancel_timer": "Cancel a timer",
         "start_pilot": "Pilot", "create_reminder": "Reminder", "create_event": "Calendar event",
+        "complete_reminder": "Finish reminder", "change_reminder": "Change reminder", "delete_reminder": "Delete reminder",
+        "change_event": "Change event", "delete_event": "Delete event",
         "model_call": "Paid reply", "cloud_voice": "Paid voice", "look_at_screen": "Read screen", "find_checkmate": "Read chessboard",
         "read_clipboard": "Read clipboard", "copy_to_clipboard": "Copy to clipboard",
         "remember": "Save memory", "forget": "Delete memory", "search_memory": "Search memory", "save_note": "Save note",
@@ -73,6 +75,8 @@ enum ActionLog {
         "pilot_open": "The pilot was already open.",
         "board_not_read": "I couldn't read a chessboard.",
         "agent_unreadable": "I couldn't read that agent file.",
+        "item_changed": "It had changed, so I left it alone.",
+        "nothing_to_change": "It was already like that.",
         unknown: "No reason noted."
     ]
 

@@ -105,7 +105,7 @@ struct OriginFacts: Equatable {
 enum ConsentPolicy {
     private static let reads: Set<String> = ["list_events", "list_reminders", "find_contact", "get_location", "get_weather",
                                              "search_memory", "device_status", "read_clipboard", "look_at_screen", "agent_file"]
-    private static let reversible: Set<String> = ["set_timer", "set_alarm", "create_reminder", "create_event", "set_brightness",
+    private static let reversible: Set<String> = ["set_timer", "set_alarm", "create_reminder", "create_event", "set_brightness", "complete_reminder",
                                                   "flashlight", "copy_to_clipboard", "save_note", "remember", "directions",
                                                   "play_music", "open_app", "deep_research", "share_screen", "stop_sharing"]
     private static let contactTools: Set<String> = ["send_message", "send_email", "call"]
@@ -141,7 +141,8 @@ enum ConsentPolicy {
         if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
         // Nothing is seen before the owner taps Start Broadcast; that tap is the approval. The goal must be the owner's own idea.
         if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts && !f.privateInHistory && !f.privateData { return .run }
-        if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents"].contains(tool) { return .ask }
+        if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents",
+            "change_reminder", "delete_reminder", "change_event", "delete_event"].contains(tool) { return .ask }
         return .askWithOwnerCheck
     }
 

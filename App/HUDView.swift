@@ -71,6 +71,7 @@ struct ConsentApprovalSheet: View {
                         .foregroundStyle(.secondary)
                     Text(prompt.message)
                         .textSelection(.enabled)
+                    if let choice = prompt.choice { ConsentChoiceSwitch(choice: choice) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

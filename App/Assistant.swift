@@ -25,6 +25,7 @@ struct ConsentPrompt: Identifiable {
     let title: String
     let message: String
     let approveTitle: String
+    var choice: ConsentChoice? = nil
 }
 
 /// The coordinator: wake word → understand → act → speak.
@@ -718,13 +719,13 @@ final class Assistant: ObservableObject {
     /// In a voice turn the question is also asked aloud. A spoken "no" always declines; a spoken "yes"
     /// approves only with `spokenYes`, which is for requests that need no Face ID.
     func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading,
-                        spokenYes: Bool = false, spoken: String? = nil) async -> Bool {
+                        spokenYes: Bool = false, spoken: String? = nil, choice: ConsentChoice? = nil) async -> Bool {
         guard canAsk, !pilotOpen else { return false }
 
         let requestID = UUID()
         let previousPhase = phase
         phase = promptPhase
-        consentPrompt = ConsentPrompt(id: requestID, title: title, message: message, approveTitle: approveTitle)
+        consentPrompt = ConsentPrompt(id: requestID, title: title, message: message, approveTitle: approveTitle, choice: choice)
 
         let approved = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
