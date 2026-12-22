@@ -10,7 +10,12 @@ from alfred_brain.providers.base import ProviderResult
 class ClaudeProvider:
     def __init__(self, *, api_key: str, model: str) -> None:
         self.model = model
-        self._client = AsyncAnthropic(api_key=api_key, timeout=60.0, max_retries=1)
+        self._client = AsyncAnthropic(
+            api_key=api_key,
+            timeout=60.0,
+            max_retries=1,
+            default_headers={"anthropic-version": "2026-10-21"},
+        )
 
     async def generate_reply(
         self,
