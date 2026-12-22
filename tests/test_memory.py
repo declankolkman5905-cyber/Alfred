@@ -555,6 +555,15 @@ async def test_retrieve_memories_empty_query_uses_recency_and_unmatched_query_re
         memory_scope="app",
         limit=1,
     )
+    with pytest.raises(ValueError, match="memory_scope"):
+        await store.retrieve_memories(
+            client_app="alfred",
+            user_id="user-1",
+            memory_scope="invalid",
+            query="",
+            limit=0,
+        )
+
     recent = await store.retrieve_memories(
         client_app="alfred",
         user_id="user-1",
