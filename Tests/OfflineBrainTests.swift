@@ -131,7 +131,12 @@ import XCTest
     private func offline(_ body: () async -> Void) async {
         let was = OfflineBrain.shared.offline
         OfflineBrain.shared.offline = { true }
+        var allowed = PermissionAccess.phone
+        allowed.askNotices = {}
+        allowed.notices = { .granted }
+        FirstStart.shared.access = allowed
         await body()
+        FirstStart.shared.access = .phone
         OfflineBrain.shared.offline = was
     }
 

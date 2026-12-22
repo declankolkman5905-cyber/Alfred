@@ -334,7 +334,8 @@ final class UsageToday: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         #if os(iOS)
-        try? data.write(to: file, options: [.atomic, .completeFileProtection])
+        // Numbers only, and counted on a locked iPhone too.
+        try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
         try? data.write(to: file, options: [.atomic])
         #endif

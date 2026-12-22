@@ -217,6 +217,10 @@ final class Spending: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data: Data
         do { data = try Data(contentsOf: url) } catch { throw FileProblem.unreadable }
+        #if os(iOS)
+        // Files of older versions, see `write`.
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        #endif
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw FileProblem.damaged }
     }
 
@@ -225,7 +229,9 @@ final class Spending: @unchecked Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         #if os(iOS)
-        try encoder.encode(value).write(to: url, options: [.atomic, .completeFileProtection])
+        // Prices and limits only, nothing private. Alfred is asked on a locked iPhone too, and the first question
+        // after a start reads these: with complete protection he would refuse it.
+        try encoder.encode(value).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
         try encoder.encode(value).write(to: url, options: [.atomic])
         #endif
