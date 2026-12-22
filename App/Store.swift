@@ -102,7 +102,10 @@ final class Settings: ObservableObject {
     @Published var wakeWords: String { didSet { Self.d.set(wakeWords, forKey: "wakeWords") } }
     @Published var callMe: String { didSet { Self.d.set(callMe, forKey: "callMe") } }
     @Published var providerRaw: String { didSet { Self.d.set(providerRaw, forKey: "provider") } }
-    @Published var model: String { didSet { Self.d.set(model, forKey: "model") } }
+    @Published var model: String { didSet { Self.d.set(model, forKey: "model"); if model != autoModel { autoModel = "" } } }
+    /// The model Alfred moved to by himself when one was gone; any other change to `model` forgets it.
+    var autoModel: String { didSet { Self.d.set(autoModel, forKey: "autoModel") } }
+    var ownersModel: String { model == autoModel ? "" : model }
     /// Whether other AI services with a key and a price may answer too.
     @Published var useOtherServices: Bool { didSet { Self.d.set(useOtherServices, forKey: "useOtherServices") } }
     /// Only services that cost nothing may be called. On until the owner switches it off.
@@ -152,6 +155,7 @@ final class Settings: ObservableObject {
         wakeWords = d.string(forKey: "wakeWords") ?? "alfred, jarvis, ultron"
         callMe = d.string(forKey: "callMe") ?? ""
         providerRaw = d.string(forKey: "provider") ?? "gemini"
+        autoModel = d.string(forKey: "autoModel") ?? ""
         model = d.string(forKey: "model") ?? ""
         useOtherServices = d.object(forKey: "useOtherServices") as? Bool ?? true
         freeOnly = Self.freeOnlyNow

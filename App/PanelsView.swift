@@ -156,6 +156,7 @@ struct SettingsView: View {
                     SecureField(Keychain.has("key." + keyFor.rawValue) ? "Key saved. Paste to replace" : "Paste API key", text: $keyDraft)
                     Button("Save key") {
                         Keychain.set("key." + keyFor.rawValue, keyDraft)
+                        UsageToday.shared.forgetRests(keyFor)
                         keyDraft = ""
                         let charges = s.freeOnly && !SpendRules.canBeFree(Spending.modelKey(keyFor, keyFor.models.first ?? ""))
                         keyNote = !Keychain.has("key." + keyFor.rawValue) ? "Key removed."
@@ -189,6 +190,7 @@ struct SettingsView: View {
 
                 VoiceSettingsSection()
                 SpendingSection()
+                UsageTodaySection()
 
                 Section {
                     Picker("Ask before acting", selection: $s.approvalMode) {

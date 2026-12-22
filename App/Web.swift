@@ -9,6 +9,8 @@ struct JarvisError: LocalizedError {
     var why: String?
     /// No AI can be asked at all: no internet, no key, or a spending limit. OfflineBrain then does what it can.
     var out = false
+    /// When resting models are why: the sentence saying when one is likely to work again.
+    var back: String?
     var errorDescription: String? { message }
 }
 

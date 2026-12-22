@@ -495,6 +495,7 @@ final class Assistant: ObservableObject {
 
     private func localCommand(_ text: String) -> String? {
         let t = Self.nameless(text)
+        if let line = UsageToday.shared.answer(to: t) { return line }
         if Self.stopsPilot(t), let p = pilot, p.waiting || p.running {
             pendingAction = nil; p.stop()
             return "Very good. The pilot has stopped."
