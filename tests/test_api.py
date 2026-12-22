@@ -624,7 +624,7 @@ def test_status_reports_llama_cpp_backend(tmp_path, monkeypatch) -> None:
     assert response.json()["local"] == {
         "provider": "llama.cpp",
         "backend": "llama_cpp",
-        "model": "./models/test.gguf",
+        "model": "test.gguf",
         "ready": True,
     }
 
