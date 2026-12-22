@@ -428,3 +428,32 @@ async def test_saved_memory_validation_and_per_app_user_limit(tmp_path) -> None:
             memory_scope="app",
         )
     await store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_monthly_cloud_request_budget_is_atomic_and_persistent(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "provider-usage.db"))
+    await store.initialize()
+
+    results = await asyncio.gather(
+        *[
+            store.reserve_provider_call(provider="gemini", monthly_limit=5)
+            for _ in range(12)
+        ]
+    )
+    assert sum(results) == 5
+    assert await store.reserve_provider_call(provider="gemini", monthly_limit=5) is False
+    assert await store.get_provider_usage() == {"gemini": 5, "anthropic": 0}
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_zero_cloud_request_budget_blocks_every_reservation(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "zero-provider-usage.db"))
+    await store.initialize()
+
+    assert await store.reserve_provider_call(provider="gemini", monthly_limit=0) is False
+    assert await store.reserve_provider_call(provider="anthropic", monthly_limit=0) is False
+    assert await store.get_provider_usage() == {"gemini": 0, "anthropic": 0}
+    await store.close()
