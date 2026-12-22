@@ -86,15 +86,23 @@ def test_client_identity_cannot_be_spoofed_in_request_body(api_client) -> None:
     assert response.status_code == 422
 
 
-def test_requested_provider_without_key_returns_503(api_client) -> None:
-    client, api_key = api_client
-
-    main.app.state.providers.pop("claude", None)
-    response = client.post(
-        "/v1/chat",
-        json=chat_payload(provider="claude"),
-        headers={"Authorization": f"Bearer {api_key}"},
+def test_requested_provider_without_key_returns_503(tmp_path, monkeypatch) -> None:
+    api_key = "j" * 64
+    settings = Settings(
+        api_keys_json=json.dumps({"jarvis": api_key}),
+        gemini_api_key="g" * 64,
+        gemini_enabled=True,
+        gemini_monthly_request_limit=10,
+        database_path=str(tmp_path / "missing-provider.db"),
     )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/v1/chat",
+            json=chat_payload(provider="claude"),
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
 
     assert response.status_code == 503
     assert "claude" in response.json()["detail"].lower()
