@@ -1,6 +1,10 @@
-"""SQLite-backed conversation history with explicit memory scoping."""
+"""SQLite-backed conversation history with explicit memory and provider-state scoping."""
 
+from contextlib import asynccontextmanager
+import json
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 import aiosqlite
 
@@ -8,13 +12,36 @@ import aiosqlite
 class MemoryStore:
     def __init__(self, database_path: str) -> None:
         self.database_path = database_path
+        self._use_uri = database_path == ":memory:"
+        self._connect_target = (
+            f"file:alfred_brain_{uuid4().hex}?mode=memory&cache=shared"
+            if self._use_uri
+            else database_path
+        )
+        self._anchor_connection: aiosqlite.Connection | None = None
+
+    @asynccontextmanager
+    async def _connection(self):
+        async with aiosqlite.connect(
+            self._connect_target,
+            uri=self._use_uri,
+            timeout=30,
+        ) as db:
+            yield db
 
     async def initialize(self) -> None:
-        path = Path(self.database_path)
-        if self.database_path != ":memory:":
-            path.parent.mkdir(parents=True, exist_ok=True)
+        if self._use_uri and self._anchor_connection is None:
+            self._anchor_connection = await aiosqlite.connect(
+                self._connect_target,
+                uri=True,
+                timeout=30,
+            )
+        elif not self._use_uri:
+            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
 
-        async with aiosqlite.connect(self.database_path) as db:
+        async with self._connection() as db:
+            # Serialize schema upgrades across workers to avoid concurrent ALTERs.
+            await db.execute("BEGIN IMMEDIATE")
             await db.execute(
                 """
                 CREATE TABLE IF NOT EXISTS messages (
@@ -26,16 +53,17 @@ class MemoryStore:
                     content TEXT NOT NULL,
                     memory_scope TEXT NOT NULL DEFAULT 'app'
                         CHECK (memory_scope IN ('app', 'shared')),
+                    provider_data TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
 
-            # Upgrade databases created before per-message memory consent existed.
             # Legacy turns default to app-private; never retroactively share history.
             cursor = await db.execute("PRAGMA table_info(messages)")
             columns = {row[1] for row in await cursor.fetchall()}
             await cursor.close()
+
             if "memory_scope" not in columns:
                 await db.execute(
                     """
@@ -44,6 +72,8 @@ class MemoryStore:
                         CHECK (memory_scope IN ('app', 'shared'))
                     """
                 )
+            if "provider_data" not in columns:
+                await db.execute("ALTER TABLE messages ADD COLUMN provider_data TEXT")
 
             await db.execute(
                 """
@@ -59,6 +89,12 @@ class MemoryStore:
             )
             await db.commit()
 
+    async def close(self) -> None:
+        """Close the anchor connection used to keep an in-memory database alive."""
+        if self._anchor_connection is not None:
+            await self._anchor_connection.close()
+            self._anchor_connection = None
+
     async def get_context(
         self,
         *,
@@ -67,13 +103,10 @@ class MemoryStore:
         conversation_id: str,
         memory_scope: str,
         limit: int,
-    ) -> list[dict[str, str]]:
+    ) -> list[dict[str, Any]]:
         if memory_scope == "shared":
-            # A shared read sees this client's own history plus only turns whose
-            # writer explicitly opted into sharing. Other clients' app-private
-            # turns remain invisible even when IDs happen to match.
             query = """
-                SELECT role, content FROM messages
+                SELECT role, content, provider_data FROM messages
                 WHERE user_id = ?
                   AND conversation_id = ?
                   AND (client_app = ? OR memory_scope = 'shared')
@@ -87,7 +120,7 @@ class MemoryStore:
             )
         elif memory_scope == "app":
             query = """
-                SELECT role, content FROM messages
+                SELECT role, content, provider_data FROM messages
                 WHERE user_id = ? AND client_app = ? AND conversation_id = ?
                 ORDER BY id DESC LIMIT ?
             """
@@ -95,12 +128,18 @@ class MemoryStore:
         else:
             raise ValueError("memory_scope must be 'app' or 'shared'.")
 
-        async with aiosqlite.connect(self.database_path) as db:
+        async with self._connection() as db:
             cursor = await db.execute(query, params)
             rows = await cursor.fetchall()
             await cursor.close()
 
-        return [{"role": row[0], "content": row[1]} for row in reversed(rows)]
+        context: list[dict[str, Any]] = []
+        for role, content, provider_data_json in reversed(rows):
+            item: dict[str, Any] = {"role": role, "content": content}
+            if provider_data_json:
+                item["provider_data"] = json.loads(provider_data_json)
+            context.append(item)
+        return context
 
     async def append_turn(
         self,
@@ -111,16 +150,23 @@ class MemoryStore:
         user_message: str,
         assistant_message: str,
         memory_scope: str,
+        provider_data: dict[str, Any] | None = None,
     ) -> None:
         if memory_scope not in {"app", "shared"}:
             raise ValueError("memory_scope must be 'app' or 'shared'.")
 
-        async with aiosqlite.connect(self.database_path) as db:
+        provider_data_json = (
+            json.dumps(provider_data, separators=(",", ":"), ensure_ascii=False)
+            if provider_data is not None
+            else None
+        )
+        async with self._connection() as db:
             await db.executemany(
                 """
                 INSERT INTO messages
-                    (client_app, user_id, conversation_id, role, content, memory_scope)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (client_app, user_id, conversation_id, role, content,
+                     memory_scope, provider_data)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -130,6 +176,7 @@ class MemoryStore:
                         "user",
                         user_message,
                         memory_scope,
+                        None,
                     ),
                     (
                         client_app,
@@ -138,6 +185,7 @@ class MemoryStore:
                         "assistant",
                         assistant_message,
                         memory_scope,
+                        provider_data_json,
                     ),
                 ],
             )
