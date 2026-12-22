@@ -11,6 +11,7 @@ API.
 - Optional Gemini for coding, research, and moderately complex analysis.
 - Optional local + Claude collaboration for selected complex work.
 - Conversation history and user-managed saved memories with application isolation.
+- Request-relevant, offline BM25-style saved-memory retrieval with strict app/user/shared-scope boundaries.
 - A task planner and bounded local agent loop with calculator, clock, and scoped memory-search tools.
 
 ## Current cost policy
