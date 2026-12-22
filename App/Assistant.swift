@@ -512,7 +512,7 @@ final class Assistant: ObservableObject {
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
             }
             let out = try await Agent.run(text, image: image)
-            MemoryStore.shared.addTurn(text, out.text, outside: out.carriesOthersWords)
+            MemoryStore.shared.addTurn(text, out.text, outside: out.carriesOthersWords, service: out.service, isPrivate: out.isPrivate)
             return out
         } catch is CancellationError {
             return AgentOutcome(text: "", actions: [])
@@ -959,6 +959,9 @@ final class Assistant: ObservableObject {
     func selfTest() async -> String {
         var lines: [String] = []
         lines.append(settings.apiKey.isEmpty && settings.provider != .custom ? "❌ No API key saved" : "✅ API key saved")
+        if case .go(let stops) = LLM.plan("") {
+            for stop in stops.dropFirst() { lines.append("✅ \(stop.service.short) can step in (\(stop.models.first ?? "?"))") }
+        }
         do {
             let r = try await LLM.quick("Reply with exactly one word: Online")
             lines.append("✅ AI brain (\(settings.modelList.first ?? "?")): \(r.prefix(30))")

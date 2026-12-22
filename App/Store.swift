@@ -84,6 +84,8 @@ final class Settings: ObservableObject {
     @Published var callMe: String { didSet { Self.d.set(callMe, forKey: "callMe") } }
     @Published var providerRaw: String { didSet { Self.d.set(providerRaw, forKey: "provider") } }
     @Published var model: String { didSet { Self.d.set(model, forKey: "model") } }
+    /// Whether other AI services with a key and a price may answer too.
+    @Published var useOtherServices: Bool { didSet { Self.d.set(useOtherServices, forKey: "useOtherServices") } }
     @Published var baseURL: String { didSet { Self.d.set(baseURL, forKey: "baseURL") } }
     @Published var personality: String { didSet { Self.d.set(personality, forKey: "personality") } }
     @Published var mannerRaw: String { didSet { Self.d.set(mannerRaw, forKey: Manner.key) } }
@@ -127,6 +129,7 @@ final class Settings: ObservableObject {
         callMe = d.string(forKey: "callMe") ?? ""
         providerRaw = d.string(forKey: "provider") ?? "gemini"
         model = d.string(forKey: "model") ?? ""
+        useOtherServices = d.object(forKey: "useOtherServices") as? Bool ?? true
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."
         mannerRaw = Manner.from(d.string(forKey: Manner.key)).rawValue
@@ -283,6 +286,13 @@ struct Turn: Codable, Hashable {
     var outside: Bool? = nil
     /// Unknown counts as yes.
     var carriesOthersWords: Bool { outside != false }
+    /// The AI service that answered (Provider raw value), and whether the exchange held private data.
+    var service: String? = nil
+    var isPrivate: Bool? = nil
+    /// Unmarked exchanges are from before there were several services: private, from the one in Settings.
+    var answeredBy: Provider { service.flatMap(Provider.init(rawValue:)) ?? Settings.shared.provider }
+    var staysPrivate: Bool { isPrivate != false }
+    func mayGo(to p: Provider) -> Bool { answeredBy == p || !staysPrivate }
 }
 private struct MemoryFile: Codable { var facts: [Fact]; var diary: [Diary] }
 
@@ -348,8 +358,8 @@ final class MemoryStore: ObservableObject {
         try? (notes() + line).write(to: notesURL, atomically: true, encoding: .utf8)
         return "Saved to your notes (Files app › Alfred › Jarvis Notes)."
     }
-    func addTurn(_ u: String, _ a: String, outside: Bool) {
-        turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside))
+    func addTurn(_ u: String, _ a: String, outside: Bool, service: Provider? = nil, isPrivate: Bool? = nil) {
+        turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside, service: service?.rawValue, isPrivate: isPrivate))
         Files.write("history.json", turns)
     }
     func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {
@@ -364,13 +374,14 @@ final class MemoryStore: ObservableObject {
         return out.reversed()
     }
     /// `outside`: something quoted or summed up here was built on other people's words.
-    func earlierNote() -> (text: String, outside: Bool) {
+    func earlierNote(for service: Provider = Settings.shared.provider) -> (text: String, outside: Bool) {
         var out: [String] = []
         var outside = diary.suffix(3).contains { $0.carriesOthersWords }
         if !diary.isEmpty { out.append("Summaries of older conversations:\n" + diary.suffix(3).map { "- (\($0.period)) \($0.text)" }.joined(separator: "\n")) }
-        if !turns.isEmpty && sessionTurns().isEmpty {
-            outside = outside || turns.suffix(4).contains { $0.carriesOthersWords }
-            out.append("Last exchanges from an earlier session (use only if relevant):\n" + turns.suffix(4).map { "- user: \"\($0.u.prefix(120))\" / you: \"\($0.a.prefix(160))\"" }.joined(separator: "\n"))
+        let shown = turns.suffix(4).filter { $0.mayGo(to: service) }
+        if !shown.isEmpty && sessionTurns().isEmpty {
+            outside = outside || shown.contains { $0.carriesOthersWords }
+            out.append("Last exchanges from an earlier session (use only if relevant):\n" + shown.map { "- user: \"\($0.u.prefix(120))\" / you: \"\($0.a.prefix(160))\"" }.joined(separator: "\n"))
         }
         return (out.joined(separator: "\n\n"), outside)
     }
@@ -378,9 +389,11 @@ final class MemoryStore: ObservableObject {
     func compact(summarize: (String) async -> String) async {
         guard turns.count > 40 else { return }
         let old = Array(turns.prefix(25))
+        // The service in Settings writes the summary; it doesn't get what was private to another one.
+        let told = old.filter { $0.mayGo(to: Settings.shared.provider) }
         // With sharing off nothing is sent to the AI; the local topic line below stands in.
-        var sum = Settings.shared.shareContextWithAI ? await summarize(old.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n")) : ""
-        let outside = !sum.isEmpty && old.contains { $0.carriesOthersWords } // the topic line is the owner's words only
+        var sum = Settings.shared.shareContextWithAI && !told.isEmpty ? await summarize(told.map { "User: \($0.u)\nAssistant: \($0.a)" }.joined(separator: "\n")) : ""
+        let outside = !sum.isEmpty && told.contains { $0.carriesOthersWords } // the topic line is the owner's words only
         if sum.isEmpty { sum = "Topics: " + old.map { String($0.u.prefix(60)) }.joined(separator: " | ") }
         let period = "\(old[0].date.formatted(date: .abbreviated, time: .omitted)) – \(old[old.count - 1].date.formatted(date: .abbreviated, time: .omitted))"
         onMain {

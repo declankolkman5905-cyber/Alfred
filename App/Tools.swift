@@ -481,7 +481,7 @@ enum Tools {
                         tool: "look_at_screen",
                         scope: ReadConsentScope.screen,
                         "Read the chessboard on your screen?",
-                        "Alfred will capture the current shared screen or latest screenshot, send the image to your configured AI provider to read the chess position, then calculate a forced mate.",
+                        "Alfred will capture the current shared screen or latest screenshot, send the image to \(LLM.company) to read the chess position, then calculate a forced mate.",
                         approve: "Share screen"
                     )
                 }
@@ -516,7 +516,7 @@ enum Tools {
             guard settings.shareContextWithAI else {
                 return env.fail("no_access", "Sharing memories with the AI is off in Settings, master, so I haven't searched them.")
             }
-            guard await askRead(env, scope: "memory", "Search saved memories?", "Alfred will search your saved memories and notes for this answer. Relevant results may be sent to your configured AI provider.") else {
+            guard await askRead(env, scope: "memory", "Search saved memories?", "Alfred will search your saved memories and notes for this answer. Relevant results may be sent to \(LLM.company).") else {
                 return consentDenied(env, "searched saved memories")
             }
             return untrusted(env, "saved memory", MemoryStore.shared.search(s(a, "query")))
@@ -534,7 +534,7 @@ enum Tools {
         case "get_news": return untrusted(env, "news", await Web.news(s(a, "topic")))
         case "read_webpage": return untrusted(env, "web page", await Web.readPage(s(a, "url")))
         case "deep_research":
-            guard await askAction(env, "Start deep research?", "Alfred will use your configured AI provider to research this question and save a report to the Reports tab. Usage may count toward your provider's charges or limits.\n\n\(s(a, "question"))", approve: "Start research", action: "start deep research") else {
+            guard await askAction(env, "Start deep research?", "Alfred will use \(LLM.company) to research this question and save a report to the Reports tab. Usage may count toward your charges or limits there.\n\n\(s(a, "question"))", approve: "Start research", action: "start deep research") else {
                 return consentDenied(env, "started deep research")
             }
             return untrusted(env, "research report", await Research.run(s(a, "question")))
@@ -555,7 +555,7 @@ enum Tools {
                 tool: "agent_file",
                 scope: ReadConsentScope.agent(name),
                 "Read custom agent instructions?",
-                "Alfred will search the local Agents folder and read saved definitions to find \(name). The selected instructions and allowed-tools list will be sent to your configured AI provider when you run it.",
+                "Alfred will search the local Agents folder and read saved definitions to find \(name). The selected instructions and allowed-tools list will be sent to \(LLM.company) when you run it.",
                 approve: "Read agent files"
             ) else {
                 return consentDenied(env, "read custom agent instructions")
@@ -570,7 +570,7 @@ enum Tools {
             let toolList = definition.tools.map { $0.isEmpty ? "none" : $0.sorted().joined(separator: ", ") } ?? "the default available tool set"
             let instructionPreview = String(definition.instructions.prefix(1_200))
             let remainder = definition.instructions.count > 1_200 ? "\n[The remaining instructions will also be sent.]" : ""
-            let details = "Agent: \(definition.name)\nAllowed tools: \(toolList)\nInstructions:\n\(instructionPreview)\(remainder)\n\nTask:\n\(task)\n\nThe instructions and task will be sent to your configured AI provider. Provider usage may count toward your charges or limits."
+            let details = "Agent: \(definition.name)\nAllowed tools: \(toolList)\nInstructions:\n\(instructionPreview)\(remainder)\n\nTask:\n\(task)\n\nThe instructions and task will be sent to \(LLM.company). Provider usage may count toward your charges or limits."
             guard await askAction(
                 env,
                 "Run this custom agent?",
@@ -617,7 +617,7 @@ enum Tools {
             let result = "About \(label) (\(String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)))."
             return untrusted(env, "location result", result)
         case "device_status":
-            guard await askRead(env, scope: "device", "Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone. The summary will be sent to your configured AI provider to answer this request.", approve: "Read status") else {
+            guard await askRead(env, scope: "device", "Read iPhone status?", "Alfred will read battery, temperature, network, storage and memory status from this iPhone. The summary will be sent to \(LLM.company) to answer this request.", approve: "Read status") else {
                 return consentDenied(env, "read iPhone status")
             }
             return untrusted(env, "device status", await MainActor.run { Telemetry.summary() })
@@ -626,7 +626,7 @@ enum Tools {
             guard !name.isEmpty else {
                 return env.fail("bad_input", "Please give me a contact name to look up, master.")
             }
-            guard await askRead(env, scope: ReadConsentScope.contact(name), "Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to your configured AI provider.", approve: "Look up contact") else {
+            guard await askRead(env, scope: ReadConsentScope.contact(name), "Look up this contact?", "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to \(LLM.company).", approve: "Look up contact") else {
                 return consentDenied(env, "looked up that contact")
             }
             return untrusted(env, "contacts", await ContactsService.find(name))
@@ -642,7 +642,7 @@ enum Tools {
             return await CalendarService.addReminder(title: title, due: due?.0, hasTime: due?.1 ?? false, notes: notes.isEmpty ? nil : notes)
         case "list_reminders":
             let all = s(a, "scope") == "all"
-            guard await askRead(env, scope: ReadConsentScope.reminders(all: all), "Read your reminders?", "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to your configured AI provider.", approve: "Read reminders") else {
+            guard await askRead(env, scope: ReadConsentScope.reminders(all: all), "Read your reminders?", "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to \(LLM.company).", approve: "Read reminders") else {
                 return consentDenied(env, "read your reminders")
             }
             return untrusted(env, "reminders", await CalendarService.listReminders(all: all))
@@ -661,7 +661,7 @@ enum Tools {
                                                   location: loc.isEmpty ? nil : loc, notes: notes.isEmpty ? nil : notes, allDay: (a["all_day"] as? Bool) ?? false)
         case "list_events":
             let days = wholeNumber(n(a, "days"), 1, 0...14)
-            guard await askRead(env, scope: ReadConsentScope.calendar(days: days), "Read your calendar?", "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to your configured AI provider.", approve: "Read calendar") else {
+            guard await askRead(env, scope: ReadConsentScope.calendar(days: days), "Read your calendar?", "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to \(LLM.company).", approve: "Read calendar") else {
                 return consentDenied(env, "read your calendar")
             }
             return untrusted(env, "calendar", await CalendarService.listEvents(days: days))
@@ -786,7 +786,7 @@ enum Tools {
             await MainActor.run { UIPasteboard.general.string = t }
             return "Copied."
         case "read_clipboard":
-            guard await askRead(env, scope: "clipboard", "Read the clipboard?", "The clipboard may contain passwords, one-time codes, private messages, or other sensitive text. Alfred will include its contents in this AI conversation and send them to your configured AI provider.", approve: "Read clipboard") else {
+            guard await askRead(env, scope: "clipboard", "Read the clipboard?", "The clipboard may contain passwords, one-time codes, private messages, or other sensitive text. Alfred will include its contents in this AI conversation and send them to \(LLM.company).", approve: "Read clipboard") else {
                 return consentDenied(env, "read the clipboard")
             }
             let t = await MainActor.run { UIPasteboard.general.string ?? "" }

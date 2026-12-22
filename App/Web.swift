@@ -4,6 +4,9 @@ struct JarvisError: LocalizedError {
     var message: String
     var next = false
     var gone = false
+    /// Set only when the AI service itself failed, as words that follow its name: another service may then be asked.
+    /// Never set for the network, a timeout or the spending limit.
+    var why: String?
     var errorDescription: String? { message }
 }
 

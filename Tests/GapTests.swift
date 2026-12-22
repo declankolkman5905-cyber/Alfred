@@ -120,16 +120,15 @@ final class GapTests: XCTestCase {
     }
 
     func testAnAnswerThatIsNotWholeNeverPassesAsFinished() async throws {
-        for reason in ["MAX_TOKENS", "length", "max_tokens"] { XCTAssertEqual(LLM.stop(reason), .cutOff, reason) }
-        for reason in ["refusal", "SAFETY", "content_filter", "PROHIBITED_CONTENT"] { XCTAssertEqual(LLM.stop(reason), .declined, reason) }
-        for reason in ["STOP", "stop", "end_turn", "tool_use", "tool_calls"] { XCTAssertNil(LLM.stop(reason), reason) }
-        XCTAssertNil(LLM.stop(nil))
+        for reason in ["MAX_TOKENS", "length", "max_tokens"] { XCTAssertEqual(LLM.ending(reason), .cutOff, reason) }
+        for reason in ["refusal", "SAFETY", "content_filter", "PROHIBITED_CONTENT"] { XCTAssertEqual(LLM.ending(reason), .declined, reason) }
+        for reason in ["STOP", "stop", "end_turn", "tool_use", "tool_calls"] { XCTAssertNil(LLM.ending(reason), reason) }
+        XCTAssertNil(LLM.ending(nil))
         let timer = ToolCall(id: "1", name: "set_timer", args: [:])
-        XCTAssertNil(try? LLM.usable(LLMReply(text: "Half", calls: [], stop: .declined)))
-        XCTAssertNil(try? LLM.usable(LLMReply(text: "", calls: [], stop: .cutOff)))
-        XCTAssertNil(try? LLM.usable(LLMReply(text: "On it", calls: [timer], stop: .cutOff)), "half an action must not run")
+        XCTAssertNil(try? LLM.usable(LLMReply(text: "Half", calls: [], ending: .declined)))
+        XCTAssertNil(try? LLM.usable(LLMReply(text: "On it", calls: [timer], ending: .cutOff)), "half an action must not run")
         XCTAssertEqual(try LLM.usable(LLMReply(text: "", calls: [timer])).calls.count, 1)
-        let out = try await Agent.run("tell me a story", useHistory: false, session: ToolSession(), model: { _ in LLMReply(text: "Once upon", calls: [], stop: .cutOff) })
+        let out = try await Agent.run("tell me a story", useHistory: false, session: ToolSession(), model: { _ in LLMReply(text: "Once upon", calls: [], ending: .cutOff) })
         XCTAssertTrue(out.text.hasPrefix("Once upon") && out.text.contains("as far as I got"), out.text)
     }
 

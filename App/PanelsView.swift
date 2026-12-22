@@ -121,6 +121,8 @@ struct SettingsView: View {
     @ObservedObject private var arrival = ArrivalBriefManager.shared
     @State private var keyDraft = ""
     @State private var keyNote = ""
+    /// The service the key field is for. Entering a key for another one doesn't change which one answers.
+    @State private var keyFor = Settings.shared.provider
     @State private var helperName = ""
     @State private var helperAbout = ""
     @State private var testResult = ""
@@ -149,11 +151,19 @@ struct SettingsView: View {
                     Picker("Provider", selection: $s.providerRaw) {
                         ForEach(Provider.allCases) { p in Text(p.label).tag(p.rawValue) }
                     }
-                    SecureField(s.apiKey.isEmpty ? "Paste API key" : "Key saved. Paste to replace", text: $keyDraft)
+                    .onChange(of: s.providerRaw) { _, _ in
+                        s.model = ""   // a model name belongs to one service
+                        keyFor = s.provider
+                    }
+                    Picker("Key for", selection: $keyFor) {
+                        ForEach(Provider.allCases) { p in Text(p.label).tag(p) }
+                    }
+                    .onChange(of: keyFor) { _, _ in keyDraft = ""; keyNote = "" }
+                    SecureField(Keychain.has("key." + keyFor.rawValue) ? "Key saved. Paste to replace" : "Paste API key", text: $keyDraft)
                     Button("Save key") {
-                        Keychain.set("key." + s.providerRaw, keyDraft)
+                        Keychain.set("key." + keyFor.rawValue, keyDraft)
                         keyDraft = ""
-                        keyNote = s.apiKey.isEmpty ? "Key removed." : "Key saved."
+                        keyNote = Keychain.has("key." + keyFor.rawValue) ? "Key saved. Now enter its price under Spending." : "Key removed."
                     }
                     TextField("Model (blank = \(s.provider.models.first ?? "required"))", text: $s.model)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -164,7 +174,13 @@ struct SettingsView: View {
                 } header: {
                     Text("AI brain")
                 } footer: {
-                    Text(keyNote.isEmpty ? s.provider.keyHelp : keyNote)
+                    Text(keyNote.isEmpty ? keyFor.keyHelp : keyNote)
+                }
+
+                Section {
+                    Toggle("Use my other AI services too", isOn: $s.useOtherServices)
+                } footer: {
+                    Text("The provider above answers everyday questions. Another one takes part once you have saved its key and its price. Say “ask Claude” or “get a second opinion”; a question with “think hard” goes to Claude's stronger model. If a service fails, the next one answers and Alfred says so. What Alfred read for you, like your calendar, stays with the service that answered. On Gemini's free tier Google may use what you send to improve its products.")
                 }
 
                 VoiceSettingsSection()
@@ -183,9 +199,9 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Share saved memories and past chats with the AI", isOn: $s.shareContextWithAI)
-                        .accessibilityHint("When enabled, Alfred may send saved memories and summaries of past conversations to your configured AI provider.")
+                        .accessibilityHint("When enabled, Alfred may send saved memories and summaries of past conversations to the AI service that answers.")
                 } footer: {
-                    Text("On by default. When off, saved memories and past conversations are never sent to your AI provider; the conversation you are having now still is, so follow-up questions work.")
+                    Text("On by default. When off, saved memories and past conversations are never sent to an AI service; the conversation you are having now still is, so follow-up questions work.")
                 }
 
                 Section {

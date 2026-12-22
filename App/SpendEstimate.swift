@@ -10,6 +10,8 @@ enum SpendEstimate {
     static let tokensPerMessage: UInt64 = 10
     /// The app's original Anthropic max_tokens.
     static let anthropicOutputCap: UInt64 = 1_500
+    /// For a hard question: Claude's thinking counts toward its reply limit.
+    static let anthropicHardOutputCap: UInt64 = 4_000
     /// The largest side `UIImage.jpegBase64` sends.
     static let maxImageSide = 1_280
 

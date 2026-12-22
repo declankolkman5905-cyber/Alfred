@@ -44,7 +44,7 @@ struct FindCheckmateIntent: AppIntent {
             if !ask { return true }
             return await Assistant.shared.requestConsent(
                 title: "Read the chessboard on your screen?",
-                message: "Alfred will capture the current shared screen or latest screenshot, send the image to your configured AI provider to read the chess position, then calculate a forced mate.",
+                message: "Alfred will capture the current shared screen or latest screenshot, send the image to \(LLM.company) to read the chess position, then calculate a forced mate.",
                 approveTitle: "Share screen"
             )
         }
