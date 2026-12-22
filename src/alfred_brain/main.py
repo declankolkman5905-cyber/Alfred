@@ -23,6 +23,7 @@ from alfred_brain.providers.base import ChatProvider, ProviderResult
 from alfred_brain.providers.claude import ClaudeProvider
 from alfred_brain.providers.collaboration import CollaborationProvider
 from alfred_brain.providers.gemini import GeminiProvider
+from alfred_brain.providers.llama_cpp import LlamaCppProvider
 from alfred_brain.providers.ollama import OllamaProvider
 from alfred_brain.routing import classify_task, resolve_available_tier
 from alfred_brain.schemas import ChatRequest, ChatResponse, MemoryCreateRequest, MemoryResponse
@@ -74,11 +75,18 @@ async def lifespan(app: FastAPI):
     try:
         await memory.initialize()
 
-        local_provider = OllamaProvider(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_model,
-            timeout_seconds=settings.ollama_timeout_seconds,
-        )
+        if settings.local_provider_backend == "ollama":
+            local_provider: ChatProvider = OllamaProvider(
+                base_url=settings.ollama_base_url,
+                model=settings.ollama_model,
+                timeout_seconds=settings.ollama_timeout_seconds,
+            )
+        else:
+            local_provider = LlamaCppProvider(
+                model_path=settings.llama_cpp_model_path,
+                n_ctx=settings.llama_cpp_n_ctx,
+                n_threads=settings.llama_cpp_n_threads,
+            )
         providers["local"] = local_provider
 
         # Cloud clients are not even instantiated unless explicitly enabled.
@@ -243,7 +251,12 @@ async def service_status(
         "status": "ready" if local_ready else "degraded",
         "local": {
             "provider": "ollama",
-            "model": settings.ollama_model,
+            "backend": settings.local_provider_backend,
+            "model": (
+                settings.ollama_model
+                if settings.local_provider_backend == "ollama"
+                else settings.llama_cpp_model_path
+            ),
             "ready": local_ready,
         },
         "cloud": {
