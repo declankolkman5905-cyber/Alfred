@@ -150,6 +150,13 @@ an offline BM25-style lexical ranker over at most 100 authorized memories. It pr
 relevant to the current message, preserves the requested app/shared visibility boundary, and
 does not make an embedding or cloud request. The `GET /v1/memories` listing remains chronological.
 
+Separately, chat maintains an automatic, extractive working summary for the exact app/user/
+conversation/memory-scope tuple. It is capped at 12 entries and 2,400 characters and is reused
+only in that same conversation. It is not exposed as a saved-memory record and is not shared
+across apps or conversations. The compactor uses only Python's standard library and SQLite; it
+does not call a model or download embeddings. Obvious credential patterns are filtered, but
+clients must never send passwords, API keys, or other secrets in chat.
+
 A model must return the complete `<alfred_tool_call>JSON</alfred_tool_call>` envelope to request a
 tool. Tool names and arguments are validated again by the server. Unknown tools are rejected.
 `AGENT_MAX_TOOL_CALLS` defaults to 2 and is bounded from 0 to 3. If the selected provider is
