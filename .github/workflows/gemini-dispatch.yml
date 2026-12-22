@@ -1,0 +1,63 @@
+name: Gemini CLI Dispatcher
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    # Only the repository owner may activate Gemini from an issue or PR comment.
+    if: >-
+      github.event.sender.type == 'User' &&
+      github.event.comment.author_association == 'OWNER' &&
+      startsWith(github.event.comment.body, '@gemini-cli')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    outputs:
+      command: ${{ steps.command.outputs.command }}
+      additional_context: ${{ steps.command.outputs.additional_context }}
+    steps:
+      - name: Parse owner command
+        id: command
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+        env:
+          REQUEST: ${{ github.event.comment.body }}
+        with:
+          script: |
+            const request = process.env.REQUEST || "";
+            if (request.startsWith("@gemini-cli /approve")) {
+              core.setOutput("command", "approve");
+              core.setOutput("additional_context", request.slice("@gemini-cli /approve".length).trim());
+            } else {
+              core.setOutput("command", "invoke");
+              core.setOutput("additional_context", request.slice("@gemini-cli".length).trim());
+            }
+
+  invoke:
+    needs: dispatch
+    if: needs.dispatch.outputs.command == 'invoke'
+    uses: ./.github/workflows/gemini-invoke.yml
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    with:
+      additional_context: ${{ needs.dispatch.outputs.additional_context }}
+    secrets: inherit
+
+  plan-execute:
+    needs: dispatch
+    if: needs.dispatch.outputs.command == 'approve'
+    uses: ./.github/workflows/gemini-plan-execute.yml
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    with:
+      additional_context: ${{ needs.dispatch.outputs.additional_context }}
+    secrets: inherit

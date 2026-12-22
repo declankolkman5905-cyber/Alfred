@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.sqlite
+*.sqlite3
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Gemini CLI runtime context and Google credentials
+.gemini/
+gha-creds-*.json
