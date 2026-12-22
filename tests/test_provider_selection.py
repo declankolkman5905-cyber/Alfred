@@ -10,6 +10,16 @@ def test_gemini_is_default_provider() -> None:
     assert settings.default_provider == "gemini"
 
 
+def test_claude_defaults_to_current_reasoning_specialist() -> None:
+    settings = Settings()
+    assert settings.anthropic_model == "claude-fable-5-2"
+
+
+def test_anthropic_model_can_be_overridden() -> None:
+    settings = Settings(anthropic_model="claude-opus-5-5")
+    assert settings.anthropic_model == "claude-opus-5-5"
+
+
 def test_provider_can_be_selected_per_request() -> None:
     payload = ChatRequest(
         user_id="user-1",
