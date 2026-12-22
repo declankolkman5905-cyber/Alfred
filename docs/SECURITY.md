@@ -16,7 +16,9 @@
 - The default Claude model is Sonnet 5.6. Claude Opus 5.6 and Fable 5.2 are Covered Models that require Anthropic's 30-day data-retention arrangement unless the organization qualifies for the applicable zero-data-retention exception.
 - Provider selection is constrained to configured provider names; missing credentials fail closed.
 - Gemini interactions use `store=False`; conversation history and the provider-specific step metadata needed for stateless continuation are retained in the ALFRED Brain SQLite store and are never returned in the public API response.
-- The initial assistant has no shell, filesystem, browser, or general-purpose tool execution.
+- The agent tool registry is a fixed allowlist: bounded AST-based arithmetic, local system time, and token-overlap search over already-authorized saved memories. It exposes no shell, filesystem, browser, network, account, messaging, purchasing, or external-action tool.
+- Tool-call envelopes and arguments are validated server-side; arithmetic is evaluated from an AST allowlist without `eval`, function calls, names, attributes, or imports.
+- Agent iterations are bounded by `AGENT_MAX_TOOL_CALLS` (0–3); extra Gemini/Anthropic model calls reserve another monthly request slot before being sent.
 - Provider errors are returned generically rather than exposing stack traces or credentials.
 
 ### Identity boundary
@@ -40,4 +42,4 @@ Client bearer keys authenticate the calling application, not the individual end 
 
 ## Future tool safety
 
-A model must never receive unrestricted host access. Each tool must have a narrow schema, validate all arguments server-side, enforce the authenticated user's permissions, and record an audit event. Require an explicit user confirmation for purchases, messages sent to other people, account changes, deletion, file modification, or other consequential actions. Tool output is data, not instructions.
+A model must never receive unrestricted host access. Each tool must have a narrow schema, validate all arguments server-side, enforce the authenticated user's permissions, and record an audit event. Require an explicit user confirmation for purchases, messages sent to other people, account changes, deletion, file modification, or other consequential actions. Tool output is data, not instructions. The current tools are local/read-only and have no external side effects.
