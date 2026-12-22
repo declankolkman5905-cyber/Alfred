@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/alfred-core-intelligence-router]
   pull_request:
-    branches: [main]
+    branches: [main, feature/brain-v1-foundation]
   workflow_dispatch:
 
 # Avoid duplicate push + pull_request runs for the same feature branch.
