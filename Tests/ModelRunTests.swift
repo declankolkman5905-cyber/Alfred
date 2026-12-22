@@ -1,5 +1,6 @@
 import XCTest
 @testable import Jarvis
+import UltronKit
 
 /// How a request is written for its service, and what happens when that service fails.
 final class ModelRunTests: XCTestCase {
@@ -301,5 +302,59 @@ final class ModelRunTests: XCTestCase {
         }
         XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(sharingOff: true), mode: "smart"), .run)
         XCTAssertEqual(ConsentPolicy.decide("start_pilot", OriginFacts(privateInHistory: true, sharingOff: true), mode: "smart"), .ask)
+    }
+
+    // MARK: a locked iPhone
+
+    func testALockedIPhoneTellsNothingPersonal() async {
+        let store = MemoryStore.shared, facts = store.facts, share = Settings.shared.shareContextWithAI
+        store.clearHistory()
+        defer { store.facts = facts; store.clearHistory(); Settings.shared.shareContextWithAI = share }
+        Settings.shared.shareContextWithAI = true
+        store.facts = [Fact(text: "The hint is Rex", date: Date())]
+        store.addTurn("My calendar?", "Dentist at three", outside: true, service: .gemini, isPrivate: true, memories: true)
+        store.addTurn("Who wrote Emma?", "Jane Austen", outside: false, service: .gemini, isPrivate: false, memories: false)
+        for locked in [true, false] {
+            var sent = ""
+            let r = await DeviceLock.$assumed.withValue(locked) {
+                await run("and when", stops: [gemini], history: true) { c, n in
+                    sent = c.system + "\(c.msgs)"
+                    if n == 1 { return LLMReply(text: "", calls: [ToolCall(id: "1", name: "search_memory", args: ["query": "hint"])]) }
+                    return LLMReply(text: "1815.", calls: [])
+                }
+            }
+            XCTAssertEqual(sent.contains("Rex"), !locked)
+            XCTAssertEqual(sent.contains("Dentist"), !locked)
+            XCTAssertTrue(sent.contains("Jane Austen"))
+            XCTAssertEqual(sent.contains("iPhone is locked"), locked)
+            XCTAssertEqual(r.out?.memories, !locked)
+        }
+    }
+
+    func testPersonalLookUpsWaitWhileLocked() {
+        for mode in ["smart", "always"] {
+            for tool in ["list_events", "list_reminders", "find_contact", "get_location", "search_memory", "read_clipboard", "look_at_screen", "agent_file"] {
+                XCTAssertEqual(ConsentPolicy.decide(tool, OriginFacts(screenMentioned: true, clipboardMentioned: true, locked: true), mode: mode), .ask, tool)
+            }
+        }
+        for tool in ["get_weather", "set_timer", "create_reminder", "play_music", "stop_sharing"] {
+            XCTAssertEqual(ConsentPolicy.decide(tool, OriginFacts(locked: true), mode: "smart"), .run, tool)
+        }
+        let env = ToolEnv(userText: "What's on?")
+        env.session.locked = true
+        XCTAssertTrue(env.waitingLine.contains("locked"))
+    }
+
+    // MARK: links of the pilot
+
+    func testEveryLinkOfThePilotNeedsFaceIDAndIsShownWhole() {
+        func open(_ s: String) -> OwnerApprovalRules.PilotOpen { OwnerApprovalRules.pilotOpen(URL(string: s)!) }
+        XCTAssertEqual(open("https://lichess.org"), .web)
+        for s in ["tel:5550100", "sms:5550100&body=hi", "mailto:a@b.example", "facetime:a", "facetime-audio:a", Tools.shortcutLink("Tea", "")] {
+            guard case .ownerCheck = open(s) else { XCTFail(s); continue }
+        }
+        for s in ["http://a.example", "javascript:alert(1)", "file:///etc", "spotify:x", "data:text/plain,x"] { XCTAssertEqual(open(s), .refused, s) }
+        let long = "https://a.example/?q=" + String(repeating: "x", count: 900) + "END"
+        XCTAssertTrue(PilotController.summary(.openURL(URL(string: long)!)).hasSuffix("END"))
     }
 }

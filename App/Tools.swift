@@ -91,6 +91,8 @@ final class ToolSession {
     var savedContext = false
     /// An earlier turn sent along held private data.
     var privateInHistory = false
+    /// The iPhone was locked when the request came.
+    var locked = false
     /// Links listed by this turn's searches; never links from the text of a page.
     var seenLinks: Set<String> = []
 }
@@ -160,7 +162,8 @@ final class ToolEnv {
                     screenMentioned: Settings.shared.screenMode == "always" || ScreenGrab.wanted(userText),
                     clipboardMentioned: userText.range(of: "\\b(clipboard|copied|pasted?)\\b", options: [.regularExpression, .caseInsensitive]) != nil,
                     followsOutside: session.followsOutside, outsideInHistory: session.outsideInHistory,
-                    memoryAttached: session.memoryAttached, privateInHistory: session.privateInHistory, sharingOff: !SharedScreen.state.isRunning)
+                    memoryAttached: session.memoryAttached, privateInHistory: session.privateInHistory, locked: session.locked,
+                    sharingOff: !SharedScreen.state.isRunning)
     }
     func decide(_ tool: String) async -> ConsentDecision {
         ConsentPolicy.decide(tool, await facts(), mode: Settings.shared.approvalMode)
@@ -170,7 +173,8 @@ final class ToolEnv {
     /// Goes with "needs_approval": Alfred was on screen but something else was open, so the sentence differs.
     var askedWhileBusy = false
     var waitingLine: String {
-        askedWhileBusy ? "I can't ask you while something else is open, master. Ask me again in a moment." : "I need you to open Alfred to approve that, master."
+        if session.locked { return "Your iPhone is locked, master. Unlock it and ask me again." }
+        return askedWhileBusy ? "I can't ask you while something else is open, master. Ask me again in a moment." : "I need you to open Alfred to approve that, master."
     }
     /// The phase to return to once the approved action has run.
     var phaseBeforeAction: Assistant.Phase?
@@ -359,8 +363,8 @@ enum Tools {
         env.askedWhileBusy = false
         env.failureCode = nil // the screen sheet is asked outside `run`: an earlier tool's code must not pass for this answer
         // Main actor, so nothing gets in between this check and the prompt.
-        guard Assistant.shared.canShowPrompt else {
-            env.askedWhileBusy = UIApplication.shared.applicationState != .background // Face ID makes it .inactive
+        guard !env.session.locked, Assistant.shared.canShowPrompt else {
+            env.askedWhileBusy = !env.session.locked && UIApplication.shared.applicationState != .background // Face ID makes it .inactive
             env.failureCode = "needs_approval"
             return false
         }

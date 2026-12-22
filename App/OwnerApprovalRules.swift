@@ -16,6 +16,25 @@ enum OwnerApprovalRules {
         case invalid
     }
 
+    /// How a link the pilot proposes is opened once the owner has allowed it: Face ID in every case.
+    enum PilotOpen: Equatable {
+        /// UltronHost asks for Face ID, bound to the address.
+        case web
+        /// The device owner confirms, then iOS shows the composer, its call prompt or the Shortcut.
+        case ownerCheck(reason: String)
+        case refused
+    }
+    static func pilotOpen(_ url: URL) -> PilotOpen {
+        switch url.scheme?.lowercased() {
+        case "https": return .web
+        case "mailto": return .ownerCheck(reason: "Allow Alfred to prepare an email")
+        case "sms": return .ownerCheck(reason: "Allow Alfred to prepare a message")
+        case "tel", "facetime", "facetime-audio": return .ownerCheck(reason: "Allow Alfred to start a call")
+        case "shortcuts": return .ownerCheck(reason: "Allow Alfred to run a Shortcut")
+        default: return .refused
+        }
+    }
+
     /// Only https links with a host are approvable. A user name or password before the host
     /// (https://bank.com@evil.example) hides the real address, so such links are refused.
     static func check(_ url: URL) -> LinkCheck {

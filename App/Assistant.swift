@@ -236,7 +236,9 @@ final class Assistant: ObservableObject {
     /// While the pilot runs, Alfred obeys one kind of word: stop.
     private func heardDuringPilot(_ text: String) {
         let t = Self.nameless(text)
-        if t == "stop" || t == "cancel" || t.hasPrefix("stop ") {
+        if Self.stopsPilot(t) {
+            pilot?.stop()   // "stop the screen pilot" names a screen, but not the share
+        } else if t == "stop" || t == "cancel" || t.hasPrefix("stop ") {
             if t.contains("shar") || t.contains("screen") { stopSharing() } else { pilot?.stop() }
         }
         phase = .sleeping

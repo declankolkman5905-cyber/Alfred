@@ -182,6 +182,7 @@ enum ModelChoice {
         "[Earlier the user asked: \"\(user)\" Another AI service, \(p.label), answered. That answer is held back from you because it may repeat saved memories. Answer the question yourself.]\n"
     }
     static let heldBack = "[An earlier exchange, answered by another AI service, is held back from you for privacy. Say so if the user refers to it.]\n"
+    static let lockedAway = "[An earlier exchange is held back because the iPhone is locked. If the user refers to it, say it has to be unlocked first.]\n"
     static let asked = "(The app picks which AI service answers, and it picked you. If the user names a service to ask or wants a second opinion, that is you: give your own answer.)\n"
 
     // MARK: words for the owner

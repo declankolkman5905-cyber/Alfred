@@ -205,9 +205,11 @@ final class PilotController: ObservableObject {
                     if case let .openURL(url) = action { target = url }
                     if case let .runShortcut(name) = action { target = URL(string: Tools.shortcutLink(name, "")) }
                     guard let url = target else { throw JarvisError(message: "That step couldn't be turned into a link.") }
+                    let open = OwnerApprovalRules.pilotOpen(url)
+                    guard open != .refused else { throw JarvisError(message: "That kind of link isn't allowed.") }
                     // PilotRun asks before a contact link or a Shortcut; a web link it leaves to the model's own rating.
-                    if !confirmed, url.scheme?.lowercased() == "https" {
-                        confirmed = await self.askOwner(action: action, reasons: ["it opens a web link"])
+                    if !confirmed {
+                        confirmed = await self.askOwner(action: action, reasons: [open == .web ? "it opens a web link" : "it leaves Alfred"])
                         guard confirmed else {
                             await self.setProblem("That link wasn't allowed, so the pilot stopped.")
                             throw CancellationError()
@@ -215,17 +217,18 @@ final class PilotController: ObservableObject {
                     }
                     // iOS opens links and shows Face ID only while Jarvis is in front.
                     guard await self.waitForOwner() else { throw CancellationError() }
-                    let scheme = url.scheme?.lowercased() ?? ""
-                    if confirmed, scheme == "https" || scheme == "shortcuts" {
-                        let reason = scheme == "https" ? "Allow Alfred to open a link" : "Allow Alfred to run a Shortcut"
+                    if open == .web {
                         do {
-                            try await Self.openWithApprovalUnlessStopped(url, reason: reason, flags: flags)
+                            try await Self.openWithApprovalUnlessStopped(url, reason: "Allow Alfred to open a link", flags: flags)
                         } catch {
                             if let message = (error as? JarvisError)?.message { await self.setProblem(message) }
                             throw error
                         }
-                    } else {
-                        // Contact links (mailto, tel, sms, facetime) open a composer or iOS's own call prompt.
+                    } else if case let .ownerCheck(reason) = open {
+                        guard await Assistant.shared.ownerConfirms(reason) else {
+                            await self.setProblem("I couldn't verify the device owner, so the pilot stopped.")
+                            throw CancellationError()
+                        }
                         let opened = try await Self.openUnlessStopped(url, flags: flags)
                         guard opened else {
                             await self.setProblem("iOS couldn't open that link.")
@@ -339,16 +342,19 @@ final class PilotController: ObservableObject {
         return !stopFlag.isStopped
     }
 
+    /// What the sheet says. A link is shown whole: its end can carry data from the screen.
+    nonisolated static func summary(_ action: PilotAction) -> String {
+        switch action {
+        case let .openURL(url): return "Open \(url.absoluteString)"
+        case let .runShortcut(name): return "Run the Shortcut “\(name)”"
+        default: return action.spokenText ?? action.name
+        }
+    }
+
     private func askOwner(action: PilotAction, reasons: [String]) async -> Bool {
         guard await waitForOwner() else { return false }
-        let summary: String
-        switch action {
-        case let .openURL(url): summary = "Open \(url.absoluteString.prefix(200))"
-        case let .runShortcut(name): summary = "Run the Shortcut “\(name)”"
-        default: summary = action.spokenText ?? action.name
-        }
         guard !stopFlag.isStopped else { return false }
-        let request = Confirmation(summary: summary, reasons: reasons)
+        let request = Confirmation(summary: Self.summary(action), reasons: reasons)
         return await withCheckedContinuation { continuation in
             pending = PendingConfirmation(id: request.id, deadline: Date().addingTimeInterval(Self.awayLimit),
                                           continuation: continuation)

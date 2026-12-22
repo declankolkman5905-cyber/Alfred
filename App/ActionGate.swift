@@ -91,6 +91,8 @@ struct OriginFacts: Equatable {
     var memoryAttached = false
     /// An earlier turn sent along held private data: a contact, the calendar, a picture.
     var privateInHistory = false
+    /// The iPhone was locked when the request came, so it may not be the owner's.
+    var locked = false
     /// What a web tool would send is the owner's own words, empty, or a link this turn's searches listed.
     var knownText = false
     /// Screen sharing is off, so the owner's own tap on Start Broadcast still has to come.
@@ -122,6 +124,8 @@ enum ConsentPolicy {
         if tool == "stop_sharing" && !f.agent && !f.background { return .run }
         let smart = mode == "smart"
         if reads.contains(tool) {
+            // Siri and the wake word also answer on a locked iPhone. No sheet can be shown there, so this waits for the owner.
+            if f.locked && !["get_weather", "device_status"].contains(tool) { return .ask }
             let mentioned = (tool != "look_at_screen" || f.screenMentioned) && (tool != "read_clipboard" || f.clipboardMentioned)
             return smart && f.ownerDirect && mentioned ? .run : .ask
         }

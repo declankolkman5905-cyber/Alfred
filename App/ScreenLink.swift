@@ -155,7 +155,11 @@ struct ShareFolder {
 
     func place(_ f: File) -> URL { url.appendingPathComponent(f.rawValue) }
     func read(_ f: File) -> Data? { try? Data(contentsOf: place(f)) }
-    @discardableResult func write(_ data: Data, _ f: File) -> Bool { (try? data.write(to: place(f), options: .atomic)) != nil }
+    /// Pictures can't be read while the iPhone is locked; both sides need the other files then.
+    @discardableResult func write(_ data: Data, _ f: File) -> Bool {
+        let picture = [.screen, .before, .earlier].contains(f)
+        return (try? data.write(to: place(f), options: picture ? [.atomic, .completeFileProtectionUnlessOpen] : .atomic)) != nil
+    }
     func remove(_ files: File...) { for f in files { try? FileManager.default.removeItem(at: place(f)) } }
     func removePictures() { remove(.screen, .before, .earlier) }
 

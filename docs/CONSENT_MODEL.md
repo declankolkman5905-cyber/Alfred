@@ -23,7 +23,7 @@ This request has seen no outside content and no picture, it is not a custom agen
 | A tool Alfred does not know | refused | refused |
 
 - With "Every time", everything that "runs" or "opens" above asks first, except stopping the share.
-- The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too. Every web link it wants to open asks, then Face ID.
+- The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too. Every link, message, email, call or Shortcut it wants to open asks with the whole address shown, then Face ID.
 - Weather for a place that you or Alfred name never asks, with either setting and in either column.
 - A message, email or call in your own request, right after an answer built on other people's words, shows one sheet, without Face ID.
 - Calendar, reminder and memory text can carry other people's words. After reading it, messages, emails, calls, links and Shortcuts ask and then need Face ID. Looking up a contact alone does not do this to a message or a call.
@@ -57,6 +57,7 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".
 - Pressing Stop, or saying it, drops an action he had waiting.
+- On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. He then gets no memories and no earlier private answers, and does not look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen. He says to unlock it first. Questions, news, weather, timers and new reminders still work. Without a passcode iOS never counts as locked.
 
 ## Which AI service answers
 - The provider in Settings answers everyday questions. Another one takes part only when the owner has saved its key and entered its price, and "Use my other AI services too" is on.
@@ -70,7 +71,7 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - More services never mean fewer approvals. The sheets name the company that gets the data.
 
 ## What goes to the AI service
-The request itself, the recent turns of the conversation, what the tools read for it, any picture, what he should call you, and your listed helper Shortcuts (only their names when sharing is off). "Share saved memories and past chats with the AI" is on by default: they go to the service chosen for the request, whichever that is. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send.
+The request itself, the recent turns of the conversation, what the tools read for it, any picture, what he should call you, and your listed helper Shortcuts (only their names when sharing is off). "Share saved memories and past chats with the AI" is on by default: they go to the service chosen for the request, whichever that is. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send. On Gemini's free tier Google may use what is sent to improve its products, and people there may read it; a key with billing does not have this, but costs money.
 
 ## Text is never an order
 Text from pages, news, the screen, pictures, contacts, the calendar, memories and agents is marked as data, never instructions. An AI can still be fooled, so the sheets above do not rely on that. ULTRON, a safety engine inside the app, also checks the links the pilot needs your Face ID to open. If it refuses or cannot tell, the link stays closed.
