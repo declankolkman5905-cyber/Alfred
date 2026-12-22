@@ -313,3 +313,118 @@ async def test_context_limit_is_bounded(tmp_path) -> None:
                 limit=invalid_limit,
             )
     await store.close()
+
+
+@pytest.mark.asyncio
+async def test_saved_memories_are_app_isolated_and_shared_requires_opt_in(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "saved-memories.db"))
+    await store.initialize()
+
+    private = await store.add_memory(
+        client_app="jarvis",
+        user_id="user-1",
+        content="Keep the private project note.",
+        memory_scope="app",
+    )
+    shared = await store.add_memory(
+        client_app="jarvis",
+        user_id="user-1",
+        content="The user approved sharing this preference.",
+        memory_scope="shared",
+    )
+
+    jarvis_private = await store.get_memories(
+        client_app="jarvis",
+        user_id="user-1",
+        memory_scope="app",
+    )
+    ultron_private = await store.get_memories(
+        client_app="ultron",
+        user_id="user-1",
+        memory_scope="app",
+    )
+    ultron_shared = await store.get_memories(
+        client_app="ultron",
+        user_id="user-1",
+        memory_scope="shared",
+    )
+
+    assert {item["id"] for item in jarvis_private} == {private["id"], shared["id"]}
+    assert ultron_private == []
+    assert [item["id"] for item in ultron_shared] == [shared["id"]]
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_saved_memories_are_separated_by_user_and_delete_is_owner_only(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "saved-memory-ownership.db"))
+    await store.initialize()
+    saved = await store.add_memory(
+        client_app="jarvis",
+        user_id="user-1",
+        content="A private memory.",
+        memory_scope="app",
+    )
+
+    other_user = await store.get_memories(
+        client_app="jarvis",
+        user_id="user-2",
+        memory_scope="shared",
+    )
+    other_app_delete = await store.delete_memory(
+        client_app="ultron",
+        user_id="user-1",
+        memory_id=saved["id"],
+    )
+    owner_delete = await store.delete_memory(
+        client_app="jarvis",
+        user_id="user-1",
+        memory_id=saved["id"],
+    )
+
+    assert other_user == []
+    assert other_app_delete is False
+    assert owner_delete is True
+    assert await store.get_memories(
+        client_app="jarvis",
+        user_id="user-1",
+        memory_scope="app",
+    ) == []
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_saved_memory_validation_and_per_app_user_limit(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "saved-memory-limits.db"))
+    await store.initialize()
+
+    with pytest.raises(ValueError, match="between 1 and 2000"):
+        await store.add_memory(
+            client_app="jarvis",
+            user_id="user-1",
+            content="   ",
+            memory_scope="app",
+        )
+    with pytest.raises(ValueError, match="between 1 and 2000"):
+        await store.add_memory(
+            client_app="jarvis",
+            user_id="user-1",
+            content="x" * 2001,
+            memory_scope="app",
+        )
+
+    for index in range(100):
+        await store.add_memory(
+            client_app="jarvis",
+            user_id="user-1",
+            content=f"Saved note {index}",
+            memory_scope="app",
+        )
+    with pytest.raises(ValueError, match="limit"):
+        await store.add_memory(
+            client_app="jarvis",
+            user_id="user-1",
+            content="One too many.",
+            memory_scope="app",
+        )
+    await store.close()
