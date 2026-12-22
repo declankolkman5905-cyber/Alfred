@@ -23,7 +23,7 @@ This request has seen no outside content and no picture, it is not a custom agen
 | A tool Alfred does not know | refused | refused |
 
 - With "Every time", everything that "runs" or "opens" above asks first, except stopping the share.
-- The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too. Every link, message, email, call or Shortcut it wants to open asks with the whole address shown, then Face ID.
+- The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too, even without internet. Every link, message, email, call or Shortcut it wants to open asks with the whole address shown, then Face ID.
 - Weather for a place that you or Alfred name never asks, with either setting and in either column.
 - A message, email or call in your own request, right after an answer built on other people's words, shows one sheet, without Face ID.
 - Calendar, reminder and memory text can carry other people's words. After reading it, messages, emails, calls, links and Shortcuts ask and then need Face ID. Looking up a contact alone does not do this to a message or a call.

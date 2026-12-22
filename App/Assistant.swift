@@ -493,6 +493,10 @@ final class Assistant: ObservableObject {
     }
 
     /// "Stop the pilot", "cancel the screen pilot": `t` as nameless() leaves it.
+    static func stopsSharing(_ t: String) -> Bool {
+        t.range(of: "^(stop|end|cancel) (the |my )?(screen ?)?(sharing|share)( (the|my|this) screen)?( now)?$", options: .regularExpression) != nil
+    }
+
     static func stopsPilot(_ t: String) -> Bool {
         t.range(of: "^(stop|cancel|end) (the )?(screen )?pilot$", options: .regularExpression) != nil
     }
@@ -502,6 +506,14 @@ final class Assistant: ObservableObject {
         if Self.stopsPilot(t), let p = pilot, p.waiting || p.running {
             pendingAction = nil; p.stop()
             return "Very good. The pilot has stopped."
+        }
+        // Must also work when no AI service answers.
+        if Self.stopsSharing(t) {
+            let waited = pilot?.waiting == true, running = SharedScreen.state.isRunning
+            if waited { pilot?.stop() }   // it would start as soon as a share began
+            if running { stopSharing() }
+            ActionLogStore.shared.record(tool: "stop_sharing", outcome: .done, code: "ok")
+            return running ? "Sharing is ending, master; iPhone shows a short notice." : "Sharing is already off, master."
         }
         if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil; pilot?.stop() }   // as the Stop buttons do
         if pendingAction != nil, Self.spokenAnswer(text) == false || ["stop that", "stop it", "cancel that", "cancel it", "don't do that", "forget it"].contains(t) {

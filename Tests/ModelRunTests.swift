@@ -424,4 +424,23 @@ final class ModelRunTests: XCTestCase {
         XCTAssertEqual(later.sessionTurns().map { $0.answeredBy }, [.gemini])
         XCTAssertEqual(later.diary.map { $0.answeredBy }, [.gemini])
     }
+
+    @MainActor func testStopSharingWorksWithoutAnyAIService() async {
+        for w in ["stop sharing", "stop sharing my screen", "end the screen share", "stop screen sharing now", "stop the share"] { XCTAssertTrue(Assistant.stopsSharing(w), w) }
+        for w in ["stop sharing my location", "stop sharing memories", "share my screen", "stop the screen pilot", "stop"] { XCTAssertFalse(Assistant.stopsSharing(w), w) }
+        let a = Assistant.shared
+        a.log = []
+        a.ask("Stop sharing, Alfred")
+        for _ in 0..<100 where a.log.count < 2 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(a.log.last?.text, "Sharing is already off, master.")
+        a.voice.stop()
+        a.log = []
+    }
+
+    @MainActor func testAPersonCalledAlfredCanBeCalled() {
+        let v = Assistant.shared.voice
+        for w in ["call alfred smith", "Tell Alfred Smith I'm late", "play jazz alfred"] { XCTAssertEqual(v.commandStart(w, from: 0), 0, w) }
+        XCTAssertEqual(v.commandStart("alfred call mum", from: 0), 6)
+        XCTAssertEqual(v.commandStart("play jazz no alfred call mum", from: 0), 19)
+    }
 }

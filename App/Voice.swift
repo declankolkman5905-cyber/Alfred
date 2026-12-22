@@ -330,11 +330,14 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         return best
     }
 
-    /// Where the command starts: a name starts it over, unless it only ends what was said ("Yes, Alfred").
+    /// Where the command starts: a name starts it over, unless it only ends what was said ("Yes, Alfred")
+    /// or is part of it ("Call Alfred Smith").
     func commandStart(_ text: String, from offset: Int) -> Int {
         guard let m = wakeMatch(text) else { return offset }
         let before = after((text as NSString).substring(to: m.start), offset)
-        return before.isEmpty || !after(text, m.end).isEmpty ? m.end : offset
+        let named = before.range(of: "\\b(call|ring|phone|text|message|email|facetime|whatsapp|tell|ask|to|for|from|with|about|named|called)$",
+                                 options: [.regularExpression, .caseInsensitive]) != nil
+        return before.isEmpty || !(named || after(text, m.end).isEmpty) ? m.end : offset
     }
 
     private func armSilence(_ t: TimeInterval) {
