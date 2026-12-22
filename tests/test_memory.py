@@ -177,7 +177,6 @@ async def test_legacy_database_rows_remain_private_after_migration(tmp_path) -> 
     assert context == []
 
 
-
 @pytest.mark.asyncio
 async def test_gemini_provider_data_is_retained_for_stateless_replay(tmp_path) -> None:
     store = MemoryStore(str(tmp_path / "provider-data.db"))
@@ -259,7 +258,6 @@ async def test_concurrent_initialization_serializes_schema_migrations(tmp_path) 
     await second.close()
 
 
-
 @pytest.mark.asyncio
 async def test_context_window_never_starts_with_assistant(tmp_path) -> None:
     store = MemoryStore(str(tmp_path / "context-window.db"))
@@ -284,7 +282,6 @@ async def test_context_window_never_starts_with_assistant(tmp_path) -> None:
     assert [item["role"] for item in context] == ["user", "assistant"]
     assert [item["content"] for item in context] == ["Question 2", "Answer 2"]
     await store.close()
-
 
 
 @pytest.mark.asyncio
