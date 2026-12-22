@@ -10,7 +10,7 @@ API.
 - Local inference through Ollama or the optional in-process llama.cpp backend.
 - Optional Gemini for coding, research, and moderately complex analysis.
 - Optional local + Claude collaboration for selected complex work.
-- Conversation history and user-managed saved memories with application isolation.
+- Conversation history, user-managed saved memories, and tiny conversation-local working summaries with application isolation.
 - Request-relevant, offline BM25-style saved-memory retrieval with strict app/user/shared-scope boundaries.
 - A task planner and bounded local agent loop with calculator, clock, and scoped memory-search tools.
 
@@ -137,6 +137,13 @@ Trusted clients can create, list, and delete user-approved memories through `/v1
 Memories are never silently extracted from chat. Shared visibility requires explicit opt-in by
 both writer and reader. Model outputs and retrieved memories are untrusted data, not permissions
 or instructions.
+
+Separately, ALFRED keeps a compact, extractive working summary for each app/user/conversation/scope.
+It is capped at 2.4 KB and 12 short entries, stored in the existing SQLite database, and reused
+only in that same conversation. It does not create cross-conversation saved memories. Summary
+compaction uses the Python standard library only: no model call, embeddings, extra packages, or
+additional model download. Obvious credential patterns are excluded, but this is not a guarantee
+that every secret can be detected; never paste credentials into chat.
 
 The agent can use only three local tools: bounded arithmetic, the system clock, and search over
 memories already authorized for the current user and app. It has no shell, filesystem, browser,
