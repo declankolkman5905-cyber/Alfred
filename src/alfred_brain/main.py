@@ -1,5 +1,4 @@
 """ALFRED Brain HTTP API."""
-
 from contextlib import asynccontextmanager
 import json
 import logging
@@ -21,7 +20,10 @@ from alfred_brain.config import Settings, get_settings
 from alfred_brain.memory import MemoryStore
 from alfred_brain.providers.base import ChatProvider, ProviderResult
 from alfred_brain.providers.claude import ClaudeProvider
+from alfred_brain.providers.collaboration import CollaborationProvider
 from alfred_brain.providers.gemini import GeminiProvider
+from alfred_brain.providers.ollama import OllamaProvider
+from alfred_brain.routing import classify_task, resolve_available_tier
 from alfred_brain.schemas import ChatRequest, ChatResponse, MemoryCreateRequest, MemoryResponse
 
 logger = logging.getLogger("alfred_brain")
@@ -71,16 +73,29 @@ async def lifespan(app: FastAPI):
     try:
         await memory.initialize()
 
+        local_provider = OllamaProvider(
+            base_url=settings.ollama_base_url,
+            model=settings.ollama_model,
+            timeout_seconds=settings.ollama_timeout_seconds,
+        )
+        providers["local"] = local_provider
+
         if settings.gemini_api_key:
             providers["gemini"] = GeminiProvider(
                 api_key=settings.gemini_api_key.get_secret_value(),
                 model=settings.gemini_model,
             )
         if settings.anthropic_api_key:
-            providers["claude"] = ClaudeProvider(
+            claude_provider = ClaudeProvider(
                 api_key=settings.anthropic_api_key.get_secret_value(),
                 model=settings.anthropic_model,
             )
+            providers["claude"] = claude_provider
+            if settings.claude_collaboration_enabled:
+                providers["collaborative"] = CollaborationProvider(
+                    local=local_provider,
+                    claude=claude_provider,
+                )
 
         app.state.settings = settings
         app.state.memory = memory
@@ -104,11 +119,10 @@ async def lifespan(app: FastAPI):
             logger.warning("Memory store cleanup failed (%s).", type(exc).__name__)
 
 
-
 app = FastAPI(
     title="ALFRED Brain",
     description="Shared, authenticated intelligence API for ALFRED, Jarvis, and Alfred Ultron.",
-    version="0.4.0",
+    version="0.5.0",
     lifespan=lifespan,
 )
 
@@ -183,6 +197,29 @@ async def delete_memory(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def choose_provider(
+    payload: ChatRequest,
+    settings: Settings,
+    providers: dict[str, ChatProvider],
+) -> tuple[str, str]:
+    """Select a provider and an auditable reason without hidden paid fallbacks."""
+    requested = payload.provider
+    if requested and requested != "auto":
+        return requested, "Provider explicitly selected by the authenticated client."
+
+    if settings.default_provider != "auto" and requested is None:
+        return settings.default_provider, "Provider pinned by server configuration."
+
+    decision = classify_task(payload.message)
+    decision = resolve_available_tier(
+        decision,
+        local_available="local" in providers,
+        gemini_available="gemini" in providers,
+        claude_available="collaborative" in providers,
+    )
+    return decision.tier.value, decision.reason
+
+
 @app.post("/v1/chat", response_model=ChatResponse)
 async def chat(
     payload: ChatRequest,
@@ -190,12 +227,13 @@ async def chat(
     client_app: str = Depends(require_client),
 ) -> ChatResponse:
     settings: Settings = request.app.state.settings
-    provider_name = payload.provider or settings.default_provider
-    provider: ChatProvider | None = request.app.state.providers.get(provider_name)
+    providers: dict[str, ChatProvider] = request.app.state.providers
+    provider_name, route_reason = choose_provider(payload, settings, providers)
+    provider = providers.get(provider_name)
     if provider is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"The {provider_name} AI provider is not configured.",
+            detail=f"The {provider_name} AI provider is not configured or enabled.",
         )
 
     memory: MemoryStore = request.app.state.memory
@@ -225,7 +263,6 @@ async def chat(
             reply = generated.text
             provider_data = generated.provider_data
         elif isinstance(generated, str):
-            # Backward-compatible with simple provider test doubles.
             reply = generated
             provider_data = None
         else:
@@ -240,7 +277,7 @@ async def chat(
         )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="The AI provider request failed.",
+            detail="The AI provider request failed. Check local Ollama availability or provider status.",
         ) from None
 
     await memory.append_turn(
@@ -259,4 +296,5 @@ async def chat(
         provider=provider_name,
         model=provider.model,
         reply=reply,
+        route_reason=route_reason,
     )
