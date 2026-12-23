@@ -54,6 +54,8 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
     /// For tests: speaks in place of the iPhone's voice.
     var speaker: ((AVSpeechUtterance) -> Void)?
+    /// Tests: false is an iPhone without a usable microphone. A simulated one always seems to have one.
+    var microphone = true
     /// How long a text may take at most, in the slowest voice and with a cloud voice to fetch first.
     static let usualLongest: (String) -> Double = { 20 + cloudDeadline + 0.25 * Double($0.count) }
     /// Swapped for a stand-in in tests.
@@ -99,6 +101,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     @discardableResult
     func start(forCommand: Bool = false) -> Bool {
         if isRunning { return true }
+        guard microphone else { problem = "No microphone available."; return false }
         do {
             try configureSession()
             recognizer = SFSpeechRecognizer(locale: Locale(identifier: Settings.shared.language)) ?? SFSpeechRecognizer()

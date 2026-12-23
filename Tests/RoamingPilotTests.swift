@@ -109,6 +109,9 @@ import XCTest
     }
 
     func testNoMicrophoneAfterTheQuestionIsNo() async {
+        a.voice.stop()
+        a.voice.microphone = false
+        defer { a.voice.microphone = true }
         await away {
             let box = await question()
             a.voice.speechSynthesizer(AVSpeechSynthesizer(), didFinish: lines.last!)
