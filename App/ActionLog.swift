@@ -70,6 +70,7 @@ enum ActionLog {
         "key_problem": "Your owner key needs a reset.",
         "approval_failed": "The approval didn't go through.",
         "stopped": "You stopped it.",
+        "no_result": "It didn't work out.",
         "open_failed": "The phone didn't open it.",
         "paid_call": "A paid call to the cloud.",
         "pilot_open": "The pilot was already open.",

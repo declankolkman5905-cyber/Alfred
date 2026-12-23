@@ -95,6 +95,8 @@ final class ToolSession {
     var savedContext = false
     /// An earlier turn sent along held private data.
     var privateInHistory = false
+    /// Those turns' text, to notice when a web tool would repeat it.
+    var earlierPrivate: Set<String> = []
     /// The iPhone was locked when the request came.
     var locked = false
     /// Links listed by this turn's searches; never links from the text of a page.
@@ -159,12 +161,16 @@ final class ToolEnv {
     }
     /// The tool being executed, for the approval policy.
     var tool = ""
+    /// What that tool would send to the web.
+    var sending = ""
     /// The tools offered to this run; a call to any other is refused. nil (no run) refuses nothing.
     var allowedTools: Set<String>?
     @MainActor func facts() -> OriginFacts {
-        OriginFacts(outsideContent: sawOutsideContent, image: hasImage || session.sawImage, agent: session.agent,
+        let repeatsPrivate = !sending.isEmpty && !session.earlierPrivate.isEmpty
+            && ActionGate.repeatsDetail(sending, of: session.earlierPrivate.joined(separator: "\n"), said: session.agent ? "" : userText)
+        return OriginFacts(outsideContent: sawOutsideContent, image: hasImage || session.sawImage, agent: session.agent,
                     background: session.background, pilot: Assistant.shared.pilotActive,
-                    personalText: session.personalText, contacts: session.sawContacts, privateData: session.sawPrivateData,
+                    personalText: session.personalText, contacts: session.sawContacts, privateData: session.sawPrivateData || repeatsPrivate,
                     screenMentioned: Settings.shared.screenMode == "always" || ScreenGrab.wanted(userText),
                     clipboardMentioned: userText.range(of: "\\b(clipboard|copied|pasted?)\\b", options: [.regularExpression, .caseInsensitive]) != nil,
                     followsOutside: session.followsOutside, outsideInHistory: session.outsideInHistory,
@@ -415,7 +421,8 @@ enum Tools {
         if decision != .run {
             // Deleting can't be undone, so what goes must be seen, not just agreed to aloud.
             // Research then searches the web with no further sheet: after private data its question must be seen too.
-            let mustSee = env.tool == "forget" || (env.tool != "complete_reminder" && AgendaChanges.names.contains(env.tool)) || (env.tool == "deep_research" && env.session.sawPrivateData)
+            let privateData = await env.facts().privateData
+            let mustSee = env.tool == "forget" || (env.tool != "complete_reminder" && AgendaChanges.names.contains(env.tool)) || (env.tool == "deep_research" && privateData)
             guard await askOwner(env, title, message, approve: approve, phase: .approving,
                                  spokenYes: decision == .ask && !mustSee, choice: choice) else { return false }
         }
@@ -478,13 +485,16 @@ enum Tools {
         }
         if name == "remember", let why = memoryRefusal(s(a, "fact")) { return env.fail("bad_input", why) }
         // What could carry private data or saved memories to the web is shown to the owner first.
-        if ["web_search", "get_news", "read_webpage"].contains(name) {
-            let sent = s(a, name == "web_search" ? "query" : name == "get_news" ? "topic" : "url")
+        let sent = ["web_search": "query", "get_news": "topic", "read_webpage": "url", "deep_research": "question"][name].map { s(a, $0) } ?? ""
+        env.sending = sent
+        defer { env.sending = "" }
+        if ModelChoice.webOnly.contains(name) {
             var facts = await env.facts()
             // An agent's task text is written by the model, so nothing counts as the owner's words there.
             facts.knownText = ActionGate.knownText(sent, in: facts.agent ? "" : env.userText)
                 || (name == "read_webpage" && env.session.seenLinks.contains(sent))
-            let why = facts.privateData ? "This request read private information."
+            let why = env.session.sawPrivateData ? "This request read private information."
+                : facts.privateData ? "This holds something from an earlier private answer."
                 : "Alfred has read text from outside, and your saved memories or earlier chats are part of this conversation."
             if ConsentPolicy.decide(name, facts, mode: settings.approvalMode) != .run,
                !(await askOwner(env, "Send this to the web?", "\(why) Alfred wants to send this \(name == "read_webpage" ? "address" : "search"):\n\n\(sent.isEmpty ? "Top news" : sent)", approve: "Send")) {
@@ -571,7 +581,7 @@ enum Tools {
             guard await askAction(env, "Start deep research?", "Alfred will use \(LLM.company) to research this question and save a report to the Reports tab. Usage may count toward your charges or limits there.\n\n\(s(a, "question"))", approve: "Start research", action: "start deep research") else {
                 return consentDenied(env, "started deep research")
             }
-            return untrusted(env, "research report", await Research.run(s(a, "question")))
+            return untrusted(env, "research report", await Research.run(s(a, "question"), env: env))
         case "list_agents":
             guard await askRead(env, scope: ReadConsentScope.allAgents, "Read custom agent instructions?", "Alfred will read the instructions saved for your custom agents and include them in this AI conversation.", approve: "Read agents") else {
                 return consentDenied(env, "read your custom agent instructions")
@@ -631,7 +641,6 @@ enum Tools {
                     if let loc = await LocationService.shared.current() {
                         let label = await LocationService.shared.label(for: loc)
                         here = (loc.coordinate.latitude, loc.coordinate.longitude, label)
-                        env.session.sawPrivateData = true
                     } else if !hasHomeCity {
                         return env.fail("no_access", env.session.locked ? "Location is unavailable, master. Name a place, or unlock your iPhone." : "Location is unavailable and no saved home city is set, master.")
                     }
@@ -639,6 +648,8 @@ enum Tools {
                     return consentDenied(env, "checked local weather without a saved home city")
                 }
                 env.failureCode = nil
+                // The answer names where he is, or his home city.
+                env.session.sawPrivateData = true
             }
             let place = s(a, "place").isEmpty && here == nil ? settings.homeCity : s(a, "place")
             let imperial = settings.units == "imperial" || (settings.units == "auto" && Locale.current.measurementSystem == .us)
@@ -870,7 +881,8 @@ enum Research {
             .filter { !$0.isEmpty }
     }
 
-    static func run(_ question: String) async -> String {
+    /// A failure is marked in `env`, so it doesn't count as done.
+    static func run(_ question: String, env: ToolEnv) async -> String {
         do {
             var notes: [String] = []
             var sources: [String] = []
@@ -898,11 +910,12 @@ enum Research {
             let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HHmm"
             let title = question.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.prefix(8).joined(separator: " ")
             let url = Files.dir("Reports").appendingPathComponent("\(df.string(from: Date())) \(title).md")
-            try? Protect.write(Data(("# \(question)\n\n" + final).utf8), to: url)
-            let spoken = try await LLM.quick("Summarize this report in 2 or 3 spoken sentences, no markdown:\n\n\(final.prefix(12000))")
+            try Protect.write(Data(("# \(question)\n\n" + final).utf8), to: url)
+            // The report is there, with or without a summary.
+            let spoken = (try? await LLM.quick("Summarize this report in 2 or 3 spoken sentences, no markdown:\n\n\(final.prefix(12000))")) ?? "not available"
             return "Report saved as \"\(url.lastPathComponent)\" in the Reports tab. Summary: \(spoken)"
         } catch {
-            return "Research failed: \(error.localizedDescription)"
+            return env.fail(Task.isCancelled ? "stopped" : "no_result", "Research failed: \(error.localizedDescription)")
         }
     }
 }
@@ -1036,7 +1049,7 @@ enum CustomAgents {
             if out.sawOutsideContent { env.sawOutsideContent = true }
             return "Agent \(def.name) finished: \(out.text)"
         } catch {
-            return "Agent \(def.name) failed: \(error.localizedDescription)"
+            return env.fail(Task.isCancelled ? "stopped" : "no_result", "Agent \(def.name) failed: \(error.localizedDescription)")
         }
     }
 

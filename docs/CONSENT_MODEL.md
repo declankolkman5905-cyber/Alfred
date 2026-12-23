@@ -15,7 +15,7 @@ This request has seen no outside content and no picture, it is not a custom agen
 | The screen or the clipboard | runs if the owner mentioned it, otherwise asks | asks |
 | Things that are easy to undo (timer, alarm, reminder, event, finishing a reminder, brightness, flashlight, copy, note, remember, directions, music, open app) | runs | asks, then Face ID |
 | Change or delete a reminder or event | asks, on the screen | asks, then Face ID |
-| Deep research | runs, but asks after private data was read | asks, then Face ID |
+| Deep research | runs, but asks after private data was read, or when it repeats a detail of an earlier private answer | asks, then Face ID |
 | Message, email, call (only when you asked for one) | opens it for you to finish | asks, then Face ID |
 | Open iPhone's sharing sheet (nothing is shared until you tap Start Broadcast) | runs | asks, then Face ID |
 | Stop sharing the screen | runs, with either setting | runs; an agent or a job asks, then Face ID |
@@ -38,6 +38,7 @@ Web search, news and reading a page, with either setting:
 
 - Your own words, or a page already listed by a search in the same request, never ask. Inside a custom agent, only listed pages count.
 - Other text, after private data was read, shows you all of it first.
+- So does text that repeats a detail of an earlier private exchange that went along with this request: a name, a number, or a word of four letters or more that is not an everyday one. What you say yourself in this request does not count, and neither do times and years.
 - Reading a page at any other address asks when saved memories are in the conversation and outside text was read.
 - Anything else runs.
 
@@ -53,7 +54,7 @@ When Alfred looks at the screen by himself, with the setting "Looking at the scr
 ## How he asks
 A sheet shows exactly what will happen. You can tap, or say yes or no when he asks aloud.
 
-- A spoken yes counts only for your own request. It never deletes a memory, sends a web lookup that shows a sheet, starts research after private data was read, or replaces Face ID.
+- A spoken yes counts only for your own request. It never deletes a memory, sends a web lookup that shows a sheet, starts research that asks because of private data, or replaces Face ID.
 - While a sheet is up only a clear answer counts. Other words, silence or his name never close it. "Stop" is a clear no, and ends the waiting questions too.
 - A phone call, Siri or an alarm stops him asking aloud. The sheet stays for a tap.
 - If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
@@ -94,7 +95,7 @@ Unlocked, in another person's hand or with another person speaking:
 - "Ask Claude" (or Gemini, ChatGPT) at the start of a request picks one. "Think hard", "think carefully", "in depth", "pros and cons" or "analyse" picks Claude's stronger model, but only with "Use Claude for hard research" on (off by default), its key and price saved, "Only free services" off and room under the spending limit. Otherwise the provider in Settings answers.
 - "What does Claude think" and "get a second opinion" ask another service about the last answer. It gets no memories, can only look things up on the web, and what it says counts as outside content. If the last answer was given with memories in view, only your question goes to it, not that answer.
 - If a service refuses the key, is out of quota, fails, takes too long or doesn't fit under the spending limit, the next one answers and Alfred says so. The next one never costs more than the one before it, and Claude never steps in by itself. This happens only at the start of a request, before any tool has run, and never with a picture or without a network. The one that steps in gets no memories: it can't search or delete them, or run a custom agent.
-- An exchange that held private data (calendar, reminders, contacts, location, clipboard, pictures, searched memories) goes only to the service that answered it, and so do the answers that follow it, unless they only searched the web. "Get a second opinion" on one is refused. A summary of older chats that held such data stays with its service too.
+- An exchange that held private data (calendar, reminders, contacts, location, your saved home city in a weather answer, clipboard, pictures, searched memories) goes only to the service that answered it, and so do the answers that follow it, unless they only searched the web. "Get a second opinion" on one is refused. A summary of older chats that held such data stays with its service too.
 - What another service answered is quoted to the next one as data, and counts as other people's words. The small local AI is the exception: it is your own, saw only your words and harmless exchanges and had no tools, so its answer alone does not make the next request ask first. What the answer before it brought in still counts.
 - Background jobs, custom agents, research, the chess reader and the pilot never change service.
 - More services never mean fewer approvals. The sheets name the company that gets the data.
@@ -130,7 +131,7 @@ Only the owner starts these, in Settings, and each needs Face ID or the passcode
 - App/WhoAnswers.swift: which AI services answer, in order, as one pure function; App/LocalBrain.swift: the small local AI and its address; Tests/WhoAnswersTests.swift
 - App/ActionGate.swift: ConsentPolicy.decide, the rules as one pure function
 - Tests/ConsentPolicyTests.swift: the same rules as tables
-- App/Tools.swift: askRead, askAction and the web check, before a tool runs
+- App/Tools.swift: askRead, askAction and the web check, before a tool runs; ActionGate.repeatsDetail: what counts as a detail
 - App/Brain.swift: when a screen picture is attached, and what an agent may use
 - App/TurnOrder.swift: the order of questions, doubles and what "stop" means; Tests/TurnOrderTests.swift
 - App/Assistant.swift: requestConsent, spoken answers and waiting actions
