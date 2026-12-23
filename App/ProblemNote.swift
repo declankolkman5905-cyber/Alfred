@@ -157,6 +157,11 @@ enum ProblemNote {
         return f
     }
 
+    /// With the self-check: its names and states are fixed words, nothing the owner typed.
+    @MainActor static func full(log: ActionLogStore = .shared) async -> ProblemFacts {
+        await gather(checks: await SelfCheck.current().map { (name: $0.name, state: $0.state.word) }, log: log)
+    }
+
     @MainActor private static func permissions() async -> [(name: String, state: String)] {
         let microphone: String
         switch AVAudioApplication.shared.recordPermission {
@@ -391,6 +396,6 @@ struct ProblemNoteView: View {
             .onChange(of: words) { _, _ in copied = false }
         }
         .onAppear { Assistant.shared.problemNoteOpen = true }
-        .task { facts = await ProblemNote.gather() }
+        .task { facts = await ProblemNote.full() }
     }
 }

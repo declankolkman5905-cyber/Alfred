@@ -447,6 +447,7 @@ struct SelfCheckView: View {
                     .disabled(checking)
             }
         }
+        .eveningPage()
         .navigationTitle("Self-check")
         .task { await check() }
         // Back from the Settings app or a permission question.

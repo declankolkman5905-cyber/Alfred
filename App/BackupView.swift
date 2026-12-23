@@ -143,6 +143,7 @@ struct BackupView: View {
             if let date = model.earlier, model.opened == nil, model.locked == nil { putBack(date) }
         }
         .disabled(model.busy)
+        .eveningPage()
         .navigationTitle("Backup and restore")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: scenePhase) { _, phase in

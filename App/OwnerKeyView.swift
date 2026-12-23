@@ -24,6 +24,7 @@ struct OwnerKeyView: View {
                 }
             }
         }
+        .eveningPage()
         .navigationTitle("Owner key")
         .task { await refresh() }
         .confirmationDialog("Reset the owner key?", isPresented: $confirming, titleVisibility: .visible) {

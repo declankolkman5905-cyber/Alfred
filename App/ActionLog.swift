@@ -316,6 +316,7 @@ struct ActionLogView: View {
         Group {
             if unlocked { logList } else { lockedView }
         }
+        .eveningPage()
         .navigationTitle("Action log")
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { unlocked = false }

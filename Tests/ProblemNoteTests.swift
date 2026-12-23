@@ -30,7 +30,9 @@ import XCTest
         _ = MemoryStore.shared.remember(all)
         _ = MemoryStore.shared.saveNote(all)
         MemoryStore.shared.addTurn(all, all, outside: true)
+        let key = Keychain.get("key.gemini")
         _ = Keychain.set("key.gemini", secrets[0])
+        defer { _ = Keychain.set("key.gemini", key) }
 
         // The log file as a damaged or tampered one might be: free text where the fixed words belong.
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ultron")
@@ -43,7 +45,8 @@ import XCTest
             (s.model, s.language, s.screenMode, s.approvalMode) = (secret, secret, secret, secret)
             CrashReports.shared.keep(CrashReport(kind: .crash, signal: 11, exception: 1, version: secret, date: Date(),
                                                  frames: [.init(binary: secret, offset: 42)]))
-            let facts = await ProblemNote.gather(log: ActionLogStore())
+            let facts = await ProblemNote.full(log: ActionLogStore())
+            XCTAssertFalse(facts.checks.isEmpty)
             XCTAssertEqual(facts.log.count, secrets.count)
             XCTAssertNotNil(facts.crash)
             let note = ProblemNote.text(facts)

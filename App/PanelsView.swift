@@ -50,6 +50,7 @@ struct MemoryView: View {
                     Text("Your memories, notes and reports stay privately on this iPhone.")
                 }
             }
+            .eveningPage()
             .navigationTitle("Memory")
             .confirmationDialog("Erase everything I remember?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Erase all memories", role: .destructive) { mem.clearAll() }
@@ -88,6 +89,7 @@ struct ReportsView: View {
                     Text("Add your own: create a .md file in Files › On My iPhone › Alfred › Agents with name, tools and max_steps at the top, between two lines of ---. Then say “Ask the Researcher agent to…”.")
                 }
             }
+            .eveningPage()
             .navigationTitle("Reports & Agents")
             .onAppear { reload() }
             .refreshable { reload() }
@@ -111,6 +113,7 @@ struct ReportDetail: View {
         ScrollView {
             Text(attr).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
         }
+        .eveningPage()
         .navigationTitle(url.deletingPathExtension().lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ShareLink(item: url) }
@@ -312,6 +315,7 @@ struct SettingsView: View {
                         .accessibilityHint("Lets Alfred use your calendar, reminders, photos, contacts, location and notifications")
                 }
             }
+            .eveningPage()
             .navigationTitle("Settings")
         }
     }

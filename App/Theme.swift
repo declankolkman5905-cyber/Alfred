@@ -83,3 +83,10 @@ private extension Color {
                   blue: Double(hex & 0xFF) / 255, opacity: 1)
     }
 }
+
+extension View {
+    /// Lists and forms on the same evening blue as the main screen.
+    func eveningPage() -> some View {
+        scrollContentBackground(.hidden).background(Theme.background.ignoresSafeArea())
+    }
+}
