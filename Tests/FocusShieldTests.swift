@@ -132,16 +132,27 @@ final class FocusShieldTests: XCTestCase {
         XCTAssertEqual(state.enqueueNote("One note too many", now: start), .full)
     }
 
-    func testFullAllChatterQueueDropsNewChatterInsteadOfLeakingIt() {
+    func testFullChatterQueueDropsOldestAndKeepsNewestUpdate() {
         var state = FocusShieldState()
         _ = state.activate(now: start)
         for index in 0..<FocusShieldState.maximumQueuedItems {
-            XCTAssertEqual(state.enqueueChatter("Update \\(index)", now: start), .queued)
+            XCTAssertEqual(state.enqueueChatter("Update \(index)", now: start), .queued)
         }
-        XCTAssertEqual(state.enqueueChatter("This is dropped, not spoken.", now: start), .queued)
+        XCTAssertEqual(state.enqueueChatter("Newest update.", now: start), .queued)
         XCTAssertEqual(state.queuedItems.count, 50)
         XCTAssertEqual(state.droppedChatter, 1)
-        XCTAssertFalse(state.queuedItems.contains { $0.text == "This is dropped, not spoken." })
+        XCTAssertFalse(state.queuedItems.contains { $0.text == "Update 0" })
+        XCTAssertTrue(state.queuedItems.contains { $0.text == "Newest update." })
+    }
+
+    @MainActor
+    func testOnlyProactiveNormalPrioritySpeechIsHeld() {
+        let controller = FocusShieldController()
+        _ = controller.activate(minutes: 25, now: start)
+        XCTAssertTrue(controller.hold("Proactive update.", priority: .normal, now: start))
+        XCTAssertFalse(controller.hold("Urgent alarm.", priority: .urgent, now: start))
+        XCTAssertFalse(controller.hold("Reply to the owner.", priority: .interactive, now: start))
+        XCTAssertEqual(controller.state.queuedItems.map(\.text), ["Proactive update."])
     }
 
     func testDigestReportsDroppedChatterWithoutExposingIt() {
