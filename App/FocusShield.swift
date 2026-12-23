@@ -215,7 +215,7 @@ enum FocusShieldDigest {
         }
 
         let notes = items.filter { $0.kind == .note }.count
-        let updates = items.filter { $0.kind == .chatter }.count
+        let updates = items.filter { $0.kind == .chatter }.count + droppedChatter
         var counts: [String] = []
         if notes > 0 { counts.append("\\(notes) \\(notes == 1 ? "note" : "notes")") }
         if updates > 0 { counts.append("\\(updates) \\(updates == 1 ? "update" : "updates")") }
