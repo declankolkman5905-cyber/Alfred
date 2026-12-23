@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// Urgent lines bypass Focus Shield. Ordinary assistant chatter is queued for the owner's return.
 enum FocusShieldPriority: Equatable {
@@ -123,8 +124,8 @@ enum FocusShieldDigest {
 /// Main-actor owner of the state and its optional in-app expiry timer.
 /// iOS may suspend timers in the background; appBecameActive() checks the injected deadline on return.
 @MainActor
-final class FocusShieldController {
-    private(set) var state = FocusShieldState()
+final class FocusShieldController: ObservableObject {
+    @Published private(set) var state = FocusShieldState()
     var onAutomaticStandDown: ((String) -> Void)?
     private var expiryTask: Task<Void, Never>?
 
