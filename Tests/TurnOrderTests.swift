@@ -305,6 +305,18 @@ import XCTest
         XCTAssertFalse(shown.contains(ActionGate.declined))
     }
 
+    /// iOS lost the sound: no word ever comes that the speech has ended.
+    func testSpeechWhoseEndIsNeverReportedHoldsUpNothing() async {
+        a.voice.longest = { _ in 0.3 }
+        defer { a.voice.longest = VoiceEngine.usualLongest }
+        a.ask("one", speak: true)
+        a.ask("two", speak: true)
+        await until("the second one spoken") { said == ["Answer to one.", "Answer to two."] }
+        await until("done") { a.voice.mode != .speaking && a.line.isIdle }
+        XCTAssertNotEqual(a.phase, .thinking)
+        XCTAssertGreaterThan(VoiceEngine.usualLongest(String(repeating: "a", count: 600)), 120, "a long briefing is not cut off")
+    }
+
     /// The screen going dark in the middle of a briefing is no "stop".
     func testLeavingAlfredEndsNothing() async {
         held = ["one"]

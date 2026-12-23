@@ -43,6 +43,11 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     private var butlerID: String??
     /// For tests: speaks in place of the iPhone's voice.
     var speaker: ((AVSpeechUtterance) -> Void)?
+    /// How long a text may take at most, in the slowest voice and with a cloud voice to fetch first.
+    static let usualLongest: (String) -> Double = { 20 + cloudDeadline + 0.25 * Double($0.count) }
+    /// Swapped for a stand-in in tests.
+    var longest = VoiceEngine.usualLongest
+    private var speechWatch: Task<Void, Never>?
     private var levelTick = 0
     private var player: AVAudioPlayer?
     private var cloudTask: Task<Void, Never>?
@@ -366,6 +371,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         stopCloud()
         mode = .speaking
         speakDone = done
+        watchSpeech(longest(text))
         if let p = CloudProvider(rawValue: Settings.shared.voiceEngine) {
             let file = cached ? Self.cacheFile(p, voice: Settings.shared.cloudVoice(p), text: text) : nil
             if let file, let audio = try? Data(contentsOf: file), !audio.isEmpty, (try? AVAudioPlayer(data: audio)) != nil {
@@ -376,6 +382,27 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             }
         } else {
             speakSystem(text)
+        }
+    }
+
+    /// iOS can lose the sound without a word (the audio system restarts, a voice goes missing). Every later question waits
+    /// for the end of this speech, so after `limit`, or when the iPhone voice has been silent for three seconds, it is over.
+    private func watchSpeech(_ limit: Double) {
+        speechWatch?.cancel()
+        let end = Date().addingTimeInterval(limit)
+        speechWatch = Task { @MainActor [weak self] in
+            var silent = 0
+            while let self, self.mode == .speaking {
+                try? await Task.sleep(nanoseconds: UInt64(min(1, max(0.05, limit)) * 1_000_000_000))
+                guard !Task.isCancelled, self.mode == .speaking else { return }
+                silent = self.speaker == nil && self.current != nil && !self.synth.isSpeaking ? silent + 1 : 0
+                guard silent >= 3 || Date() >= end else { continue }
+                self.current = nil
+                self.synth.stopSpeaking(at: .immediate)
+                self.stopCloud()
+                self.afterSpeech()
+                return
+            }
         }
     }
 
