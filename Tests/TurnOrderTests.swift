@@ -29,6 +29,7 @@ import XCTest
         a.pilotOpen = false
         a.voice.speaker = { [weak self] in self?.lines.append($0) }
         a.think = { [weak self] text, _, _ in try await self?.slow(text) ?? AgentOutcome(text: "", actions: []) }
+        FirstStart.shared.close()   // on a fresh iPhone the guide is open, and "Talk" does nothing behind it
         a.cancelCurrent()
         a.log = []
     }
