@@ -165,10 +165,14 @@ import XCTest
         let mode = Settings.shared.approvalMode, facts = MemoryStore.shared.facts
         Settings.shared.approvalMode = "always"
         await offline {
-            for words in ["set a timer for 5 minutes", "remember that I like green tea"] {
+            for (words, title) in [("set a timer for 5 minutes", "Set this timer?"), ("remember that I like green tea", "Save this to memory?")] {
                 let turn = Task { await self.answer(words) }
-                for _ in 0..<200 where Assistant.shared.consentPrompt == nil { try? await Task.sleep(nanoseconds: 5_000_000) }
-                XCTAssertNotNil(Assistant.shared.consentPrompt, words)
+                // In the morning the held offer to read the agenda may come up first.
+                for _ in 0..<600 where Assistant.shared.consentPrompt?.title != title {
+                    if let other = Assistant.shared.consentPrompt { Assistant.shared.resolveConsent(false, requestID: other.id) }
+                    try? await Task.sleep(nanoseconds: 5_000_000)
+                }
+                XCTAssertEqual(Assistant.shared.consentPrompt?.title, title)
                 Assistant.shared.resolveConsent(false)
                 let said = await turn.value
                 XCTAssertTrue(said.contains("You didn't approve it"), said)
