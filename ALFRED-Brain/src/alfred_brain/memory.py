@@ -29,13 +29,46 @@ _MEMORY_STOP_WORDS = frozenset(
 )
 
 
+_MEMORY_SUFFIXES = (
+    "izations",
+    "ization",
+    "ations",
+    "ation",
+    "ments",
+    "ment",
+    "ings",
+    "ing",
+    "ies",
+    "ied",
+    "ers",
+    "er",
+    "ize",
+    "ise",
+    "ed",
+    "es",
+    "s",
+)
+
+
+def _memory_stem(token: str) -> str:
+    """Strip a few common English suffixes so inflected words still match."""
+    for _ in range(2):
+        for suffix in _MEMORY_SUFFIXES:
+            if token.endswith(suffix) and len(token) - len(suffix) >= 4:
+                token = token[: -len(suffix)]
+                break
+        else:
+            break
+    return token
+
+
 def _memory_tokens(value: str) -> list[str]:
     """Normalize text for lightweight, offline lexical memory retrieval."""
-    return [
-        token
-        for token in _MEMORY_TOKEN_PATTERN.findall(value.casefold())
-        if len(token) > 1 and token not in _MEMORY_STOP_WORDS
-    ]
+    tokens: list[str] = []
+    for raw_token in _MEMORY_TOKEN_PATTERN.findall(value.casefold()):
+        if len(raw_token) > 1 and raw_token not in _MEMORY_STOP_WORDS:
+            tokens.append(_memory_stem(raw_token))
+    return tokens
 
 
 _SUMMARY_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -201,13 +234,43 @@ class MemoryStore:
             await db.execute(
                 """
                 CREATE TABLE IF NOT EXISTS provider_usage (
-                    provider TEXT NOT NULL CHECK (provider IN ('gemini', 'anthropic')),
+                    provider TEXT NOT NULL CHECK (provider IN ('gemini', 'anthropic', 'openai')),
                     month_utc TEXT NOT NULL,
                     request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
                     PRIMARY KEY (provider, month_utc)
                 )
                 """
             )
+
+            # Older databases restricted provider names to Gemini and Anthropic only.
+            # Rebuild the small usage ledger so ChatGPT (OpenAI) reservations can be stored.
+            cursor = await db.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_usage'"
+            )
+            usage_schema = await cursor.fetchone()
+            await cursor.close()
+            usage_table_sql = usage_schema[0] if usage_schema and usage_schema[0] else ""
+            if "'openai'" not in usage_table_sql:
+                await db.execute("DROP TABLE IF EXISTS provider_usage_legacy")
+                await db.execute("ALTER TABLE provider_usage RENAME TO provider_usage_legacy")
+                await db.execute(
+                    """
+                    CREATE TABLE provider_usage (
+                        provider TEXT NOT NULL
+                            CHECK (provider IN ('gemini', 'anthropic', 'openai')),
+                        month_utc TEXT NOT NULL,
+                        request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+                        PRIMARY KEY (provider, month_utc)
+                    )
+                    """
+                )
+                await db.execute(
+                    """
+                    INSERT INTO provider_usage (provider, month_utc, request_count)
+                    SELECT provider, month_utc, request_count FROM provider_usage_legacy
+                    """
+                )
+                await db.execute("DROP TABLE provider_usage_legacy")
             await db.execute(
                 """
                 CREATE TABLE IF NOT EXISTS memories (
@@ -374,8 +437,8 @@ class MemoryStore:
         Failed provider calls still count because a timeout does not prove the upstream
         service did not process or bill the request.
         """
-        if provider not in {"gemini", "anthropic"}:
-            raise ValueError("Usage can only be reserved for gemini or anthropic.")
+        if provider not in {"gemini", "anthropic", "openai"}:
+            raise ValueError("Usage can only be reserved for gemini, anthropic, or openai.")
         if monthly_limit < 0:
             raise ValueError("Monthly request limit cannot be negative.")
 
@@ -421,7 +484,7 @@ class MemoryStore:
             )
             rows = await cursor.fetchall()
             await cursor.close()
-        return {"gemini": 0, "anthropic": 0, **dict(rows)}
+        return {"gemini": 0, "anthropic": 0, "openai": 0, **dict(rows)}
 
     async def add_memory(
         self,
@@ -609,7 +672,8 @@ class MemoryStore:
     ) -> list[dict[str, str]]:
         """Return the most request-relevant memories without crossing ownership scopes.
 
-        This is a small BM25-style lexical ranker over at most 100 authorized records.
+        This is a small BM25-style lexical ranker over at most 100 authorized records,
+        with light suffix normalization so words like "summarize" match "summaries".
         It is deterministic, offline, and intentionally does not pretend to be semantic
         embedding search. Empty or stop-word-only queries retain recency ordering.
         """
@@ -704,6 +768,121 @@ class MemoryStore:
                 (memory_id, client_app, user_id),
             )
             deleted = cursor.rowcount > 0
+            await cursor.close()
+            await db.commit()
+        return deleted
+
+    async def list_conversations(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        memory_scope: str,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List conversations visible to this app and user, newest first."""
+        if limit < 0 or limit > 100:
+            raise ValueError("Conversation limit must be between 0 and 100.")
+        if memory_scope not in {"app", "shared"}:
+            raise ValueError("memory_scope must be 'app' or 'shared'.")
+        if limit == 0:
+            return []
+        if memory_scope == "shared":
+            where = "user_id = ? AND (client_app = ? OR memory_scope = 'shared')"
+        else:
+            where = "user_id = ? AND client_app = ?"
+        query = f"""
+            SELECT conversation_id,
+                   SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS turn_count,
+                   MAX(created_at) AS last_message_at,
+                   MAX(id) AS last_id
+            FROM messages
+            WHERE {where}
+            GROUP BY conversation_id
+            ORDER BY last_id DESC
+            LIMIT ?
+        """
+        async with self._connection() as db:
+            cursor = await db.execute(query, (user_id, client_app, limit))
+            rows = await cursor.fetchall()
+            await cursor.close()
+        return [
+            {
+                "conversation_id": row[0],
+                "turn_count": int(row[1] or 0),
+                "last_message_at": row[2],
+            }
+            for row in rows
+        ]
+
+    async def get_conversation_messages(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        conversation_id: str,
+        memory_scope: str,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Read one conversation's stored messages, oldest first, with scope checks."""
+        if limit < 1 or limit > 500:
+            raise ValueError("Message limit must be between 1 and 500.")
+        if memory_scope not in {"app", "shared"}:
+            raise ValueError("memory_scope must be 'app' or 'shared'.")
+        if memory_scope == "shared":
+            where = (
+                "user_id = ? AND conversation_id = ? "
+                "AND (client_app = ? OR memory_scope = 'shared')"
+            )
+        else:
+            where = "user_id = ? AND conversation_id = ? AND client_app = ?"
+        query = f"""
+            SELECT id, role, content, created_at FROM messages
+            WHERE {where}
+            ORDER BY id DESC LIMIT ?
+        """
+        async with self._connection() as db:
+            cursor = await db.execute(
+                query,
+                (user_id, conversation_id, client_app, limit),
+            )
+            rows = await cursor.fetchall()
+            await cursor.close()
+        return [
+            {
+                "id": int(row[0]),
+                "role": row[1],
+                "content": row[2],
+                "created_at": row[3],
+            }
+            for row in reversed(rows)
+        ]
+
+    async def delete_conversation(
+        self,
+        *,
+        client_app: str,
+        user_id: str,
+        conversation_id: str,
+    ) -> int:
+        """Delete messages and working summaries this app wrote for one conversation."""
+        async with self._connection() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            await db.execute(
+                """
+                DELETE FROM working_summaries
+                WHERE client_app = ? AND user_id = ? AND conversation_id = ?
+                """,
+                (client_app, user_id, conversation_id),
+            )
+            cursor = await db.execute(
+                """
+                DELETE FROM messages
+                WHERE client_app = ? AND user_id = ? AND conversation_id = ?
+                """,
+                (client_app, user_id, conversation_id),
+            )
+            deleted = int(cursor.rowcount)
             await cursor.close()
             await db.commit()
         return deleted
