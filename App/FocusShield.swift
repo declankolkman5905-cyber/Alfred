@@ -109,11 +109,13 @@ enum FocusShieldDigest {
         }
 
         let first = lines.prefix(3).enumerated().map { index, line in
-            "\(index + 1): \(line)"
-        }.joined(separator: ". ")
+            let clean = line.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+            return "\(index + 1): \(clean)"
+        }.joined(separator: "; ")
         let remaining = max(0, total - min(lines.count, 3))
         let more = remaining > 0 ? " And \(remaining) more, master." : ""
-        return "Focus Shield is down, master. I held \(total) non-urgent updates. \(first).\(more)"
+        let noun = total == 1 ? "update" : "updates"
+        return "Focus Shield is down, master. I held \(total) non-urgent \(noun). \(first).\(more)"
     }
 }
 
