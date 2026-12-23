@@ -331,7 +331,9 @@ struct HUDView: View {
             .padding(.horizontal)
             .padding(.bottom, 6)
         }
-        .sheet(isPresented: $showCamera) { CameraPicker(image: $cameraImage).ignoresSafeArea() }
+        .sheet(isPresented: $showCamera, onDismiss: { a.otherSheetClosed() }) {
+            CameraPicker(image: $cameraImage).ignoresSafeArea().onAppear { a.otherSheetOpen = true }
+        }
         .onChange(of: cameraImage) { _, img in
             guard let img else { return }
             a.ask(typed.isEmpty ? "What am I looking at? Tell me anything useful about it." : typed, image: img, speak: true)
@@ -339,6 +341,14 @@ struct HUDView: View {
             cameraImage = nil
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItem, matching: .images)
+        .onChange(of: showPhotoPicker) { _, open in
+            if open { a.otherSheetOpen = true; return }
+            // Nothing tells when the picker is gone; a question shown while it still slides away could be lost.
+            Task {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if !showPhotoPicker && !showCamera { a.otherSheetClosed() }
+            }
+        }
         .onChange(of: photoPickerItem) { _, item in
             guard let item else { return }
             Task {

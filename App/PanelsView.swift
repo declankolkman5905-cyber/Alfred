@@ -60,7 +60,9 @@ struct MemoryView: View {
             }
             .eveningPage()
             .navigationTitle("Memory")
-            .sheet(isPresented: $erasing) { EraseEverythingView() }
+            .sheet(isPresented: $erasing, onDismiss: { Assistant.shared.otherSheetClosed() }) {
+                EraseEverythingView().onAppear { Assistant.shared.otherSheetOpen = true }
+            }
             .confirmationDialog("Erase everything I remember?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Erase all memories", role: .destructive) { mem.clearAll() }
             }

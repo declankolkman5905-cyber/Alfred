@@ -49,7 +49,8 @@ final class Assistant: ObservableObject {
     @Published var log: [LogLine] = []
     @Published var jobs: [BackgroundJob] = []
     @Published var pendingAction: PendingAction? { didSet { if pendingAction == nil && oldValue != nil { Self.clearWaitingNotification() } } }
-    @Published var consentPrompt: ConsentPrompt?
+    /// A sheet that goes away unanswered counts as a no, so nothing waits for it for ever.
+    @Published var consentPrompt: ConsentPrompt? { didSet { if consentPrompt == nil && consentContinuation != nil { resolveConsent(false) } } }
     @Published var micReady = false
     /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
     @Published var pilotRequest: PilotRequest?
@@ -62,6 +63,8 @@ final class Assistant: ObservableObject {
     /// The problem note was asked for; while it is up, no question can be shown over it.
     @Published var problemNoteAsked = false
     var problemNoteOpen = false
+    /// The same for the camera, the photo picker and "Erase everything".
+    var otherSheetOpen = false
     /// Whether the pilot sheet is open (the HUD keeps it current).
     var pilotOpen = false
     /// The pilot that waits or runs, so a spoken "stop" reaches it.
@@ -78,7 +81,9 @@ final class Assistant: ObservableObject {
     /// What the request at work has done, and the same for the last one that was stopped.
     private var working: DoneActs?
     private var stopped: DoneActs?
-    func forgetWhatWasDone() { stopped = nil }
+    private var erasures = 0
+    /// For "Erase everything": a question still ending then saves nothing afterwards.
+    func forgetWhatWasDone() { stopped = nil; erasures += 1 }
     /// Times Stop was pressed or said: an action on its way to opening checks it.
     private var stops = 0
     private var openedAt = Date.distantPast
@@ -86,6 +91,10 @@ final class Assistant: ObservableObject {
     private var consentRequestID: UUID?
     /// The question in the line that opened the sheet; nil for a task's, the agenda's or an action's.
     private var sheetAsker: Int?
+    /// From the question on a sheet until its asker goes on.
+    private var asking = false
+    /// A turn ended while a sheet was up: what standDown() does is still owed.
+    private var endedUnderSheet = false
     private(set) var booted = false
     private var promptedOnce = false
     /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
@@ -204,11 +213,23 @@ final class Assistant: ObservableObject {
 
     /// Whether a new prompt could be shown right now.
     private var canAsk: Bool {
-        !DeviceLock.isLocked && UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil && !problemNoteOpen
+        !DeviceLock.isLocked && UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil && !problemNoteOpen && !otherSheetOpen
     }
 
     /// Whether `requestConsent` would show its sheet now.
     var canShowPrompt: Bool { canAsk && !pilotOpen }
+
+    /// Whether a background task has to wait before it asks: the owner talks or is being answered, or another sheet is up
+    /// or on its way. Not while executing or approving: that may be the task itself.
+    var taskMustWait: Bool {
+        !line.isIdle || [.command, .speaking].contains(voice.mode) || asking || consentPrompt != nil || phase == .preparing || problemNoteOpen || otherSheetOpen
+    }
+
+    /// Whatever waited for the camera, the photo picker or "Erase everything" to close can be shown now.
+    func otherSheetClosed() {
+        otherSheetOpen = false
+        runWaiting()
+    }
 
     /// The owner is being listened to, or is hearing the "Yes?" before it.
     private var ownerTalks: Bool { voice.mode == .command || (promptedOnce && voice.mode == .speaking) }
@@ -236,7 +257,8 @@ final class Assistant: ObservableObject {
 
     /// The way out of an action or a turn: run what waits, else listen again or stand by.
     private func standDown(agenda: Bool = true) {
-        guard consentPrompt == nil, !runWaiting(agenda: agenda) else { return }
+        endedUnderSheet = consentPrompt != nil   // requestConsent() makes up for it
+        guard !endedUnderSheet, !runWaiting(agenda: agenda) else { return }
         if !pilotActive {
             if voice.mode == .busy {
                 voice.resume()
@@ -354,7 +376,8 @@ final class Assistant: ObservableObject {
                     message: "Alfred will read Calendar events for the next 24 hours and reminders due today from this iPhone, then speak a short briefing. " + Words.staysHere("The agenda is composed locally and is not sent to your AI provider."),
                     approveTitle: "Read my agenda",
                     phase: .reading,
-                    spokenYes: true
+                    spokenYes: true,
+                    endsTurn: true
                 )
                 guard self.turn == t else { return }
                 guard allowed else {
@@ -529,13 +552,17 @@ final class Assistant: ObservableObject {
         guard !pilotActive, !line.isIdle || voice.mode == .speaking || phase.tapStops, Self.meansStop(Self.nameless(text), atWork: true) else { return false }
         addLog("you", text)
         pilot?.stop()
-        cancelCurrent()
+        // Said to a locked iPhone it may be anyone, so what the owner had waiting stays.
+        let locked = DeviceLock.isLocked
+        if locked && pendingAction == nil { keepSpeakingAction() }
+        cancelCurrent(keepWaiting: locked)
         return true
     }
 
     /// Stop. `keepWaiting` is for a face tap or the widget, which must not drop what waits.
     func cancelCurrent(keepWaiting: Bool = false) {
         speakingAction = nil
+        endedUnderSheet = false
         turn += 1
         stops += 1
         endQuestions("Stopped.")
@@ -591,9 +618,9 @@ final class Assistant: ObservableObject {
             if speak && !pilotActive && line.speaks(id) {
                 let t = turn
                 voice.speak(spoken) { [weak self] in if self?.turn == t { self?.standDown() } }
-            } else if out.actions.isEmpty && line.isIdle && consentPrompt == nil && voice.mode != .speaking {
-                // A queued question left him thinking; and what waited for the line runs now.
-                if phase == .thinking { standDown() } else if phase == .listening || phase == .sleeping { runWaiting() }
+            } else if out.actions.isEmpty && line.isIdle && voice.mode != .speaking {
+                // A queued question left him thinking; and what waited for the line runs now, or when the sheet closes.
+                if phase == .thinking || consentPrompt != nil { standDown() } else if phase == .listening || phase == .sleeping { runWaiting() }
             }
         }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
@@ -653,7 +680,7 @@ final class Assistant: ObservableObject {
     }
 
     private func process(_ text: String, image: ImageInput?, appPrompt: Bool = false) async -> AgentOutcome {
-        let acts = DoneActs()
+        let acts = DoneActs(), erasuresBefore = erasures
         working = acts
         let out = await DoneActs.$current.withValue(acts) { await reply(to: text, image: image, appPrompt: appPrompt) }
         if working === acts { working = nil }
@@ -663,7 +690,7 @@ final class Assistant: ObservableObject {
             if !Self.asksWhatWasDone(t) && !Self.meansStop(t, atWork: true) { stopped = nil }
             return out
         }
-        if !acts.isEmpty {
+        if !acts.isEmpty && erasures == erasuresBefore {
             // The next request has to know, or it would do the same again.
             let store = MemoryStore.shared
             addLog(settings.name, acts.said)
@@ -684,8 +711,10 @@ final class Assistant: ObservableObject {
         if !appPrompt, let quick = UndoStack.shared.mode({ Tutor.shared.heard(Self.nameless(text)) }) { return AgentOutcome(text: quick, actions: []) }
         if !appPrompt, let done = await Routines.shared.heard(text) { return done }
         do {
-            await MemoryStore.shared.compact { history in
-                (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
+            if !DeviceLock.isLocked {   // old chats are summed up at the next question asked unlocked
+                await MemoryStore.shared.compact { history in
+                    (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
+                }
             }
             let session = ToolSession()
             session.appPrompt = appPrompt
@@ -770,6 +799,7 @@ final class Assistant: ObservableObject {
             perform(a)
         } else {
             keep(a)
+            if line.isIdle && consentPrompt != nil { standDown() }   // it comes up once that sheet closes
         }
         return true
     }
@@ -845,7 +875,8 @@ final class Assistant: ObservableObject {
                 approveTitle: "Approve & open",
                 phase: .approving,
                 spokenYes: !ActionGate.needsOwner(a.origin),
-                spoken: "Shall I go ahead? \(what)."
+                spoken: "Shall I go ahead? \(what).",
+                endsTurn: true
             )
             if wasStopped() { return }
             guard approved else {
@@ -886,13 +917,15 @@ final class Assistant: ObservableObject {
     /// A missing UI, a backgrounded app, a second request, or cancellation fails closed.
     /// In a voice turn the question is also asked aloud. A spoken "no" always declines; a spoken "yes"
     /// approves only with `spokenYes`, which is for requests that need no Face ID.
+    /// `endsTurn`: the asker stands down itself afterwards, so nothing that waited may come up before that.
     func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading,
-                        spokenYes: Bool = false, spoken: String? = nil, choice: ConsentChoice? = nil) async -> Bool {
+                        spokenYes: Bool = false, spoken: String? = nil, choice: ConsentChoice? = nil, endsTurn: Bool = false) async -> Bool {
         guard canAsk, !pilotOpen else { return false }
 
         let requestID = UUID()
         let previousPhase = phase, t = turn
         sheetAsker = QuestionLine.asking
+        asking = true
         phase = promptPhase
         consentPrompt = ConsentPrompt(id: requestID, title: title, message: message, approveTitle: approveTitle, choice: choice)
 
@@ -920,8 +953,10 @@ final class Assistant: ObservableObject {
             consentRequestID = nil
             consentContinuation = nil
         }
-        // The question that was thinking may have been cut short under the sheet.
-        if phase == promptPhase { phase = previousPhase == .thinking && turn != t && line.isIdle ? (voice.isRunning && settings.alwaysListen ? .listening : .sleeping) : previousPhase }
+        asking = false
+        // The question that was thinking, or the answer being spoken, may have been cut short under the sheet.
+        if phase == promptPhase { phase = [.thinking, .speaking].contains(previousPhase) && turn != t && line.isIdle ? (voice.isRunning && settings.alwaysListen ? .listening : .sleeping) : previousPhase }
+        if endedUnderSheet && (!endsTurn || turn != t) { standDown() }
         return approved
     }
 
@@ -1150,7 +1185,8 @@ final class Assistant: ObservableObject {
             }
             catch is CancellationError { result = "Cancelled." }
             catch { result = (error as? JarvisError)?.message ?? error.localizedDescription }
-            if var action = draft, !Task.isCancelled, let self {
+            if Task.isCancelled { return }   // stopped or erased: cancelJob() has said so, and nothing has finished
+            if var action = draft, let self {
                 // A job is not the owner asking now: its action always gets the sheet and Face ID.
                 action.preapproved = false
                 action.origin = .outsideContent
