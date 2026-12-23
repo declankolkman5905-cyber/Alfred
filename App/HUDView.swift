@@ -11,6 +11,8 @@ struct RootView: View {
     var body: some View {
         FirstStartGate { TabView(selection: $tab) {
             HUDView().tabItem { Label("Alfred", systemImage: "waveform.circle") }.tag(0)
+            // The AR session starts only when the owner opens this tab.
+            TableButlerView().tabItem { Label("Table", systemImage: "viewfinder") }.tag(4)
             MemoryView().tabItem { Label("Memory", systemImage: "brain.head.profile") }.tag(1)
             ReportsView().tabItem { Label("Reports", systemImage: "doc.text.magnifyingglass") }.tag(2)
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }.tag(3)
