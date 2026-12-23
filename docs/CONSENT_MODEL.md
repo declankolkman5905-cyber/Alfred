@@ -38,7 +38,7 @@ Web search, news and reading a page, with either setting:
 
 - Your own words, or a page already listed by a search in the same request, never ask. Inside a custom agent, only listed pages count.
 - Other text, after private data was read, shows you all of it first.
-- So does text that repeats a detail of an earlier private exchange that went along with this request: a name, a number, or a word of four letters or more that is not an everyday one. What you say yourself in this request does not count, and neither do times and years.
+- So does text that repeats a detail of an earlier private exchange that went along with this request: a name, a number of four digits or more, or any word that is not an everyday one, however short (Ann, IVF). What you say yourself in this request does not count, and neither do times and years.
 - Reading a page at any other address asks when saved memories are in the conversation and outside text was read.
 - Anything else runs.
 

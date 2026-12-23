@@ -123,6 +123,44 @@ import XCTest
         XCTAssertNil(a.consentPrompt)
     }
 
+    /// One task's sheet comes up while another task's tool is at work, which ends first. Nobody would end "executing" again.
+    func testNoPhaseIsLeftBehindWhenTwoTasksOverlap() async {
+        for yes in [false, true] {
+            a.phase = .sleeping
+            a.beginAction()
+            Task { _ = await a.requestConsent(title: "Job?", message: "Test", phase: .approving); if yes { a.beginAction(); a.endAction(.executing) } }
+            await until("sheet") { a.consentPrompt != nil }
+            a.endAction(.sleeping)
+            a.resolveConsent(yes, requestID: a.consentPrompt?.id)
+            await pause()
+            XCTAssertEqual(a.phase, .sleeping, "\(yes)")
+        }
+        // The other way round: the second ends while the first is still at work.
+        a.beginAction()
+        a.beginAction()
+        a.endAction(.executing)
+        XCTAssertEqual(a.phase, .executing)
+        a.endAction(.sleeping)
+        XCTAssertEqual(a.phase, .sleeping)
+    }
+
+    /// A turn ended under the sheet, and he already speaks again when it closes: nothing opens over his voice.
+    func testALateEndDoesNotDisturbWhatHeSaysNext() async {
+        a.ask("one", speak: true)
+        await until("spoken") { said == ["Answer to one."] }
+        await sheet()
+        endSpeech()
+        await pause()
+        a.voice.speak("Good evening.")
+        a.pendingAction = draft
+        no()
+        await pause()
+        XCTAssertNotNil(a.pendingAction)
+        XCTAssertEqual(a.voice.mode, .speaking)
+        a.pendingAction = nil
+        endSpeech()
+    }
+
     func testTwoTasksAskOneAfterTheOther() async {
         a.phase = .executing   // a step of the task's own, such as a custom agent, must not keep it waiting
         let first = step()

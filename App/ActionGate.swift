@@ -295,6 +295,15 @@ extension ActionGate {
         perhaps thank welcome hello dear master madam https http html index
         """)).union(plainWords(TextTools.stop.joined(separator: " ")))
 
+    /// The same for words of two or three letters. "Ann", "IVF" and "hip" are not among them.
+    private static let everydayShort = Set("""
+        a am an and any app are as ask at ave big bit book box boy bus but buy by can co com cup cut day de del did do due eat eg eg el end est etc eu
+        far few fit for fri from fun get go got had has he her hey hi him his how hrs id ie if in inc is it its jan feb mar apr jun jul aug sep oct nov
+        dec job kg km kph la le let lot low ltd map me men met min mix mon mph mr mrs ms my net new no nor not now of off oh ok old on one or org our
+        out own pay pdf per pm pre put re run sat saw say sea see set she sir six so st sun ten the tie tip to too top tue tv two uk up us usa use utc
+        via vs war was way we web wed wet who why win won yes yet you
+        """.split { $0.isWhitespace }.map(String.init))
+
     /// Without accents, "'s" and dates; capitals stay.
     private static func plain(_ text: String) -> String {
         (text.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? text)
@@ -314,23 +323,29 @@ extension ActionGate {
         })
     }
 
-    private static func parts(_ text: String) -> Set<String> {
-        let words = plainWords(text)
-        return Set(words).union(zip(words, words.dropFirst()).map { "\($0) \($1)" }).union(longNumbers(text))
+    /// "85,000" and "85 000" as 85000.
+    private static func amounts(_ text: String) -> [String] {
+        RX.all("(?<!\\d)\\d{1,3}(?:[,. ]\\d{3})+(?!\\d)", plain(text)).map { $0[0].filter(\.isNumber) }
     }
 
-    /// Whole words of four letters or more that aren't everyday ones, numbers, and two capitals side by side: "Dr Lee"
-    /// is a name, however short. Times and years don't count.
+    private static func parts(_ text: String) -> Set<String> {
+        let words = plainWords(text)
+        return Set(words).union(zip(words, words.dropFirst()).map { "\($0) \($1)" }).union(longNumbers(text)).union(amounts(text))
+    }
+
+    /// Whole words that aren't everyday ones, numbers of four digits or more, and two capitals side by side: "May Low" is a
+    /// name. Times and years don't count.
     private static func details(_ text: String) -> Set<String> {
         let words = plainWords(text).filter {
-            $0.count > 3 && !everyday.contains($0) && $0.range(of: "^(?:\\d{1,2}[a-z]{1,2}|(?:19|20)\\d\\d)$", options: .regularExpression) == nil
+            !everyday.contains($0) && ($0.count > 3 || ($0.count > 1 && !everydayShort.contains($0)))
+                && $0.range(of: "^(?:\\d{1,3}|\\d{1,2}[a-z]{1,2}|(?:19|20)\\d\\d)$", options: .regularExpression) == nil
         }
         let names = RX.all("\\b(?=([A-Z][A-Za-z]*)\\.? ([A-Z][A-Za-z]*))", plain(text), options: []).compactMap { m -> String? in
             let pair = plainWords(m[1] + " " + m[2])
             guard pair.count == 2, !pair.allSatisfy(everyday.contains), !TextTools.stop.contains(pair[0]), pair.allSatisfy({ $0.count > 1 }) else { return nil }
             return pair.joined(separator: " ")
         }
-        return Set(words).union(names).union(longNumbers(text))
+        return Set(words).union(names).union(longNumbers(text)).union(amounts(text))
     }
 
     /// `said`: the owner's words in this request; what he names himself may go.

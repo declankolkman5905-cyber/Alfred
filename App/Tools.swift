@@ -360,7 +360,7 @@ enum Tools {
         if env.sawOutsideContent { env.session.acts.sawOthersWords = true }
         // No reply may be coming to move the phase on (a background job), so it must not stay at executing.
         if let before = env.phaseBeforeAction {
-            await MainActor.run { if Assistant.shared.phase == .executing { Assistant.shared.phase = before } }
+            await MainActor.run { Assistant.shared.endAction(before) }
         }
         if env.actions.count > queuedBefore {
             // Queued: the owner's phone opens it after the turn. Remember which tool it was.
@@ -386,7 +386,8 @@ enum Tools {
         env.askedWhileBusy = false
         env.failureCode = nil // the screen sheet is asked outside `run`: an earlier tool's code must not pass for this answer
         // A background task waits its turn, or what the owner is saying would land on its sheet.
-        while env.session.background, Assistant.shared.taskMustWait, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+        // Inactive: the owner's own Face ID, or Control Center, is in front for a moment.
+        while env.session.background, Assistant.shared.taskMustWait || UIApplication.shared.applicationState == .inactive, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
         guard !Task.isCancelled else { return false }
         // Main actor, so nothing gets in between this check and the prompt.
         guard !env.session.locked, Assistant.shared.canShowPrompt else {
@@ -438,19 +439,19 @@ enum Tools {
                 // Leaving the app ends the Face ID prompt; that is not a failed check.
                 env.failureCode = await Assistant.shared.leftScreen(since: trips) ? "needs_approval" : "not_confirmed"
                 // Nothing else would clear it, and returning to the app does nothing while it says approving.
-                await MainActor.run { if Assistant.shared.phase == .approving { Assistant.shared.phase = before } }
+                await MainActor.run { if Assistant.shared.phase == .approving { Assistant.shared.phase = Assistant.shared.settled(before) } }
                 return false
             }
         }
         // Stop may have been pressed during Face ID.
         guard !Task.isCancelled else {
             env.failureCode = "consent_denied"
-            await MainActor.run { if Assistant.shared.phase == .approving { Assistant.shared.phase = before } }
+            await MainActor.run { if Assistant.shared.phase == .approving { Assistant.shared.phase = Assistant.shared.settled(before) } }
             return false
         }
         if consumeBudget { env.sideEffectCount += 1 }
         env.phaseBeforeAction = before
-        await MainActor.run { Assistant.shared.phase = .executing }
+        await MainActor.run { Assistant.shared.beginAction() }
         return true
     }
 

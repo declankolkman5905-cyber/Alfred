@@ -95,6 +95,8 @@ final class Assistant: ObservableObject {
     private var asking = false
     /// A turn ended while a sheet was up: what standDown() does is still owed.
     private var endedUnderSheet = false
+    /// Tools at work now, a background task's too.
+    private var acting = 0
     private(set) var booted = false
     private var promptedOnce = false
     /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
@@ -193,10 +195,10 @@ final class Assistant: ObservableObject {
     }
 
     /// Waits until the owner has finished talking and no sheet is up; with `speechToo`, also for Alfred's last words and
-    /// for the action being opened. False if the question was ended meanwhile.
+    /// for the action being opened (not for a background task's tool, which may itself wait for the line). False if the question was ended meanwhile.
     private func quiet(speechToo: Bool = true) async -> Bool {
         while !Task.isCancelled, voice.mode == .command || consentPrompt != nil
-                || (speechToo && (voice.mode == .speaking || [.preparing, .approving, .executing].contains(phase))) {
+                || (speechToo && (voice.mode == .speaking || [.preparing, .approving].contains(phase) || (phase == .executing && acting == 0))) {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         return !Task.isCancelled
@@ -223,6 +225,25 @@ final class Assistant: ObservableObject {
     /// or on its way. Not while executing or approving: that may be the task itself.
     var taskMustWait: Bool {
         !line.isIdle || [.command, .speaking].contains(voice.mode) || asking || consentPrompt != nil || phase == .preparing || problemNoteOpen || otherSheetOpen
+    }
+
+    func beginAction() {
+        acting += 1
+        phase = .executing
+    }
+    /// `before`: the phase when it began.
+    func endAction(_ before: Phase) {
+        acting -= 1
+        if phase == .executing && acting == 0 { phase = settled(before) }
+    }
+
+    /// What the phase may go back to after a sheet or an action: never to work that has ended meanwhile, as nobody would
+    /// end it again.
+    func settled(_ p: Phase) -> Phase {
+        guard [.preparing, .approving, .executing].contains(p) else { return p }
+        if acting > 0 { return .executing }
+        if !line.isIdle { return .thinking }
+        return !pilotActive && voice.isRunning && (settings.alwaysListen || voice.mode == .command) ? .listening : .sleeping
     }
 
     /// Whatever waited for the camera, the photo picker or "Erase everything" to close can be shown now.
@@ -280,6 +301,7 @@ final class Assistant: ObservableObject {
         voiceAnswer = nil
         voice.hush()
         endQuestions("Stopped.")
+        endedUnderSheet = false
         promptedOnce = true
         let go = { [weak self] in
             guard let self = self, self.turn == t else { return }
@@ -544,6 +566,7 @@ final class Assistant: ObservableObject {
         turn += 1
         if voice.mode == .speaking && !pilotActive { voice.hush() }
         promptedOnce = false
+        endedUnderSheet = false   // this turn has an end of its own
         phase = .thinking
     }
 
@@ -958,8 +981,8 @@ final class Assistant: ObservableObject {
         }
         asking = false
         // The question that was thinking, or the answer being spoken, may have been cut short under the sheet.
-        if phase == promptPhase { phase = [.thinking, .speaking].contains(previousPhase) && turn != t && line.isIdle ? (voice.isRunning && settings.alwaysListen ? .listening : .sleeping) : previousPhase }
-        if endedUnderSheet && (!endsTurn || turn != t) { standDown() }
+        if phase == promptPhase { phase = [.thinking, .speaking].contains(previousPhase) && turn != t && line.isIdle ? (voice.isRunning && settings.alwaysListen ? .listening : .sleeping) : settled(previousPhase) }
+        if endedUnderSheet && (!endsTurn || turn != t) && voice.mode != .speaking { standDown() }
         return approved
     }
 

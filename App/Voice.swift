@@ -41,6 +41,17 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     private var current: AVSpeechUtterance?
     /// The automatic (butler) voice's id, looked up at the start and again when installed voices change; nil until then.
     private var butlerID: String?
+    struct WantedVoice: Equatable, Sendable { var ids: [String]; var language: String }
+    /// The voice used last, so only the first sentence after a change has to look it up.
+    private var found: (wanted: WantedVoice, voice: AVSpeechSynthesisVoice?)?
+    /// The utterance given to iOS; one still waiting for its voice is not silent by mistake.
+    private var handedOver: AVSpeechUtterance?
+    private static let lookups = DispatchQueue(label: "alfred.voices", qos: .userInitiated)
+    /// Swapped for a stand-in in tests.
+    static var findVoice: (WantedVoice) -> AVSpeechSynthesisVoice? = realVoice
+    static let realVoice: (WantedVoice) -> AVSpeechSynthesisVoice? = { w in
+        w.ids.lazy.compactMap { AVSpeechSynthesisVoice(identifier: $0) }.first ?? AVSpeechSynthesisVoice(language: w.language)
+    }
     /// For tests: speaks in place of the iPhone's voice.
     var speaker: ((AVSpeechUtterance) -> Void)?
     /// How long a text may take at most, in the slowest voice and with a cloud voice to fetch first.
@@ -370,6 +381,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         stopTask()
         if !isRunning { try? configureSession() }
         stopCloud()
+        current = nil   // an earlier line whose end was never reported must not count against this one
         mode = .speaking
         speakDone = done
         watchSpeech(longest(text))
@@ -396,7 +408,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             while let self, self.mode == .speaking {
                 try? await Task.sleep(nanoseconds: UInt64(min(1, max(0.05, limit)) * 1_000_000_000))
                 guard !Task.isCancelled, self.mode == .speaking else { return }
-                silent = self.speaker == nil && self.current != nil && !self.synth.isSpeaking ? silent + 1 : 0
+                silent = self.speaker == nil && self.current != nil && self.current === self.handedOver && !self.synth.isSpeaking ? silent + 1 : 0
                 guard silent >= 3 || Date() >= end else { continue }
                 self.current = nil
                 self.synth.stopSpeaking(at: .immediate)
@@ -409,25 +421,40 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     private func speakSystem(_ text: String) {
         let u = AVSpeechUtterance(string: text)
-        let s = Settings.shared
-        if s.voiceEngine == "personal", !s.personalVoiceID.isEmpty, let v = AVSpeechSynthesisVoice(identifier: s.personalVoiceID) {
-            u.voice = v
-        } else if !s.voiceID.isEmpty, let v = AVSpeechSynthesisVoice(identifier: s.voiceID) {
-            u.voice = v
-        } else {
-            u.voice = automaticVoice(language: s.language)
-        }
-        u.rate = Float(s.speechRate)
+        u.rate = Float(Settings.shared.speechRate)
         u.pitchMultiplier = 0.95
         current = u
-        if let speaker { speaker(u) } else { synth.speak(u) }
+        if let speaker { speaker(u); return }
+        let say: (AVSpeechSynthesisVoice?) -> Void = { [weak self] voice in
+            guard let self, u === self.current, u !== self.handedOver, self.mode == .speaking else { return }
+            self.handedOver = u
+            u.voice = voice
+            self.synth.speak(u)
+        }
+        withVoice(say)
+        // Rather in the iPhone's usual voice than not at all.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { say(nil) }
     }
 
-    /// No voice picked: for English the best British male voice installed, else the en-GB voice of today.
-    private func automaticVoice(language: String) -> AVSpeechSynthesisVoice? {
-        guard language.hasPrefix("en") else { return AVSpeechSynthesisVoice(language: language) }
-        if let id = butlerID, let v = AVSpeechSynthesisVoice(identifier: id) { return v }
-        return AVSpeechSynthesisVoice(language: "en-GB")
+    /// The voices to try in this order, and the language if none of them is installed. No voice picked: for English the
+    /// best British male voice installed, else the en-GB voice of today.
+    private var wantedVoice: WantedVoice {
+        let s = Settings.shared, english = s.language.hasPrefix("en")
+        let ids = [s.voiceEngine == "personal" ? s.personalVoiceID : "", s.voiceID, english ? butlerID ?? "" : ""]
+        return WantedVoice(ids: ids.filter { !$0.isEmpty }, language: english ? "en-GB" : s.language)
+    }
+
+    /// iOS makes the caller wait while it looks a voice up, seconds at times, so the main thread never asks.
+    private func withVoice(_ use: @escaping (AVSpeechSynthesisVoice?) -> Void) {
+        let wanted = wantedVoice, find = Self.findVoice
+        if let found, found.wanted == wanted { use(found.voice); return }
+        Self.lookups.async {
+            nonisolated(unsafe) let voice = find(wanted)
+            DispatchQueue.main.async { [weak self] in
+                if voice != nil { self?.found = (wanted, voice) }
+                use(voice)
+            }
+        }
     }
 
     /// Where the audio of a fixed line is kept: one file per (engine, voice, text).
@@ -443,7 +470,11 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     private func findButler() {
-        Self.loadVoices { [weak self] in self?.butlerID = VoiceCatalog.britishButler($0)?.id }
+        Self.loadVoices { [weak self] in
+            self?.butlerID = VoiceCatalog.britishButler($0)?.id
+            self?.found = nil   // a better or a deleted voice
+            self?.withVoice { _ in }   // ready before he first speaks
+        }
     }
 
     /// Fetches the reply's audio from the chosen company, then plays it. Any failure
@@ -604,10 +635,16 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     static var listVoices: () -> [VoiceInfo] = realVoices
     static let realVoices: () -> [VoiceInfo] = { AVSpeechSynthesisVoice.speechVoices().map(info) }
 
+    static func isInstalled(_ id: String) async -> Bool {
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            lookups.async { done.resume(returning: AVSpeechSynthesisVoice(identifier: id) != nil) }
+        }
+    }
+
     /// iOS can need seconds for the list, so it is never asked on the main thread; `done` runs there.
     static func loadVoices(_ done: @escaping ([VoiceInfo]) -> Void) {
         let list = listVoices
-        DispatchQueue.global(qos: .userInitiated).async {
+        lookups.async {
             let voices = list()
             DispatchQueue.main.async { done(voices) }
         }

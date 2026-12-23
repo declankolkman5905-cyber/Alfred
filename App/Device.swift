@@ -254,6 +254,7 @@ enum Notify {
         queue.async { remove(id, shownToo) }
     }
     private static func add(_ request: UNNotificationRequest) async {
+        nonisolated(unsafe) let request = request   // only handed on
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async { UNUserNotificationCenter.current().add(request, withCompletionHandler: { _ in done.resume() }) }
         }

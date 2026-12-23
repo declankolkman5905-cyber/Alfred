@@ -384,7 +384,7 @@ enum SelfCheck {
         } else {
             let id = s.voiceEngine == "personal" ? s.personalVoiceID : s.voiceID
             if id.isEmpty { f.voice = .automatic }
-            else { f.voice = AVSpeechSynthesisVoice(identifier: id) == nil ? .missing : .chosen }
+            else { f.voice = await VoiceEngine.isInstalled(id) ? .chosen : .missing }
         }
 
         f.screen = SharedScreen.state

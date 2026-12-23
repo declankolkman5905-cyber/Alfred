@@ -52,6 +52,17 @@ import XCTest
         }
     }
 
+    func testShortNamesHealthWordsAndAmountsAreDetailsToo() {
+        for (earlier, sent) in [("IVF consult, Tuesday 3 pm", "IVF success rate"), ("ivf consult", "what is ivf"), ("Lunch with Ann", "gift for Ann"),
+                                ("- 9:00: Bob, hip check", "hip surgery recovery"), ("The offer is 85,000 a year", "is 85000 a good salary"),
+                                ("The offer is 85000", "tax on 85 000")] {
+            XCTAssertTrue(ActionGate.repeatsDetail(sent, of: earlier, said: "what are the odds"), sent)
+        }
+        for sent in ["the best tv to buy for 300", "how far is it by bus", "is it wet out now", "top 10 tips", "mr bean", "5 km run"] {
+            XCTAssertFalse(ActionGate.repeatsDetail(sent, of: "Mr and Mrs are out. Buy a TV by bus, it is 5 km, 300 now, top 10. Run!", said: ""), sent)
+        }
+    }
+
     func testAnOrdinaryQuestionAfterwardsIsNotADetail() {
         for sent in ["weather Paris", "best restaurants open Friday 3 PM", "latest news 25 December 2026", "news 2026-12-25", "", "hotel at 10am"] {
             XCTAssertFalse(ActionGate.repeatsDetail(sent, of: biopsy + " Team meeting at 10am on 2026-12-25.", said: "look it up"), sent)

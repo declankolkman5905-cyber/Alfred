@@ -79,6 +79,26 @@ final class GapTests: XCTestCase {
         XCTAssertEqual(got?.map(\.id), ["gap"])
     }
 
+    /// Looking one voice up can take iOS as long. He still speaks, in the usual voice if need be.
+    @MainActor func testASlowVoiceHoldsNothingUp() async {
+        let voice = VoiceEngine(), s = Settings.shared, was = (s.voiceEngine, s.voiceID)
+        defer { VoiceEngine.findVoice = VoiceEngine.realVoice; (s.voiceEngine, s.voiceID) = was; voice.hush() }
+        (s.voiceEngine, s.voiceID) = ("system", "gap-voice")
+        var askedOnMain: Bool?
+        VoiceEngine.findVoice = { w in
+            guard w.ids.first == "gap-voice" else { return nil }
+            let main = Thread.isMainThread
+            DispatchQueue.main.async { askedOnMain = main }
+            if !main { Thread.sleep(forTimeInterval: 1) }
+            return nil
+        }
+        let from = Date()
+        voice.speak("Good evening.")
+        XCTAssertLessThan(Date().timeIntervalSince(from), 0.9)
+        for _ in 0..<500 where askedOnMain == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(askedOnMain, false)
+    }
+
     /// iOS can take its time over a cancel, and the screen must not stand still for it.
     @MainActor func testANotificationIsNeverCancelledOnTheMainThread() async {
         defer { Notify.remove = Notify.realRemove }
