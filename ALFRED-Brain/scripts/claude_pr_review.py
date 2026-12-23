@@ -44,7 +44,7 @@ SECRET_PATTERNS = (
     ),
     # Redact even short values when the key name identifies a credential.
     re.compile(
-        r"""(?i)(\b[A-Z0-9_]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY)[A-Z0-9_]*\b["']?\s*[:=]\s*["']?)(?=\S)([^\s"',;]+)(["']?)"""
+        r"""(?i)(\b[A-Z0-9_]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY)[A-Z0-9_]*\b["']?[ \t]*[:=][ \t]*["']?)([^\s"',;]+)(["']?)"""
     ),
     # PR diffs may include developer/customer email addresses; do not send them to the model.
     re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
