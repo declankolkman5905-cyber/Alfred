@@ -4,93 +4,154 @@ import XCTest
 final class FocusShieldTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
-    func testCommandsSupportManualAndTimedShield() {
+    func testCommandsSupportWakeWordsDefaultTimedStatusAndStandDown() {
         XCTAssertEqual(FocusShieldCommand.parse("lock down the lab"), .engage(minutes: nil))
-        XCTAssertEqual(FocusShieldCommand.parse("lock down lab for 25 minutes"), .engage(minutes: 25))
-        XCTAssertEqual(FocusShieldCommand.parse("lock down the lab for 2 hours"), .engage(minutes: 120))
+        XCTAssertEqual(FocusShieldCommand.parse("Alfred, lock down the lab"), .engage(minutes: nil))
+        XCTAssertEqual(FocusShieldCommand.parse("Hey Jarvis, focus shield for 45 minutes"), .engage(minutes: 45))
+        XCTAssertEqual(FocusShieldCommand.parse("protocol zero for 2 hours"), .engage(minutes: 120))
+        XCTAssertEqual(FocusShieldCommand.parse("do not disturb me for 30 minutes"), .engage(minutes: 30))
+        XCTAssertEqual(FocusShieldCommand.parse("shield status"), .status)
+        XCTAssertEqual(FocusShieldCommand.parse("how long left"), .status)
         XCTAssertEqual(FocusShieldCommand.parse("stand down"), .standDown)
-        XCTAssertEqual(FocusShieldCommand.parse("stand down focus shield"), .standDown)
+        XCTAssertEqual(FocusShieldCommand.parse("drop the shield"), .standDown)
     }
 
-    func testCommandsRejectOutOfRangeOrUnrelatedPhrases() {
-        XCTAssertNil(FocusShieldCommand.parse("lock down the lab for 0 minutes"))
-        XCTAssertNil(FocusShieldCommand.parse("lock down the lab for 5 hours"))
+    func testCommandsRejectBadDurationsAndUnrelatedPhrases() {
+        for phrase in [
+            "lock down the lab for 0 minutes",
+            "lock down the lab for 241 minutes",
+            "focus shield for 5 hours",
+            "protocol zero for forever"
+        ] {
+            XCTAssertEqual(FocusShieldCommand.parse(phrase), .badDuration, phrase)
+        }
         XCTAssertNil(FocusShieldCommand.parse("lock down the kitchen"))
+        XCTAssertNil(FocusShieldCommand.parse("how is the weather"))
         XCTAssertNil(FocusShieldCommand.parse("please stand down"))
     }
 
-    func testNormalLinesAreQueuedButUrgentLinesPassThrough() {
-        var state = FocusShieldState()
-        state.activate(now: start, durationMinutes: nil)
-
-        XCTAssertTrue(state.enqueue("Your next appointment is in an hour.", priority: .normal, now: start))
-        XCTAssertFalse(state.enqueue("Your meeting starts in five minutes.", priority: .urgent, now: start))
-        XCTAssertFalse(state.enqueue("You asked me to read your calendar.", priority: .interactive, now: start))
-        XCTAssertEqual(state.queuedLines, ["Your next appointment is in an hour."])
+    func testNotePayloadKeepsPunctuationAndCase() {
+        XCTAssertEqual(
+            FocusShieldCommand.parse("Alfred, note this for later: Call Dr. Smith at 7:30!"),
+            .note("Call Dr. Smith at 7:30!")
+        )
     }
 
-    func testManualStandDownProducesDigestAndClearsState() {
+    func testDefaultDurationAndActiveRestartPreserveDeadlineAndQueue() {
         var state = FocusShieldState()
-        state.activate(now: start, durationMinutes: nil)
-        _ = state.enqueue("The laundry timer has finished.", priority: .normal, now: start)
-        _ = state.enqueue("Your parcel was delivered.", priority: .normal, now: start)
+        XCTAssertEqual(state.activate(now: start), .started)
+        XCTAssertEqual(state.deadline, start.addingTimeInterval(25 * 60))
+        XCTAssertEqual(state.remainingMinutes(now: start), 25)
 
-        let digest = state.standDown(now: start.addingTimeInterval(30))
+        XCTAssertEqual(state.enqueueNote("Take the charger.", now: start), .queued)
+        let deadline = state.deadline
+        XCTAssertEqual(
+            state.activate(now: start.addingTimeInterval(60), durationMinutes: 45),
+            .alreadyActive(remainingMinutes: 24)
+        )
+        XCTAssertEqual(state.deadline, deadline)
+        XCTAssertEqual(state.queuedItems.map(\.text), ["Take the charger."])
+    }
+
+    func testChatterAndNotesAreQueuedSeparately() {
+        var state = FocusShieldState()
+        XCTAssertEqual(state.enqueueNote("Private errand.", now: start), .inactive)
+
+        _ = state.activate(now: start)
+        XCTAssertEqual(state.enqueueChatter("The kettle is ready.", now: start), .queued)
+        XCTAssertEqual(state.enqueueNote("Call the dentist at 9.", now: start), .queued)
+        XCTAssertEqual(state.queuedItems.map(\.kind), [.chatter, .note])
+        XCTAssertEqual(state.queuedItems.map(\.text), ["The kettle is ready.", "Call the dentist at 9."])
+    }
+
+    func testManualStandDownReturnsDigestOnceAndClearsQueue() {
+        var state = FocusShieldState()
+        _ = state.activate(now: start)
+        _ = state.enqueueNote("Call the dentist.", now: start)
+        _ = state.enqueueChatter("The timer has finished.", now: start)
+
+        let digest = state.standDown(now: start.addingTimeInterval(10), isLocked: false)
         XCTAssertEqual(
             digest,
-            "Focus Shield is down, master. I held 2 non-urgent updates. 1: The laundry timer has finished; 2: Your parcel was delivered."
+            "Shield down, master. While you were away: 1 note and 1 update. Note: Call the dentist; Update: The timer has finished."
         )
-        XCTAssertFalse(state.isActive(now: start.addingTimeInterval(31)))
-        XCTAssertNil(state.standDown(now: start))
+        XCTAssertTrue(state.queuedItems.isEmpty)
+        XCTAssertNil(state.standDown(now: start, isLocked: false))
     }
 
-    func testTimedShieldExpiresAtItsDeadline() {
+    func testLockedStandDownRedactsAndKeepsDigestUntilUnlock() {
         var state = FocusShieldState()
-        state.activate(now: start, durationMinutes: 2)
-        _ = state.enqueue("A routine update.", priority: .normal, now: start)
+        _ = state.activate(now: start)
+        _ = state.enqueueNote("Passport is in the blue drawer.", now: start)
+        _ = state.enqueueChatter("The washing is finished.", now: start)
+
+        let redacted = state.standDown(now: start, isLocked: true)
+        XCTAssertEqual(redacted, "Shield down, master. 2 private items held. Unlock and I shall read them.")
+        XCTAssertTrue(state.pendingUnlockDigest)
+        XCTAssertFalse(redacted?.contains("blue drawer") ?? true)
+
+        XCTAssertNil(state.releasePendingDigest(isLocked: true))
+        let full = state.releasePendingDigest(isLocked: false)
+        XCTAssertEqual(
+            full,
+            "Shield down, master. While you were away: 1 note and 1 update. Note: Passport is in the blue drawer; Update: The washing is finished."
+        )
+        XCTAssertTrue(state.queuedItems.isEmpty)
+        XCTAssertFalse(state.pendingUnlockDigest)
+    }
+
+    func testTimedShieldExpiresAtDeadlineAndOnlyOnce() {
+        var state = FocusShieldState()
+        _ = state.activate(now: start, durationMinutes: 2)
+        _ = state.enqueueChatter("A routine update.", now: start)
 
         XCTAssertTrue(state.isActive(now: start.addingTimeInterval(119)))
+        XCTAssertNil(state.expire(now: start.addingTimeInterval(119), isLocked: false))
         XCTAssertEqual(
-            state.expire(now: start.addingTimeInterval(120)),
-            "Focus Shield is down, master. I held 1 non-urgent update. 1: A routine update."
+            state.expire(now: start.addingTimeInterval(120), isLocked: false),
+            "Shield down, master. While you were away: 1 update. Update: A routine update."
         )
         XCTAssertFalse(state.isActive(now: start.addingTimeInterval(121)))
+        XCTAssertNil(state.expire(now: start.addingTimeInterval(180), isLocked: false))
     }
 
-    func testReactivatingShieldKeepsQueuedLinesAndReplacesDeadline() {
+    func testQueueCapDropsOldestChatterBeforeNotes() {
         var state = FocusShieldState()
-        state.activate(now: start, durationMinutes: 2)
-        _ = state.enqueue("Held line.", priority: .normal, now: start)
-        state.activate(now: start.addingTimeInterval(30), durationMinutes: 5)
-
-        XCTAssertEqual(state.queuedLines, ["Held line."])
-        XCTAssertEqual(state.deadline, start.addingTimeInterval(330))
-    }
-
-    func testQueueIsBoundedAndDigestReportsOmittedLines() {
-        var state = FocusShieldState()
-        state.activate(now: start, durationMinutes: nil)
-        for index in 0..<FocusShieldState.maximumQueuedLines + 2 {
-            XCTAssertTrue(state.enqueue("Update \(index)", priority: .normal, now: start))
+        _ = state.activate(now: start)
+        for index in 0..<49 {
+            XCTAssertEqual(state.enqueueNote("Note \\(index)", now: start), .queued)
         }
+        XCTAssertEqual(state.enqueueChatter("Old chatter", now: start), .queued)
+        XCTAssertEqual(state.queuedItems.count, 50)
 
-        let digest = state.standDown(now: start) ?? ""
-        XCTAssertTrue(digest.contains("26 non-urgent updates"))
-        XCTAssertTrue(digest.contains("23 more, master."))
-        XCTAssertFalse(digest.contains("Update 0"))
+        XCTAssertEqual(state.enqueueNote("Final note", now: start), .queued)
+        XCTAssertEqual(state.queuedItems.count, 50)
+        XCTAssertEqual(state.droppedChatter, 1)
+        XCTAssertFalse(state.queuedItems.contains { $0.text == "Old chatter" })
+        XCTAssertTrue(state.queuedItems.contains { $0.text == "Note 0" })
+        XCTAssertEqual(state.enqueueNote("One note too many", now: start), .full)
     }
 
-    @MainActor
-    func testControllerCallsBackWhenDeadlineHasPassedOnForegroundReturn() {
-        let controller = FocusShieldController()
-        var received: String?
-        controller.onAutomaticStandDown = { received = $0 }
-        controller.activate(minutes: 1, now: start)
-        _ = controller.hold("A held item.", now: start)
+    func testFullAllChatterQueueDropsNewChatterInsteadOfLeakingIt() {
+        var state = FocusShieldState()
+        _ = state.activate(now: start)
+        for index in 0..<FocusShieldState.maximumQueuedItems {
+            XCTAssertEqual(state.enqueueChatter("Update \\(index)", now: start), .queued)
+        }
+        XCTAssertEqual(state.enqueueChatter("This is dropped, not spoken.", now: start), .queued)
+        XCTAssertEqual(state.queuedItems.count, 50)
+        XCTAssertEqual(state.droppedChatter, 1)
+        XCTAssertFalse(state.queuedItems.contains { $0.text == "This is dropped, not spoken." })
+    }
 
-        controller.appBecameActive(now: start.addingTimeInterval(60))
+    func testDigestReportsDroppedChatterWithoutExposingIt() {
+        var state = FocusShieldState()
+        _ = state.activate(now: start)
+        for index in 0..<50 { _ = state.enqueueChatter("Update \\(index)", now: start) }
+        _ = state.enqueueChatter("Not retained.", now: start)
 
-        XCTAssertEqual(received, "Focus Shield is down, master. I held 1 non-urgent update. 1: A held item.")
-        XCTAssertFalse(controller.isActive)
+        let digest = state.standDown(now: start, isLocked: false) ?? ""
+        XCTAssertTrue(digest.contains("1 older updates dropped to protect your notes"))
+        XCTAssertFalse(digest.contains("Not retained"))
     }
 }
