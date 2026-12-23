@@ -8,6 +8,8 @@ enum OfflineIntent: Equatable {
     case agenda(tomorrow: Bool)
     case reminders(all: Bool)
     case cancelTimer(label: String?, all: Bool)
+    case alarms(tomorrow: Bool)
+    case cancelAlarm(label: String?, time: String?, all: Bool)
     case timeLeft, battery, memories, repeatLast, coin, listKept
     case dice(count: Int, sides: Int)
     /// Worked out here: nothing of the owner's is read and nothing changes.
@@ -69,6 +71,22 @@ enum OfflineParser {
     /// A day on its own, as the reply to "When?".
     static func isDay(_ words: String) -> Bool {
         matches("(?:\(day)|next week)(?: (?:morning|afternoon|evening|night))?", lead(words, [])) != nil
+    }
+
+    /// The minutes after midnight that a time can mean: "7" is 7:00 or 19:00. nil unless the whole phrase is a time of day.
+    static func clockTimes(_ phrase: String) -> Set<Int>? {
+        let t = lead(phrase, []).lowercased()
+        if let m = matches("\\d{4}-\\d\\d-\\d\\d[t ](\\d\\d):(\\d\\d)(?::\\d\\d)?", t), let h = Int(m[1]), let min = Int(m[2]), h < 24, min < 60 { return [h * 60 + min] }
+        // A day would be dropped unseen, and another day's could go.
+        if matches(".*\\b\(day)\\b.*", t) != nil { return nil }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        // Just before midnight and just before noon: the next such time from each gives both readings.
+        let times = [-1.0, 43_199].compactMap { from -> Int? in
+            let p = Parse(now: Date(timeIntervalSince1970: 864_000 + from), calendar: utc)
+            return p.when("at " + RX.replace("^at ", t, with: "")).map { utc.component(.hour, from: $0) * 60 + utc.component(.minute, from: $0) }
+        }
+        return times.isEmpty ? nil : Set(times)
     }
 
     // MARK: numbers
@@ -168,6 +186,24 @@ private struct Parse {
 
     // MARK: alarms and reminders
     private func alarm(_ t: String) -> OfflineIntent? {
+        if let m = match("(?:(?:which|what) alarms?(?: (?:are|is))?(?: set| on| do i have(?: set)?| have i (?:got|set))?|do i have (?:an |any )?alarms?(?: set)?|(?:is|are) (?:there )?(?:an |any |my )?alarms? set"
+                         + "|when (?:does my (?:next )?alarm go off|is my (?:next )?alarm(?: set for)?|will my alarm go off)|what time (?:is my (?:next )?alarm(?: set(?: for)?)?|does my alarm go off)"
+                         + "|(?:list|read|tell|show)(?: me)? my alarms)(?: (?:for )?(tomorrow))?", t) {
+            return .alarms(tomorrow: !m[1].isEmpty)
+        }
+        if let m = match("(?:cancel|stop|delete|remove|clear|end|turn off|switch off) (?:(all|every)(?: of)? )?(?:(?:the|my) )?(?:(.+?) )?alarms?(?: (at|for|called|named) (?:the )?(.+))?", t) {
+            var name = m[2].lowercased(), time: String?
+            let all = !m[1].isEmpty || name == "all"
+            if name == "all" { name = "" }
+            if OfflineParser.clockTimes(name) != nil { (time, name) = (name, "") }
+            let after = m[4].lowercased()
+            if !after.isEmpty {
+                if time == nil && OfflineParser.clockTimes(after) != nil { time = after }
+                else if name.isEmpty && m[3].lowercased() != "at" { name = after }
+                else { return nil }
+            }
+            return .cancelAlarm(label: name.isEmpty ? nil : name, time: time, all: all)
+        }
         if match("(?:set|make)(?: me)?(?: an?)? alarm|wake me(?: up)?", t) != nil {
             return .ask("For what time, master?", stem: "set an alarm for")
         }
@@ -243,7 +279,7 @@ private struct Parse {
 
     /// A moment still to come, or nil unless the whole phrase names one. With morning or afternoon unsaid,
     /// it is the next such hour; on a later day, the first.
-    private func when(_ phrase: String) -> Date? {
+    func when(_ phrase: String) -> Date? {
         var t = OfflineParser.digits(phrase)
         t = RX.replace("\\b([ap])\\.m\\b\\.?", t, with: "$1m")
         if let m = match("in (.+?)(?:'? time)?", t) { return OfflineParser.seconds(m[1]).map { now.addingTimeInterval(Double($0)) } }

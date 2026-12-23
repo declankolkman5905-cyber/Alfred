@@ -9,7 +9,7 @@ Alfred is a butler you talk to on your own iPhone (iOS 17 or newer). You speak o
 ## What he does
 
 - Listens for "Alfred" (also "Jarvis" or "Ultron") unless you switch always-listening off, or use the Talk button, Siri or the "Ask Alfred" widget. On iOS 18 and later there is also a "Talk to Alfred" button for the Lock Screen, Control Center and the Action button.
-- Timers, alarms, reminders, calendar, weather, news, web search, research reports, directions, music, apps, your Shortcuts, photos you show him and, if you share it, your screen.
+- Timers and alarms (say which are set, or cancel them; he asks first), reminders, calendar, weather, news, web search, research reports, directions, music, apps, your Shortcuts, photos you show him and, if you share it, your screen.
 - Messages, emails and calls are prepared for you; you tap Send or confirm.
 - **First start:** a short guide through the key and permissions.
 - **Self-check** and **problem note** (Settings): what works and what needs you. The note is only sent if you send it.

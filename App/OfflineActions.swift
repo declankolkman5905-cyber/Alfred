@@ -140,6 +140,8 @@ import SwiftUI
             let all = KeptQuestions.shared.items
             return say(all.isEmpty ? "I'm keeping no questions, master." : "I kept these, master: " + all.map(\.text).joined(separator: "; ") + ".")
         case .timeLeft: return say(OfflineTimers.left(names: !DeviceLock.isLocked))
+        case .alarms(let tomorrow): return say(OfflineTimers.set(names: !DeviceLock.isLocked, tomorrow: tomorrow))
+        case .cancelAlarm(let label, let time, let all): return say(await cancelTimer(label, all, alarm: true, time: time))
         case .cancelTimer(let label, let all): return say(await cancelTimer(label, all))
         case .memories: return say(await memories(env(words)))
         case .battery:
@@ -269,27 +271,28 @@ import SwiftUI
         return await finish(env, line)
     }
 
-    /// Cancelling deletes something of the owner's, so it always asks, whatever the setting.
-    private func cancelTimer(_ label: String?, _ all: Bool) async -> String {
+    /// Cancelling deletes something of the owner's, so it always asks, whatever the setting. For timers and alarms alike.
+    private func cancelTimer(_ label: String?, _ all: Bool, alarm: Bool = false, time: String? = nil) async -> String {
         if DeviceLock.isLocked { return DeviceLock.line }
-        let running = OfflineTimers.running()
-        if running.isEmpty { return "I have no timer of mine running, master. A Clock timer is cancelled in Clock." }
-        let chosen = label.map { l in running.filter { $0.label.lowercased() == l } } ?? running
-        if chosen.isEmpty { return "I have no timer by that name, master." }
-        if chosen.count > 1 && !all { return "You have \(chosen.count) timers like that, master. Say “cancel all timers”, or name one." }
+        let chosen: [OfflineTimers.Running]
+        switch OfflineTimers.choose(alarm: alarm, label: label, time: time, all: all) {
+        case .these(let these): chosen = these
+        case .none(let line), .several(let line): return line
+        }
         guard Assistant.shared.canShowPrompt else { return "I need you to open Alfred to approve that, master." }
-        let list = chosen.map { "\($0.label), ending \($0.end.formatted(date: .omitted, time: .shortened))" }.joined(separator: "\n")
+        let noun = alarm ? "alarm" : "timer"
+        let list = chosen.map { OfflineTimers.line($0) }.joined(separator: "\n")
         let trips = Assistant.shared.backgroundCount
-        let yes = await Assistant.shared.requestConsent(title: chosen.count == 1 ? "Cancel this timer?" : "Cancel these timers?",
-                                                        message: list, approveTitle: "Cancel timer", phase: .approving, spokenYes: true)
+        let yes = await Assistant.shared.requestConsent(title: chosen.count == 1 ? "Cancel this \(noun)?" : "Cancel these \(noun)s?",
+                                                        message: list, approveTitle: "Cancel \(noun)", phase: .approving, spokenYes: true)
         var left = false
         if !yes { left = await Assistant.shared.leftScreen(since: trips) }   // leaving Alfred is not a no
         ActionLogStore.shared.record(tool: "cancel_timer", outcome: yes ? .done : left ? .waited : .declined,
                                      code: yes ? "ok" : left ? "needs_approval" : "consent_denied")
-        guard yes else { return left ? "I need you to open Alfred to approve that, master." : "The timer stays, master. You didn't approve it." }
+        guard yes else { return left ? "I need you to open Alfred to approve that, master." : "The \(noun) stays, master. You didn't approve it." }
         for timer in chosen { await OfflineTimers.cancel(timer) }
         UndoStack.shared.keep(.stopped(chosen))
-        return chosen.count == 1 ? "Timer cancelled, master." : "Timers cancelled, master."
+        return "\(noun.capitalized)\(chosen.count == 1 ? "" : "s") cancelled, master."
     }
 
     // MARK: kept questions
@@ -311,31 +314,96 @@ extension MemoryStore {
     }
 }
 
-/// The timers set_timer started as notifications, so they can be told and cancelled.
+/// The timers set_timer and the alarms set_alarm started as notifications, so they can be told and cancelled.
 enum OfflineTimers {
-    struct Running: Codable, Equatable { var id: String; var label: String; var end: Date }
+    /// `alarm` is missing in what an older version saved: those are timers. `end` is when it rings.
+    struct Running: Codable, Equatable {
+        var id: String; var label: String; var end: Date; var alarm: Bool?
+        var isAlarm: Bool { alarm == true }
+    }
     private static let key = "runningTimers"
 
-    static func running(now: Date = Date()) -> [Running] {
+    private static func both(_ now: Date = Date()) -> [Running] {
         let data = UserDefaults.standard.data(forKey: key) ?? Data()
         return ((try? JSONDecoder().decode([Running].self, from: data)) ?? []).filter { $0.end > now }
     }
+    /// Timers only.
+    static func running(now: Date = Date()) -> [Running] { both(now).filter { !$0.isAlarm } }
+    /// Soonest first.
+    static func alarms(now: Date = Date()) -> [Running] { both(now).filter(\.isAlarm).sorted { $0.end < $1.end } }
     private static func save(_ all: [Running]) { UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: key) }
 
-    /// A label is the owner's words: it goes once the timer has run out.
-    static func prune() { if UserDefaults.standard.data(forKey: key) != nil { save(running()) } }
+    /// A label is the owner's words: it goes once the time has passed.
+    static func prune() { if UserDefaults.standard.data(forKey: key) != nil { save(both()) } }
     static func forgetAll() { UserDefaults.standard.removeObject(forKey: key) }
 
     /// Returns the id to give the notification.
-    static func add(label: String, end: Date, id: String = "timer-" + UUID().uuidString) -> String {
-        save(running() + [Running(id: id, label: label, end: end)])
+    static func add(label: String, end: Date, id: String = "timer-" + UUID().uuidString, alarm: Bool = false) -> String {
+        save(both() + [Running(id: id, label: label, end: end, alarm: alarm ? true : nil)])
         return id
     }
 
     static func cancel(_ timer: Running) async {
         Notify.cancel(timer.id)
-        save(running().filter { $0.id != timer.id })
-        await LiveTimer.end(at: timer.end)
+        save(both().filter { $0.id != timer.id })
+        if !timer.isAlarm { await LiveTimer.end(at: timer.end) }
+    }
+
+    /// "7:00 AM", with the day when it isn't today.
+    static func clock(_ date: Date) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened), calendar = Calendar.current
+        if calendar.isDateInToday(date) { return time }
+        if calendar.isDateInTomorrow(date) { return time + " tomorrow" }
+        return time + " on " + date.formatted(.dateTime.weekday(.wide).month(.wide).day())
+    }
+
+    /// What an alarm's notification says, set the first time or again.
+    static func notice(_ label: String, at date: Date) -> (title: String, body: String) {
+        ("⏰ \(label)", "It's \(date.formatted(date: .omitted, time: .shortened)).")
+    }
+
+    /// One line of a sheet or a list.
+    static func line(_ t: Running) -> String {
+        t.isAlarm ? "\(t.label), at \(clock(t.end))" : "\(t.label), ending \(t.end.formatted(date: .omitted, time: .shortened))"
+    }
+
+    /// The alarms, as Alfred says them. `names` as in `left`.
+    static func set(names: Bool = true, tomorrow: Bool = false) -> String {
+        let every = alarms()
+        let told = tomorrow ? every.filter { Calendar.current.isDateInTomorrow($0.end) } : every
+        let elsewhere = "A Clock alarm is changed in Clock."
+        if told.isEmpty { return "I have no alarm of mine set\(tomorrow ? " for tomorrow" : ""), master. \(elsewhere)" }
+        let list = told.map { names && $0.label != "Alarm" ? "\($0.label) at \(clock($0.end))" : clock($0.end) }.joined(separator: "; ")
+        let helper = Settings.shared.helpers.contains { $0.name.lowercased().contains("alarm") }
+        return "\(told.count) alarm\(told.count == 1 ? "" : "s"): \(list), master." + (helper ? " " + elsewhere : "")
+    }
+
+    enum Choice {
+        case these([Running])
+        /// Nothing is cancelled, and the line says why. `several`'s line names them.
+        case none(String), several(String)
+    }
+
+    /// Which to cancel. A time is matched by hour and minute, and one said without morning or evening means both.
+    static func choose(alarm: Bool, label: String?, time: String?, all: Bool) -> Choice {
+        let noun = alarm ? "alarm" : "timer"
+        let kind = alarm ? alarms() : running()
+        if kind.isEmpty {
+            return .none(alarm ? "I have no alarm of mine set, master. A Clock alarm is changed in Clock."
+                               : "I have no timer of mine running, master. A Clock timer is cancelled in Clock.")
+        }
+        var chosen = kind
+        if let label { chosen = chosen.filter { $0.label.lowercased() == label.lowercased() } }
+        if chosen.isEmpty { return .none("I have no \(noun) by that name, master.") }
+        if let time {
+            guard let meant = OfflineParser.clockTimes(time) else { return .none("I couldn't tell which time you meant, master, so I've cancelled nothing.") }
+            chosen = chosen.filter { meant.contains(Calendar.current.component(.hour, from: $0.end) * 60 + Calendar.current.component(.minute, from: $0.end)) }
+            if chosen.isEmpty { return .none("I have no \(noun) at that time, master.") }
+        }
+        if chosen.count > 1 && !all {
+            return .several("You have \(chosen.count) \(noun)s like that, master: \(chosen.map { line($0) }.joined(separator: "; ")). Which one? Or say “cancel all \(noun)s”.")
+        }
+        return .these(chosen)
     }
 
     /// `names`: a label can be private ("clinic"), so a locked iPhone tells only the times.

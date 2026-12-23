@@ -11,10 +11,11 @@ This request has seen no outside content and no picture, it is not a custom agen
 
 | What | The owner's own request | After outside content, or from an agent, a job or the pilot |
 | --- | --- | --- |
-| Look things up on the phone (calendar, reminders, contacts, location, weather where you are, saved memories, device status) | runs | asks |
+| Look things up on the phone (calendar, reminders, contacts, location, weather where you are, saved memories, device status, your timers and alarms) | runs | asks |
 | The screen or the clipboard | runs if the owner mentioned it, otherwise asks | asks |
 | Things that are easy to undo (timer, alarm, reminder, event, finishing a reminder, brightness, flashlight, copy, note, remember, directions, music, open app) | runs | asks, then Face ID |
 | Change or delete a reminder or event | asks, on the screen | asks, then Face ID |
+| Cancel a timer or alarm Alfred set | asks | asks, then Face ID |
 | Deep research | runs, but asks after private data was read, or when it repeats a detail of an earlier private answer | asks, then Face ID |
 | Message, email, call (only when you asked for one) | opens it for you to finish | asks, then Face ID |
 | Open iPhone's sharing sheet (nothing is shared until you tap Start Broadcast) | runs | asks, then Face ID |
@@ -36,7 +37,7 @@ This request has seen no outside content and no picture, it is not a custom agen
 - Calendar, reminder and memory text can carry other people's words. After reading it, messages, emails, calls, links and Shortcuts ask and then need Face ID. Looking up a contact alone does not do this to a message or a call.
 - Saving or deleting a memory or note is refused once the request has looked something up or has a picture. With a photo you gave him, web lookups and research are refused too.
 - A Shortcut that is not one of your listed helpers is offered only when you name it and ask to run it. The helper behind a timer or alarm needs no sheet of its own.
-- A custom agent with a tools list gets only those tools. An empty list means none. With no tools list it gets every tool an agent may use. No agent can message, email, call, open apps or links, start directions or music, run Shortcuts, set timers or alarms, start the pilot or run another agent.
+- A custom agent with a tools list gets only those tools. An empty list means none. With no tools list it gets every tool an agent may use. No agent can message, email, call, open apps or links, start directions or music, run Shortcuts, set or cancel timers or alarms, start the pilot or run another agent.
 - Face ID falls back to the phone's passcode.
 
 Web search, news and reading a page, with either setting:
@@ -111,7 +112,7 @@ Unlocked, in another person's hand or with another person speaking:
 The request itself, the recent turns of the conversation, what the tools read for it, any picture, what he should call you, and your listed helper Shortcuts (only their names when sharing is off). "Share saved memories and past chats with the AI" is on by default: they go to the service chosen for the request, whichever that is. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send. On Gemini's free tier Google may use what is sent to improve its products, and people there may read it; a key with billing does not have this, but costs money.
 
 ## Without an AI
-With no internet, no usable AI service or the free limit used up, Alfred reads whole, plain sentences himself. What he does goes through the same tools and the same table above. Cancelling a timer always asks. Telling and cancelling his own timers is done this way with internet too, as no AI can see them. A question he cannot answer is kept only if you say yes, at most ten, on this iPhone; you ask or delete them under Memory.
+With no internet, no usable AI service or the free limit used up, Alfred reads whole, plain sentences himself. What he does goes through the same tools and the same table above. Cancelling a timer or an alarm always asks, with the exact list on the sheet; if several fit and you did not say all, nothing is cancelled and he asks which. A locked iPhone cancels none, and hears the times without their names. A Clock alarm or timer set through a helper Shortcut is not his: it is changed in Clock. Telling and cancelling his own timers is done this way with internet too; alarms are then the AI's to tell and cancel, through the same rules. A question he cannot answer is kept only if you say yes, at most ten, on this iPhone; you ask or delete them under Memory.
 
 ## Routines
 A routine (Settings, Routines) is up to eight fixed steps the owner wrote, started by its whole name. It is not an approval: each step goes through the same tools and table as if asked for alone. A message, email, call or Shortcut step always shows its sheet. After a refused or failed step he asks whether to go on; "stop" ends the routine. Only the owner makes or changes routines, in Settings: no tool can. App/Routines.swift; Tests/RoutinesTests.swift.

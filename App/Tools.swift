@@ -123,6 +123,7 @@ enum ReadConsentScope {
 
     static func calendar(days: Int) -> String { "calendar:days:\(days)" }
     static func reminders(all: Bool) -> String { all ? "reminders:all" : "reminders:today" }
+    static let timers = "timers"
 }
 
 final class ToolEnv {
@@ -231,6 +232,8 @@ enum Tools {
         ToolSpec(name: "list_events", description: "List calendar events from today for N days.", params: obj(["days": num("1 = today (default), max 14")])),
         ToolSpec(name: "set_timer", description: "Start a timer.", params: obj(["minutes": num("Length in minutes"), "label": str("Optional label")], ["minutes"])),
         ToolSpec(name: "set_alarm", description: "Set an alarm-style alert at a time.", params: obj(["time": str("Like 07:30, 7:30 am, or a local ISO date-time"), "label": str("Optional label")], ["time"])),
+        ToolSpec(name: "list_timers", description: "List the timers and alarms Alfred set, soonest first. Those of the Clock app are not among them.", params: obj()),
+        ToolSpec(name: "cancel_timer", description: "Cancel a timer or alarm Alfred set; the user is asked first. Clock app ones can't be: they are changed in Clock.", params: obj(["kind": choice("Which of the two", ["timer", "alarm"]), "label": str("Its name, if the user gave one"), "time": str("The time it rings, if the user gave one, as they said it: 7, 7:30 pm, 19:00"), "all": flag("Every one that fits; only if the user said all")], ["kind"])),
         ToolSpec(name: "send_message", description: "Prepare a text. The messaging app opens with it filled in and the user taps Send. Use find_contact first.", params: obj(["to": str("Phone number or email"), "body": str("Message text"), "via": choice("App", ["messages", "whatsapp"])], ["to", "body"])),
         ToolSpec(name: "send_email", description: "Prepare an email; the user taps Send.", params: obj(["to": str("Email address"), "subject": str("Subject"), "body": str("Body")], ["to", "body"])),
         ToolSpec(name: "call", description: "Start a phone or FaceTime call (iPhone asks to confirm). Use find_contact first.", params: obj(["number": str("Phone number or FaceTime email"), "type": choice("Call type", ["phone", "facetime", "facetime_audio"])], ["number"])),
@@ -271,7 +274,7 @@ enum Tools {
         env.sawUntrustedToolOutput = true
         let s = env.session
         switch src {
-        case "calendar", "reminders", "saved memory": s.personalText = true; s.sawPrivateData = true
+        case "calendar", "reminders", "saved memory", "timers and alarms": s.personalText = true; s.sawPrivateData = true
         case "contacts": s.sawContacts = true; s.sawPrivateData = true
         case "location result": s.sawPrivateData = true
         case "device status", "weather forecast": break
@@ -335,7 +338,7 @@ enum Tools {
         "find_checkmate", "remember", "forget", "search_memory", "save_note", "read_clipboard", "copy_to_clipboard",
         "get_weather", "get_location", "device_status", "find_contact", "list_reminders", "list_events",
         "deep_research", "list_agents", "run_agent", "send_message", "send_email", "call", "open_app", "open_url",
-        "directions", "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot", "share_screen", "stop_sharing",
+        "directions", "play_music", "run_shortcut", "set_timer", "set_alarm", "list_timers", "cancel_timer", "start_pilot", "share_screen", "stop_sharing",
         "create_reminder", "create_event", "flashlight", "set_brightness",
         "complete_reminder", "change_reminder", "delete_reminder", "change_event", "delete_event"
     ]
@@ -492,6 +495,11 @@ enum Tools {
             return env.fail("needs_approval", "\(env.waitingLine) I haven't \(action).")
         }
         return env.fail("consent_denied", "I haven't \(action), master. You didn't approve it.")
+    }
+
+    /// Reading timers and alarms follows the rule for reminders.
+    private static func askTimers(_ env: ToolEnv) async -> Bool {
+        await askRead(env, tool: "list_timers", scope: ReadConsentScope.timers, "Read your timers and alarms?", env.session.onPhone ? "Alfred will read your timers and alarms. " + Words.staysHere("They stay on this iPhone.") : "Alfred will read your timers and alarms and include relevant details in this AI conversation. The details may be sent to \(LLM.company).", approve: "Read timers")
     }
 
     private static func dispatch(_ name: String, _ a: [String: Any], env: ToolEnv) async -> String {
@@ -775,9 +783,39 @@ enum Tools {
                 return env.fail("no_access", await FirstStart.shared.cannotRing("an alarm"))
             }
             let id = "alarm-" + UUID().uuidString
-            await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0, id: id)
+            _ = OfflineTimers.add(label: label, end: when.0, id: id, alarm: true)
+            let notice = OfflineTimers.notice(label, at: when.0)
+            await Notify.schedule(title: notice.title, body: notice.body, at: when.0, id: id)
             await UndoStack.shared.keep(.rings(id: id, label: label, end: when.0, alarm: true))
             return "Set as a notification for \(when.0.formatted(date: .abbreviated, time: .shortened)). It won't ring through silent mode" + (env.session.locked ? "." : "; add a \"Jarvis Alarm\" helper shortcut for real Clock alarms.")
+        case "list_timers":
+            guard await askTimers(env) else { return consentDenied(env, "read your timers and alarms") }
+            let all = (OfflineTimers.running() + OfflineTimers.alarms()).sorted { $0.end < $1.end }
+            let list = all.map { "- \($0.isAlarm ? "alarm" : "timer"): \(OfflineTimers.line($0))" }.joined(separator: "\n")
+            return untrusted(env, "timers and alarms", (all.isEmpty ? "No timer or alarm of mine is set." : list) + "\nA Clock alarm is changed in Clock.")
+        case "cancel_timer":
+            let kind = s(a, "kind").lowercased()
+            guard kind == "timer" || kind == "alarm" else { return env.fail("bad_input", "Say whether it is a timer or an alarm. Nothing was cancelled.") }
+            guard let every = a["all"] == nil ? false : ActionGate.switchState(a["all"]) else { return env.fail("bad_input", "\"all\" is true or false. Nothing was cancelled.") }
+            // A locked iPhone may be in a stranger's hand: no label is said and nothing goes.
+            guard !env.session.locked else { return env.fail("needs_approval", DeviceLock.line) }
+            let label = s(a, "label"), time = s(a, "time")
+            let chosen: [OfflineTimers.Running]
+            switch OfflineTimers.choose(alarm: kind == "alarm", label: label.isEmpty ? nil : label, time: time.isEmpty ? nil : time, all: every) {
+            case .these(let these): chosen = these
+            case .none(let line): return env.fail("bad_input", line)
+            case .several(let line):
+                // The names are the owner's words: they reach the AI only as a reading would.
+                guard await askTimers(env) else { return consentDenied(env, "read your timers and alarms") }
+                return env.fail("bad_input", untrusted(env, "timers and alarms", line))
+            }
+            let what = chosen.count == 1 ? "this \(kind)" : "these \(kind)s"
+            guard await askAction(env, "Cancel \(what)?", chosen.map { OfflineTimers.line($0) }.joined(separator: "\n"), approve: "Cancel \(kind)", action: "cancel \(kind)") else {
+                return consentDenied(env, "cancelled that \(kind)")
+            }
+            for timer in chosen { await OfflineTimers.cancel(timer) }
+            await UndoStack.shared.keep(.stopped(chosen))
+            return "\(kind.capitalized)\(chosen.count == 1 ? "" : "s") cancelled."
         case "send_message":
             let to = s(a, "to"), body = s(a, "body")
             guard let addr = ActionGate.isEmail(to) ? to : ActionGate.dialString(to) else { return env.fail("bad_input", "Need one phone number or email. Call find_contact first.") }
@@ -1052,7 +1090,7 @@ enum CustomAgents {
     /// native approval and device-owner authentication in addition to the run approval.
     private static let phoneActionTools: Set<String> = [
         "send_message", "send_email", "call", "open_app", "open_url", "directions",
-        "play_music", "run_shortcut", "set_timer", "set_alarm", "start_pilot", "share_screen", "stop_sharing"
+        "play_music", "run_shortcut", "set_timer", "set_alarm", "cancel_timer", "start_pilot", "share_screen", "stop_sharing"
     ]
 
     static func run(_ def: Def, task: String, env: ToolEnv) async -> String {
