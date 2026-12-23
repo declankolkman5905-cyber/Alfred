@@ -20,6 +20,9 @@ final class Tutor: ObservableObject {
         quizzing = false
     }
 
+    /// For "undo that".
+    func put(tutoring: Bool, quizzing: Bool) { (self.tutoring, self.quizzing, lastQuestion) = (tutoring, quizzing, Date()) }
+
     func expire(at now: Date = Date()) {
         if on && now.timeIntervalSince(lastQuestion) >= Self.lasts { end() }
     }

@@ -120,6 +120,7 @@ enum CalendarService {
             if hasTime { r.addAlarm(EKAlarm(absoluteDate: d)) }
         }
         do { try store.save(r, commit: true) } catch { return "Couldn't save the reminder: \(error.localizedDescription)" }
+        await UndoStack.shared.made(.reminder, id: r.calendarItemIdentifier)
         let when = due.map { " for " + $0.formatted(date: .abbreviated, time: hasTime ? .shortened : .omitted) } ?? ""
         return "Reminder saved\(when)."
     }
@@ -183,6 +184,7 @@ enum CalendarService {
         e.notes = notes
         e.calendar = store.defaultCalendarForNewEvents
         do { try store.save(e, span: .thisEvent) } catch { return "Couldn't add the event: \(error.localizedDescription)" }
+        await UndoStack.shared.made(.event, id: e.eventIdentifier ?? "")
         return "Added \"\(title)\" on \(start.formatted(date: .abbreviated, time: allDay ? .omitted : .shortened))."
     }
 

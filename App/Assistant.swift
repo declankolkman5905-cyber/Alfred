@@ -522,7 +522,7 @@ final class Assistant: ObservableObject {
             settings.alwaysListen = false
             return "Going quiet. Tap the core, or say Talk to \(settings.name) to Siri, when you need me."
         }
-        if let line = settings.personalityCommand(t) { return line }
+        if let line = UndoStack.shared.tone({ settings.personalityCommand(t) }) { return line }
         if ["start listening", "wake up", "always listen"].contains(t) {
             settings.alwaysListen = true
             voice.start()
@@ -536,7 +536,8 @@ final class Assistant: ObservableObject {
         if let quick = localCommand(text) { return AgentOutcome(text: quick, actions: []) }
         // Needs no AI service and opens nothing.
         if SelfCheck.isRequest(Self.nameless(text)) { return AgentOutcome(text: SelfCheck.summary(await SelfCheck.current()), actions: []) }
-        if !appPrompt, let quick = Tutor.shared.heard(Self.nameless(text)) { return AgentOutcome(text: quick, actions: []) }
+        if !appPrompt, let line = await UndoStack.shared.heard(Self.nameless(text)) { return AgentOutcome(text: line, actions: []) }
+        if !appPrompt, let quick = UndoStack.shared.mode({ Tutor.shared.heard(Self.nameless(text)) }) { return AgentOutcome(text: quick, actions: []) }
         do {
             await MemoryStore.shared.compact { history in
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
@@ -878,6 +879,7 @@ final class Assistant: ObservableObject {
             let code = !ok ? "open_failed" : (leavesFinalStepToOwner ? "opened_for_review" : "ok")
             ActionLogStore.shared.record(tool: tool, outcome: outcome, code: code)
             Task { @MainActor in
+                if ok { UndoStack.shared.opened(tool) }
                 self?.standDown()
             }
         }

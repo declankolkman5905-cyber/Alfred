@@ -385,6 +385,7 @@ struct HUDView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(line.who.uppercased()).font(.system(.caption2, design: .monospaced)).foregroundStyle(line.who == "you" ? Theme.mutedText : Theme.accent)
                             Text(line.text).font(.callout).foregroundStyle(Theme.text).textSelection(.enabled)
+                            if line.id == a.log.last?.id && line.who != "you" { UndoButton() }
                         }
                         .id(line.id)
                     }

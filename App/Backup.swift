@@ -616,6 +616,7 @@ enum Backup {
         try? remove(older)
         if point == nil { _ = saveEarlierHome("") }
         MemoryStore.shared.reload()
+        UndoStack.shared.forgetMemories()
     }
 
     private static func saveEarlierHome(_ s: String) -> Bool { Keychain.set(homeBefore, s, accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) }
@@ -652,6 +653,7 @@ enum Backup {
         do { try goBack(e) } catch { throw BackupError.halfway }
         forgetEarlier()
         MemoryStore.shared.reload()
+        UndoStack.shared.forgetMemories()
         await ActionLogStore.shared.remove(e.log)
     }
 

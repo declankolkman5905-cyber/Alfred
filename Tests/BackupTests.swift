@@ -278,6 +278,18 @@ final class BackupTests: XCTestCase {
         do { try await Backup.putBack(); XCTFail("worked twice") } catch { XCTAssertEqual(error as? BackupError, .nothingEarlier) }
     }
 
+    func testARestoreAndAStepBackDropMemoriesKeptForUndo() async throws {
+        try settle()
+        defer { UndoStack.shared.clear() }
+        let old = UndoStack.Deed.memory(added: mem.facts, removed: [])
+        UndoStack.shared.keep(old)
+        _ = try await Backup.restore(other(), replace: true)
+        XCTAssertTrue(UndoStack.shared.entries.isEmpty)
+        UndoStack.shared.keep(old)
+        try await Backup.putBack()
+        XCTAssertTrue(UndoStack.shared.entries.isEmpty)
+    }
+
     func testAddingKeepsWhatIsHereAndTwiceMakesNoDoubles() async throws {
         try settle()
         let file = other()

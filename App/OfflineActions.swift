@@ -264,6 +264,7 @@ import SwiftUI
         ActionLogStore.shared.record(tool: "cancel_timer", outcome: yes ? .done : .declined, code: yes ? "ok" : "consent_denied")
         guard yes else { return "The timer stays, master. You didn't approve it." }
         for timer in chosen { await OfflineTimers.cancel(timer) }
+        UndoStack.shared.keep(.stopped(chosen))
         return chosen.count == 1 ? "Timer cancelled, master." : "Timers cancelled, master."
     }
 
@@ -290,8 +291,7 @@ enum OfflineTimers {
     private static func save(_ all: [Running]) { UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: key) }
 
     /// Returns the id to give the notification.
-    static func add(label: String, end: Date) -> String {
-        let id = "timer-" + UUID().uuidString
+    static func add(label: String, end: Date, id: String = "timer-" + UUID().uuidString) -> String {
         save(running() + [Running(id: id, label: label, end: end)])
         return id
     }

@@ -61,6 +61,9 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - Pressing Stop, or saying it, drops an action he had waiting.
 - On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. He then gets no memories and nothing of what was said before, and does not read out the agenda or look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen. Memories cannot be saved or deleted either. He says to unlock it first. Questions, news, timers and new reminders still work, and so does the weather where the iPhone is or in a place you name, never in your saved home city. iOS counts an iPhone as locked from about ten seconds after it locks. Without a passcode iOS never counts as locked.
 
+## Undo
+"Undo that" puts back one of the last five things Alfred did, for thirty minutes; the list is in memory only and it works without internet. Reminders, events, timers, alarms, memories and notes each show a sheet naming what will be put back (a spoken yes counts only for timers and alarms). A change of tone or of tutor mode goes back at once, as it was made at once. What has been changed since is left alone. Messages, calls, opened apps and web questions can't be undone, and he says so. A change to a repeating series can't be undone either. On a locked iPhone only tone and tutor mode go back, and he does not list anything.
+
 ## Which AI service answers
 - Everyday questions get a quick answer. A question that needs working out ("compare", "help me plan", "step by step") gets more thinking time from the same service, and "think hard" the most.
 - Each Gemini model has its own free daily limit. When one is used up, the next takes over, also halfway through a request.
@@ -101,6 +104,7 @@ Only the owner starts these, in Settings, and each needs Face ID or the passcode
 - App/Assistant.swift: requestConsent, spoken answers and waiting actions
 - App/HUDView.swift: the sheet
 - App/ActionLog.swift: the log
+- App/Undo.swift: undo; Tests/UndoTests.swift
 - App/Backup.swift and App/BackupView.swift: backup and restore; Tests/BackupTests.swift
 
 To change a rule, change decide and its tests together.

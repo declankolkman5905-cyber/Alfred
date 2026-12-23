@@ -491,6 +491,6 @@ final class MemoryStore: ObservableObject {
         turns.removeFirst(old.count)
         Files.write("history.json", turns)
     }
-    func clearAll() { onMain { facts = []; diary = []; save() } }
+    func clearAll() { onMain { facts = []; diary = []; save(); MainActor.assumeIsolated { UndoStack.shared.forgetMemories() } } }
     func clearHistory() { turns = []; Files.write("history.json", turns) }
 }
