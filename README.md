@@ -104,7 +104,7 @@ While he waits for his name, speech recognition is off until there is sound, and
 
 One free Google Gemini key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). The guide asks for it. On the free tier Google may use what you send, and people there may read it. A key with billing switched on can cost money, and Alfred cannot tell.
 
-Optional: a free Groq key from [console.groq.com/keys](https://console.groq.com/keys), under Settings, AI brain. Groq gets a plain question only when Gemini is used up. For a second opinion it also gets your last question and answer, unless they were private.
+Optional: a free Groq key from [console.groq.com/keys](https://console.groq.com/keys), under Settings, AI brain. Groq gets a plain question only when Gemini is used up. For a second opinion it also gets your last question and answer, unless they were private. As with Gemini, a Groq account with billing switched on can cost money, and Alfred cannot tell.
 
 ## Build it
 
