@@ -61,7 +61,8 @@ final class PilotController: ObservableObject {
     // MARK: run and stop
 
     /// Begins by itself once the owner has tapped Start Broadcast and gone to another app.
-    func startWhenShared(goal: String) {
+    /// `sharing`: the screen was already being shared when he was asked.
+    func startWhenShared(goal: String, sharing: Bool = false) {
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, !waiting, !goal.isEmpty else { return }
         FloatingLink.pilot = self
@@ -73,7 +74,10 @@ final class PilotController: ObservableObject {
         Assistant.shared.voice.beginKeepAlive() // iOS would suspend Alfred when the owner goes to the other app.
         shareWait = Task { [weak self] in
             let deadline = Date().addingTimeInterval(120)
+            var shared = sharing
             while !Task.isCancelled, Date() < deadline {
+                // The owner has ended the sharing again: nothing left to wait for. A call only interrupts it.
+                if SharedScreen.isLive { shared = true } else if shared && !SharedScreen.state.isRunning { break }
                 if SharedScreen.isLive, let other = SharedScreen.folder?.status?.other, other > asked,
                    self.map({ Assistant.shared.mayBegin($0) }) == true {
                     break
@@ -131,6 +135,7 @@ final class PilotController: ObservableObject {
         let run = PilotRun(goal: goal, dependencies: dependencies())
         task = Task { [weak self] in
             let result = await run.run()
+            await self?.sayFarewell(result)
             Assistant.shared.pilotEnded()
             self?.finish(result)
         }
@@ -167,6 +172,23 @@ final class PilotController: ObservableObject {
         outcome = Self.describe(result, stopped: stopFlag.isStopped, ownerAway: ownerAway,
                                 unanswered: unanswered, problem: problem)
         onOver?()
+    }
+
+    private func sayFarewell(_ result: PilotOutcome) async {
+        guard let line = Self.farewell(result, stopped: stopFlag.isStopped, away: AppAway.isAway) else { return }
+        await Notify.schedule(title: Settings.shared.name, body: line, at: Date().addingTimeInterval(1))
+        await speak(line)
+    }
+
+    /// An owner in another app is told that the run is over; who says stop knows it.
+    /// Fixed words, never the model's: they can show on a locked screen.
+    nonisolated static func farewell(_ result: PilotOutcome, stopped: Bool, away: Bool) -> String? {
+        guard away, !stopped else { return nil }
+        switch result {
+        case .done: return "I've finished, master."
+        case .stopped: return nil
+        case .stepCap, .refused, .declined, .failed: return "I had to stop, master. Open me to see why."
+        }
     }
 
     static func describe(_ result: PilotOutcome, stopped: Bool, ownerAway: Bool, unanswered: Bool = false,

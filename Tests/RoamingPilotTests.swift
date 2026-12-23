@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import UltronKit
 import XCTest
 @testable import Jarvis
 
@@ -249,5 +250,36 @@ import XCTest
         let started = Date()
         await PilotController.waitForPicture(after: tap, limit: 0.3, isStopped: { false }) { nil }
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    }
+
+    // MARK: the end while the owner is in another app
+
+    func testTheEndIsToldInFixedWordsToAnOwnerWhoIsAwayAndDidNotStopHim() {
+        func told(_ result: PilotOutcome, stopped: Bool = false, away: Bool = true) -> String? {
+            PilotController.farewell(result, stopped: stopped, away: away)
+        }
+        XCTAssertEqual(told(.done(summary: "Rex owes 20 dollars")), "I've finished, master.")
+        for early in [PilotOutcome.stepCap, .declined, .refused(reason: "Pay 20 dollars to Rex"), .failed(reason: "no picture")] {
+            XCTAssertEqual(told(early), "I had to stop, master. Open me to see why.")
+        }
+        XCTAssertNil(told(.stopped))
+        XCTAssertNil(told(.stepCap, stopped: true))
+        XCTAssertNil(told(.done(summary: ""), away: false))
+    }
+
+    func testARunThatWaitsEndsWhenTheSharingEndsButNotForACall() async {
+        await away(.noPicture) {
+            XCTAssertTrue(a.startRoaming(goal: "chess"))
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            XCTAssertEqual(a.roamingPilot?.waiting, true, "a phone call only interrupts the picture")
+            a.roamingPilot?.stop()
+        }
+        await away(.ended) {
+            XCTAssertTrue(a.startRoaming(goal: "chess"))
+            let run = a.roamingPilot!
+            await until("ended") { !run.waiting }
+            XCTAssertNil(a.roamingPilot)
+            XCTAssertEqual(run.outcome, ShareState.ended.line)
+        }
     }
 }

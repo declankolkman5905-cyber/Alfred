@@ -8,6 +8,7 @@ struct AlfredWidgetBundle: WidgetBundle {
         #if !targetEnvironment(macCatalyst)
         TimerLiveActivity()
         ButlerLiveActivity()
+        if #available(iOS 18.0, *) { TalkControl() }
         #endif
     }
 }

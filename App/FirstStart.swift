@@ -274,7 +274,7 @@ struct FirstStartView: View {
     @Environment(\.openURL) private var openURL
     @State private var keyDraft = ""
 
-    static let titles = ["Good evening, master", "My brain", "Hearing you", "Notifications", "Name and voice", "Try it"]
+    static let titles = ["At your service, master", "My brain", "Hearing you", "Notifications", "Name and voice", "Try it"]
     private static let pictures = ["standby", "thinking", "listening", "tray", "yes", "yes"]
 
     var body: some View {

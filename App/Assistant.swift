@@ -629,7 +629,7 @@ final class Assistant: ObservableObject {
             if self?.roamingPilot === run { self?.roamingPilot = nil }
         }
         roamingPilot = run
-        run.startWhenShared(goal: goal)
+        run.startWhenShared(goal: goal, sharing: true)
         if !run.waiting { roamingPilot = nil }
         return roamingPilot != nil
     }
@@ -1123,7 +1123,7 @@ final class Assistant: ObservableObject {
     /// The sample in Settings. A turn it cuts off ends after it.
     func previewVoice() {
         let cut = phase == .speaking || voice.mode == .command, t = turn
-        voice.speak("Good evening. All systems are online, and I'm at your service.") { [weak self] in
+        voice.speak("At your service, master. All systems are online.") { [weak self] in
             guard let self = self else { return }
             if cut && self.turn == t { self.standDown() } else { self.voice.resume() }
         }

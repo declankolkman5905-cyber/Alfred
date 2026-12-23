@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ = SharedScreen.launched
         Assistant.shared.boot()
         FloatingLink.start()
+        ButlerTalk.action = { Assistant.shared.faceTap() }
         UltronHost.shared.start()
         CrashReports.shared.start()
         Task { @MainActor in ArrivalBriefManager.shared.setup() }
