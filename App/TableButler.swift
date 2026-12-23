@@ -76,8 +76,8 @@ enum TableButlerStatus: Equatable {
 
     var canRetry: Bool {
         switch self {
-        case .unsupported, .cameraDenied, .cameraRestricted: return false
-        default: return true
+        case .idle, .requestingCamera, .lookingForTable, .interrupted, .failed: return true
+        case .placed, .unsupported, .cameraDenied, .cameraRestricted: return false
         }
     }
 }
@@ -109,26 +109,35 @@ enum TableButlerRules {
 final class TableButlerPlacementGate: @unchecked Sendable {
     private let lock = NSLock()
     private var isVisible = false
+    private var isForeground = true
     private var hasPlacedButler = false
 
     func beginSession() {
         lock.lock()
         defer { lock.unlock() }
         isVisible = true
+        isForeground = true
         hasPlacedButler = false
+    }
+
+    func setForeground(_ foreground: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        isForeground = foreground
     }
 
     func endSession() {
         lock.lock()
         defer { lock.unlock() }
         isVisible = false
+        isForeground = false
         hasPlacedButler = false
     }
 
     func claimPlacement(width: Float, depth: Float, isHorizontal: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard isVisible, !hasPlacedButler, isHorizontal,
+        guard isVisible, isForeground, !hasPlacedButler, isHorizontal,
               TableButlerRules.acceptsHorizontalSurface(width: width, depth: depth) else { return false }
         hasPlacedButler = true
         return true
@@ -238,6 +247,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
 
     private weak var sceneView: ARSCNView?
     private var isVisible = false
+    private var isForeground = true
     nonisolated private let placementGate = TableButlerPlacementGate()
 
     func connect(to view: ARSCNView) {
@@ -249,6 +259,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
 
     func start() {
         isVisible = true
+        isForeground = true
         guard sceneView != nil else { return }
         // Do not ask for camera permission on devices that cannot run world tracking.
         guard ARWorldTrackingConfiguration.isSupported else {
@@ -268,7 +279,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self, self.isVisible else { return }
+                    guard let self, self.isVisible, self.isForeground else { return }
                     guard TableButlerRules.mayStartAfterPermission(isVisible: self.isVisible,
                                                                   permissionGranted: granted) else {
                         self.status = .cameraDenied
@@ -285,12 +296,15 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     func stop() {
         // Close the gate before pausing: a late renderer or permission callback cannot place/start Alfred.
         isVisible = false
+        isForeground = false
         placementGate.endSession()
         sceneView?.session.pause()
         status = .idle
     }
 
     func pauseForBackground() {
+        isForeground = false
+        placementGate.setForeground(false)
         sceneView?.session.pause()
         if status == .lookingForTable || status == .placed {
             status = .interrupted
@@ -298,9 +312,16 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     }
 
     func resumeFromBackground() {
-        guard isVisible, status == .interrupted,
-              TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video)) == .authorized else { return }
-        runTrackingSession(reset: false)
+        guard isVisible else { return }
+        isForeground = true
+        placementGate.setForeground(true)
+        guard TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video)) == .authorized else { return }
+        if status == .interrupted {
+            runTrackingSession(reset: false)
+        } else if status == .requestingCamera {
+            // The owner may have granted camera access while the permission alert was in front.
+            runTrackingSession(reset: true)
+        }
     }
 
     private func runTrackingSession(reset: Bool) {
@@ -358,7 +379,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
 
     nonisolated func sessionInterruptionEnded(_ session: ARSession) {
         Task { @MainActor [weak self] in
-            guard let self, self.isVisible else { return }
+            guard let self, self.isVisible, self.isForeground else { return }
             self.runTrackingSession(reset: false)
         }
     }
