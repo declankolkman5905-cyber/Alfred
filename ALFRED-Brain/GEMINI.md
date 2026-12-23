@@ -26,7 +26,7 @@ You are a coding contributor to the ALFRED Brain repository. The objective is a 
 
 ## Collaboration brief
 
-Gemini is the default runtime provider and Claude is selectable per request. ChatGPT is acting as the architecture and review partner during development. Do not claim that ChatGPT's interactive session is available as a runtime API. An OpenAI provider must be separately implemented and configured with its own supported API model and credentials.
+Gemini and Claude are optional runtime providers. The optional ChatGPT (OpenAI) provider uses the server-side Chat Completions adapter and must stay disabled by default; enabling it requires `OPENAI_ENABLED=true`, an `OPENAI_API_KEY`, and a positive `OPENAI_MONTHLY_REQUEST_LIMIT`. Do not claim that ChatGPT's interactive session is available as a runtime API. Never expose provider keys to client applications.
 
 ## First implementation review
 

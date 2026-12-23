@@ -12,13 +12,17 @@
 - Saved memories are never automatically extracted from chat. A trusted client must explicitly create them after obtaining user consent.
 - Saved-memory reads are scoped to the authenticated app and pseudonymous user; cross-app reads include only explicitly shared records. Deletion is restricted to the creating app and user.
 - Existing database rows migrate to app-private scope by default; old history is never retroactively shared.
-- Gemini and Anthropic provider keys are read from server environment configuration, not source files.
+- Gemini, Anthropic, and OpenAI provider keys are read from server environment configuration, not source files. Cloud provider clients are constructed only when their own enable flag is true.
+- `OPENAI_BASE_URL` must use https, or plain http only for localhost or a loopback IP; URLs with embedded credentials, queries, or fragments are rejected.
 - The default Claude model is Sonnet 5.6. Claude Opus 5.6 and Fable 5.2 are Covered Models that require Anthropic's 30-day data-retention arrangement unless the organization qualifies for the applicable zero-data-retention exception.
 - Provider selection is constrained to configured provider names; missing credentials fail closed.
+- Each authenticated client has an in-process fixed-window request limit per minute (`RATE_LIMIT_PER_MINUTE`, default 120; zero disables it). Excess requests get `429` with `Retry-After`. Counters are per server process.
+- Responses carry a server-generated `X-Request-ID`; access logs record only request ID, method, path, status, and duration, never message bodies, query values, or credentials.
 - Gemini interactions use `store=False`; conversation history and the provider-specific step metadata needed for stateless continuation are retained in the ALFRED Brain SQLite store and are never returned in the public API response.
 - The agent tool registry is a fixed allowlist: bounded AST-based arithmetic, local system time, and token-overlap search over already-authorized saved memories. It exposes no shell, filesystem, browser, network, account, messaging, purchasing, or external-action tool.
 - Tool-call envelopes and arguments are validated server-side; arithmetic is evaluated from an AST allowlist without `eval`, function calls, names, attributes, or imports.
-- Agent iterations are bounded by `AGENT_MAX_TOOL_CALLS` (0–3); extra Gemini/Anthropic model calls reserve another monthly request slot before being sent.
+- Agent iterations are bounded by `AGENT_MAX_TOOL_CALLS` (0–3); extra Gemini/Anthropic/OpenAI model calls reserve another monthly request slot before being sent.
+- Conversation history can be listed, read, and deleted only under the authenticated app and user; deleting a conversation removes the messages and working summary written by that app without touching another app's shared messages.
 - Provider errors are returned generically rather than exposing stack traces or credentials.
 
 ### Identity boundary
@@ -30,12 +34,12 @@ Client bearer keys authenticate the calling application, not the individual end 
 1. Derive `user_id` server-side in every client from its authenticated end-user session; do not trust browser/mobile-supplied IDs.
 2. Put the service behind HTTPS and a trusted reverse proxy.
 3. Store API keys in a deployment secret manager; never in source control or client-side code.
-4. Ensure the hosting platform injects `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
-5. Add per-client rate limits, request quotas, and abuse monitoring.
+4. Ensure the hosting platform injects `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, and/or `OPENAI_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
+5. Basic per-client in-process rate limits exist. Add distributed quotas across workers, abuse monitoring, and alerting.
 6. Implement key rotation and revocation without requiring a source-code change.
 7. Configure database encryption/volume protection, backups, retention, and deletion workflows. The database contains conversation content, saved user memories, and Gemini continuation metadata, so treat it as sensitive data.
 8. Define user consent, privacy notices, and a policy for shared memory.
-9. Add request IDs, structured audit events, and metrics while excluding secrets and private message bodies.
+9. Request IDs and basic access logs exist. Add structured audit events and metrics while excluding secrets and private message bodies.
 10. Restrict CORS to exact trusted origins if browser clients are introduced.
 11. Add dependency scanning, static analysis, and CI security checks.
 12. Complete a threat model and independent review before enabling external actions.
