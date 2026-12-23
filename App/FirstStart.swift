@@ -342,8 +342,9 @@ struct FirstStartView: View {
                 Text("“\(e)”").font(.body.italic()).fixedSize(horizontal: false, vertical: true)
             }
             if !first.keySaved && s.provider == .gemini {
-                line("I have no key yet, so I cannot do these. Add one in Settings, under AI brain.").foregroundStyle(Theme.warning)
+                line("I have no key yet. Without one I can still do timers, reminders and sums, but not answer questions. Add one in Settings, under AI brain.").foregroundStyle(Theme.warning)
             }
+            line("You can also say “\(Words.sayings[0])” or “\(Words.sayings[1])”.")
             line("Settings is the last tab at the bottom of the screen.")
         }
     }
@@ -360,7 +361,7 @@ struct FirstStartView: View {
             line("Saving also notes in Settings, under Spending, that Gemini is free for you, with a limit of one cent a day if you have set none. It stays free only while its Google project has no billing, which I cannot see.")
         }
         line("On the free tier Google may use what you send to improve its products, and people there may read it.")
-        line("If you tap Later: without a key I cannot answer you or do what you ask. You can add one in Settings, under AI brain.")
+        line("If you tap Later: without a key I can still do timers, reminders and sums, but not answer questions. You can add one in Settings, under AI brain.")
     }
 
     private func keySaved() {

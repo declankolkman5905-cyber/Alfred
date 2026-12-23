@@ -682,7 +682,7 @@ struct VoiceSettingsSection: View {
             }
             HStack {
                 Text("Speed")
-                Slider(value: $s.speechRate, in: 0.35...0.65)
+                Slider(value: $s.speechRate, in: 0.35...0.65).frame(minHeight: 44).accessibilityLabel("Speaking speed")
             }
             TextField("Speech language (e.g. en-US)", text: $s.language).textInputAutocapitalization(.never)
             Button("Preview voice") { Assistant.shared.previewVoice() }

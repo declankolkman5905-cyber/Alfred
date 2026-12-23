@@ -205,11 +205,16 @@ struct SpendingSection: View {
 
     // MARK: loading
 
+    /// The services with a key, for their price rows. The second free AI is not in the usual order.
+    nonisolated static func brains(hasKey: (Provider) -> Bool) -> Set<Provider> {
+        Set((ModelChoice.order + [.openrouter]).filter(hasKey))
+    }
+
     /// Checks which voices have a saved key, off the main thread, without reading any key.
     private func loadKeys() {
         Task.detached {
             let saved = Set(CloudProvider.allCases.filter { Keychain.has($0.keyAccount) }.map(\.rawValue))
-            let brains = Set(ModelChoice.order.filter { Keychain.has("key." + $0.rawValue) })
+            let brains = Self.brains { Keychain.has("key." + $0.rawValue) }
             await MainActor.run { voiceKeys = saved; brainKeys = brains; fillDrafts(from: snap.prices) }
         }
     }

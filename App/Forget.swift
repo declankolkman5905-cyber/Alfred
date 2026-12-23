@@ -96,6 +96,9 @@ struct Forgettable {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// A memory swiped away: the same way as every other deletion.
+    static func swiped(_ facts: [Fact]) { delete(Forgettable(facts: facts)) }
+
     // MARK: by voice
 
     enum Request: Equatable { case list, today, about(String) }
@@ -134,7 +137,7 @@ struct Forgettable {
 
     private static func list() async -> String {
         if Settings.shared.approvalMode != "smart" {
-            guard await Assistant.shared.requestConsent(title: "Read your memories aloud?", message: "Alfred will list what he has saved about you.",
+            guard await Assistant.shared.requestConsent(title: "Read your memories aloud?", message: "Alfred will list what he has saved about you. " + Words.staysHere("It stays on this iPhone."),
                                                         spokenYes: true) else { return "Very good, master. I'll leave them be." }
         }
         if store.memoryUnread { return locked }

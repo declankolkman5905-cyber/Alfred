@@ -6,6 +6,8 @@ struct MemoryView: View {
     @ObservedObject private var mem = MemoryStore.shared
     @State private var newFact = ""
     @State private var confirmClear = false
+    @State private var clearing = false
+    @ObservedObject private var s = Settings.shared
     @State private var erasing = false
 
     var body: some View {
@@ -27,11 +29,7 @@ struct MemoryView: View {
                             Text(f.date.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
-                    .onDelete { offsets in
-                        let ids = offsets.map { facts[$0].id }
-                        mem.facts.removeAll { ids.contains($0.id) }
-                        mem.save()
-                    }
+                    .onDelete { offsets in Forgetting.swiped(offsets.map { facts[$0] }) }
                 }
                 if !mem.diary.isEmpty {
                     Section("Past conversation summaries") {
@@ -49,10 +47,15 @@ struct MemoryView: View {
                     Button("Erase everything Alfred knows about me", role: .destructive) { erasing = true }
                 }
                 Section {
-                    Button("Clear conversation history") { mem.clearHistory() }
+                    Button("Clear conversation history") { clearing = true }
+                        .confirmationDialog("Clear the whole conversation history?", isPresented: $clearing, titleVisibility: .visible) {
+                            Button("Clear history", role: .destructive) { mem.clearHistory() }
+                        } message: {
+                            Text(Words.clearHistory(mem.turns.count))
+                        }
                     Button("Erase all memories", role: .destructive) { confirmClear = true }
                 } footer: {
-                    Text("Your memories, notes and reports stay privately on this iPhone.")
+                    Text(Words.memoryFooter(sharing: s.shareContextWithAI, voice: s.voiceEngine))
                 }
             }
             .eveningPage()
@@ -202,6 +205,7 @@ struct SettingsView: View {
                 VoiceSettingsSection()
                 SpendingSection()
                 UsageTodaySection()
+                SayingsSection()
 
                 Section {
                     Picker("Ask before acting", selection: $s.approvalMode) {

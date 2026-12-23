@@ -211,7 +211,7 @@ import SwiftUI
 
     private func memories(_ env: ToolEnv) async -> String {
         let allowed = await Tools.askRead(env, tool: "search_memory", scope: "memory", "Read your memories to you?",
-                                          "Alfred will read what he has saved about you. It stays on this iPhone.", approve: "Read memories")
+                                          "Alfred will read what he has saved about you. " + Words.staysHere("It stays on this iPhone."), approve: "Read memories")
         ActionLogStore.shared.record(tool: "search_memory", outcome: allowed ? .done : env.failureCode == "needs_approval" ? .waited : .declined,
                                      code: allowed ? "ok" : env.failureCode == "needs_approval" ? "needs_approval" : "consent_denied")
         guard allowed else { return env.failureCode == "needs_approval" ? env.waitingLine : "I'll keep them to myself, master." }
@@ -374,7 +374,7 @@ struct KeptQuestionsSection: View {
             Section("Kept for later") {
                 ForEach(kept.items) { q in
                     Button {
-                        Assistant.shared.ask(q.text, speak: true)
+                        Assistant.shared.askFromAnotherTab(q.text)
                     } label: {
                         Text(q.text).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }

@@ -31,7 +31,7 @@ enum ButlerReminders {
         if triggerDate > now {
             await Notify.schedule(
                 title: "Alfred needs re-signing",
-                body: "Tomorrow my signing runs out, master. Please reinstall me with iloader before then.",
+                body: "Tomorrow my signing runs out, master. Please install me again from your Mac before then, the same way as last time.",
                 at: triggerDate,
                 id: signingNotificationID
             )
@@ -43,7 +43,7 @@ enum ButlerReminders {
                 UserDefaults.standard.set(expirationDate.timeIntervalSince1970, forKey: warnedDateKey)
                 await Notify.schedule(
                     title: "Alfred needs re-signing",
-                    body: "Tomorrow my signing runs out, master. Please reinstall me with iloader before then.",
+                    body: "Tomorrow my signing runs out, master. Please install me again from your Mac before then, the same way as last time.",
                     at: now.addingTimeInterval(60),
                     id: signingNotificationID
                 )

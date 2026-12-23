@@ -53,6 +53,8 @@ final class Assistant: ObservableObject {
     @Published var micReady = false
     /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
     @Published var pilotRequest: PilotRequest?
+    /// Goes up when something started on another tab, so Alfred's own comes to the front.
+    @Published var homeAsked = 0
     /// A photo the owner picked for the next question. Memory only; it is used once, then dropped.
     @Published var pendingPhoto: UIImage?
     /// Goes up when the owner asks to share; the Screen button then opens iOS's sheet itself.
@@ -349,7 +351,7 @@ final class Assistant: ObservableObject {
                 guard active, self.canAsk, !self.pilotOpen else { self.agendaWaits(); return }
                 let allowed = await self.requestConsent(
                     title: "Shall I read today's agenda?",
-                    message: "Alfred will read Calendar events for the next 24 hours and reminders due today from this iPhone, then speak a short briefing. The agenda is composed locally and is not sent to your AI provider.",
+                    message: "Alfred will read Calendar events for the next 24 hours and reminders due today from this iPhone, then speak a short briefing. " + Words.staysHere("The agenda is composed locally and is not sent to your AI provider."),
                     approveTitle: "Read my agenda",
                     phase: .reading,
                     spokenYes: true
