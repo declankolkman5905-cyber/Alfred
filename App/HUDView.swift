@@ -5,7 +5,6 @@ import PhotosUI
 
 struct RootView: View {
     @ObservedObject private var assistant = Assistant.shared
-    @ObservedObject private var focusShield = Assistant.shared.focusShield
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = 0
 
