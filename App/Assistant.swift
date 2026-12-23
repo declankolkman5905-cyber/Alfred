@@ -320,7 +320,10 @@ final class Assistant: ObservableObject {
         guard line.isIdle else { phase = .thinking; return }
         shareAtName()   // after a request, never before it: an approval could not be shown under iOS's sheet
         phase = !pilotActive && voice.isRunning && (settings.alwaysListen || voice.mode == .command) ? .listening : .sleeping
-        deliverPendingFocusShieldDigest()
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.deliverPendingFocusShieldDigest()
+        }
     }
 
     /// The expiry digest is kept until Alfred is in front, unlocked and between turns.
@@ -1377,7 +1380,7 @@ final class Assistant: ObservableObject {
 
     func runBriefing() {
         // Not marked as given, so the owner still gets it.
-        guard !DeviceLock.isLocked else { briefingHeld = todayKey; tell(DeviceLock.line); return }
+        guard !DeviceLock.isLocked else { briefingHeld = todayKey; tell(DeviceLock.line, priority: .urgent); return }
         briefingHeld = nil
         UserDefaults.standard.set(todayKey, forKey: "lastBriefing")
         let topics = settings.newsTopics.isEmpty ? "the top stories" : settings.newsTopics
