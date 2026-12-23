@@ -280,6 +280,7 @@ struct StepKind {
     /// Runs one now, through the same path as a spoken name, so Stop ends it too.
     func start(_ r: Routine) {
         wanted = r
+        Assistant.shared.homeAsked += 1   // the answer is written on Alfred's own tab
         Assistant.shared.run(Self.sentence(r), speak: true)
     }
 
@@ -563,11 +564,11 @@ struct RoutineEditor: View {
             }
             Section {
                 Button("Save") {
-                    if let p = Routines.shared.save(draft) { problem = p } else { dismiss() }
+                    if let p = Routines.shared.save(draft) { show(p) } else { dismiss() }
                 }
                 .frame(minHeight: 44)
                 Button("Try it now") {
-                    problem = Routines.problem(draft, others: []) ?? ""
+                    show(Routines.problem(draft, others: []) ?? "")
                     if problem.isEmpty { Routines.shared.start(draft) }
                 }
                 .frame(minHeight: 44)
@@ -588,6 +589,12 @@ struct RoutineEditor: View {
         .eveningPage()
         .navigationTitle(draft.name.isEmpty ? "New routine" : draft.name)
         .toolbar { EditButton() }
+    }
+
+    /// The reason is written far from the button, so VoiceOver reads it out too.
+    private func show(_ reason: String) {
+        problem = reason
+        if !reason.isEmpty { UIAccessibility.post(notification: .announcement, argument: reason) }
     }
 
     private var time: Binding<Date> {

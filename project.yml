@@ -58,11 +58,11 @@ targets:
           - CFBundleURLName: com.myjarvis.app.alfred
             CFBundleURLSchemes: [alfred]
         NSMicrophoneUsageDescription: "Alfred listens for its name and your requests."
-        NSSpeechRecognitionUsageDescription: "Alfred turns your voice into text on this iPhone."
-        NSCalendarsFullAccessUsageDescription: "Alfred can read and add calendar events when you ask."
-        NSCalendarsUsageDescription: "Alfred can read and add calendar events when you ask."
-        NSRemindersFullAccessUsageDescription: "Alfred can read and add reminders when you ask."
-        NSRemindersUsageDescription: "Alfred can read and add reminders when you ask."
+        NSSpeechRecognitionUsageDescription: "Alfred turns your voice into text on this iPhone, or by Apple where your iPhone can't do it itself."
+        NSCalendarsFullAccessUsageDescription: "Alfred reads and adds calendar events when you ask, and changes or deletes them only after you approve."
+        NSCalendarsUsageDescription: "Alfred reads and adds calendar events when you ask, and changes or deletes them only after you approve."
+        NSRemindersFullAccessUsageDescription: "Alfred reads and adds reminders when you ask, and changes or deletes them only after you approve."
+        NSRemindersUsageDescription: "Alfred reads and adds reminders when you ask, and changes or deletes them only after you approve."
         NSContactsUsageDescription: "Alfred looks up people you ask it to text, call or email."
         NSLocationWhenInUseUsageDescription: "Alfred uses your location for weather and directions."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Alfred notices when you arrive home so he can welcome you and offer your evening agenda. Your home point stays on this iPhone."

@@ -663,7 +663,7 @@ enum Tools {
             let result = "About \(label) (\(String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)))."
             return untrusted(env, "location result", result)
         case "device_status":
-            guard await askRead(env, scope: "device", "Read iPhone status?", env.session.onPhone ? "Alfred will read this iPhone's battery and status. It stays on this iPhone." : "Alfred will read battery, temperature, network, storage and memory status from this iPhone. The summary will be sent to \(LLM.company) to answer this request.", approve: "Read status") else {
+            guard await askRead(env, scope: "device", "Read iPhone status?", env.session.onPhone ? "Alfred will read this iPhone's battery and status. " + Words.staysHere("It stays on this iPhone.") : "Alfred will read battery, temperature, network, storage and memory status from this iPhone. The summary will be sent to \(LLM.company) to answer this request.", approve: "Read status") else {
                 return consentDenied(env, "read iPhone status")
             }
             return untrusted(env, "device status", await MainActor.run { Telemetry.summary() })
@@ -672,7 +672,7 @@ enum Tools {
             guard !name.isEmpty else {
                 return env.fail("bad_input", "Please give me a contact name to look up, master.")
             }
-            guard await askRead(env, scope: ReadConsentScope.contact(name), "Look up this contact?", env.session.onPhone ? "Alfred wants to read contact details for \(name). They stay on this iPhone." : "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to \(LLM.company).", approve: "Look up contact") else {
+            guard await askRead(env, scope: ReadConsentScope.contact(name), "Look up this contact?", env.session.onPhone ? "Alfred wants to read contact details for \(name). " + Words.staysHere("They stay on this iPhone.") : "Alfred wants to read contact details for \(name). Those details will be included in your AI conversation and may be sent to \(LLM.company).", approve: "Look up contact") else {
                 return consentDenied(env, "looked up that contact")
             }
             return untrusted(env, "contacts", await ContactsService.find(name))
@@ -688,7 +688,7 @@ enum Tools {
             return await CalendarService.addReminder(title: title, due: due?.0, hasTime: due?.1 ?? false, notes: notes.isEmpty ? nil : notes)
         case "list_reminders":
             let all = s(a, "scope") == "all"
-            guard await askRead(env, scope: ReadConsentScope.reminders(all: all), "Read your reminders?", env.session.onPhone ? "Alfred will read your reminders. They stay on this iPhone." : "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to \(LLM.company).", approve: "Read reminders") else {
+            guard await askRead(env, scope: ReadConsentScope.reminders(all: all), "Read your reminders?", env.session.onPhone ? "Alfred will read your reminders. " + Words.staysHere("They stay on this iPhone.") : "Alfred will read your reminders and include relevant details in this AI conversation. The details may be sent to \(LLM.company).", approve: "Read reminders") else {
                 return consentDenied(env, "read your reminders")
             }
             return untrusted(env, "reminders", await CalendarService.listReminders(all: all))
@@ -707,7 +707,7 @@ enum Tools {
                                                   location: loc.isEmpty ? nil : loc, notes: notes.isEmpty ? nil : notes, allDay: (a["all_day"] as? Bool) ?? false)
         case "list_events":
             let days = wholeNumber(n(a, "days"), 1, 0...14)
-            guard await askRead(env, scope: ReadConsentScope.calendar(days: days), "Read your calendar?", env.session.onPhone ? "Alfred will read calendar events for the next \(days) day(s). They stay on this iPhone." : "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to \(LLM.company).", approve: "Read calendar") else {
+            guard await askRead(env, scope: ReadConsentScope.calendar(days: days), "Read your calendar?", env.session.onPhone ? "Alfred will read calendar events for the next \(days) day(s). " + Words.staysHere("They stay on this iPhone.") : "Alfred will read calendar events for the next \(days) day(s). Relevant details will be included in this AI conversation and may be sent to \(LLM.company).", approve: "Read calendar") else {
                 return consentDenied(env, "read your calendar")
             }
             return untrusted(env, "calendar", await CalendarService.listEvents(days: days))
