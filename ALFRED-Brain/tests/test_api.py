@@ -65,6 +65,25 @@ def chat_payload(**overrides):
     return payload
 
 
+def enable_openai_fallback(monkeypatch, *, gemini_used: int, anthropic_used: int):
+    """Make ChatGPT available while reporting the selected cloud budgets as exhausted."""
+    settings = main.app.state.settings
+    settings.openai_enabled = True
+    settings.openai_monthly_request_limit = 10
+    provider = FakeProvider("openai")
+    main.app.state.providers["openai"] = provider
+
+    async def get_provider_usage():
+        return {
+            "gemini": gemini_used,
+            "anthropic": anthropic_used,
+            "openai": 0,
+        }
+
+    monkeypatch.setattr(main.app.state.memory, "get_provider_usage", get_provider_usage)
+    return provider
+
+
 def test_chat_requires_a_valid_client_key(api_client) -> None:
     client, api_key = api_client
 
@@ -166,6 +185,51 @@ def test_auto_router_uses_gemini_for_coding_request(api_client) -> None:
 
     assert response.status_code == 200
     assert response.json()["provider"] == "gemini"
+
+
+def test_auto_route_reports_chatgpt_when_gemini_budget_is_exhausted(
+    api_client,
+    monkeypatch,
+) -> None:
+    client, api_key = api_client
+    chatgpt = enable_openai_fallback(monkeypatch, gemini_used=10, anthropic_used=0)
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(message="Please debug this Python function"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["provider"] == "openai"
+    assert data["model"] == chatgpt.model
+    assert "Gemini monthly request budget is exhausted" in data["route_reason"]
+    assert "ChatGPT (OpenAI)" in data["route_reason"]
+    assert "local" not in data["route_reason"].lower()
+
+
+def test_auto_route_reports_chatgpt_when_claude_budget_is_exhausted(
+    api_client,
+    monkeypatch,
+) -> None:
+    client, api_key = api_client
+    chatgpt = enable_openai_fallback(monkeypatch, gemini_used=10, anthropic_used=10)
+
+    response = client.post(
+        "/v1/chat",
+        json=chat_payload(message="Please perform a security audit"),
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["provider"] == "openai"
+    assert data["model"] == chatgpt.model
+    assert "Anthropic monthly request budget is exhausted" in data["route_reason"]
+    assert "ChatGPT (OpenAI)" in data["route_reason"]
+    assert "without claiming a Claude review" in data["route_reason"]
+    assert "local" not in data["route_reason"].lower()
 
 
 def test_auto_router_uses_collaboration_for_security_audit(api_client) -> None:
