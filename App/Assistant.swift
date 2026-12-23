@@ -373,7 +373,7 @@ final class Assistant: ObservableObject {
         }
         let photo = takePendingPhoto()
         greetNext = false   // the tea line belongs to the name alone
-        run(text, speak: true, image: photo)
+        run(text, speak: true, image: photo, aloud: true)
     }
 
     /// When he asked what to pilot: the next words are the answer. A new "Alfred" starts afresh.
@@ -613,7 +613,13 @@ final class Assistant: ObservableObject {
         return photo.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) }
     }
 
-    func run(_ text: String, speak: Bool, image: ImageInput? = nil, appPrompt: Bool = false) {
+    /// Silence while the AI thinks sounds as if he had not heard. After this many seconds he says so, once per question.
+    var patience = 3.0
+    /// The question came by voice and an AI answered: the owner may go on talking without saying the name.
+    private var talkOn = false
+
+    /// `aloud`: the owner spoke it, so the conversation may go on after the answer.
+    func run(_ text: String, speak: Bool, image: ImageInput? = nil, appPrompt: Bool = false, aloud: Bool = false) {
         let first = line.isIdle
         if first { startTurn() } else if voice.mode != .command && [.sleeping, .listening, .heard].contains(phase) { phase = .thinking }
         line.add { [weak self] id in
@@ -622,9 +628,22 @@ final class Assistant: ObservableObject {
                 guard await self.quiet() else { return }
                 self.startTurn()
             }
+            var moment = false
+            let t = self.turn, wait = self.patience
+            let aside = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard let self, !Task.isCancelled, speak, self.turn == t, self.line.speaks(id), [.thinking, .reading].contains(self.phase),
+                      self.consentPrompt == nil, !self.pilotActive, ![.command, .speaking].contains(self.voice.mode) else { return }
+                moment = true
+                self.voice.speak("One moment, master.", cached: true) {}
+            }
             let out = await self.process(text, image: image, appPrompt: appPrompt)
+            aside.cancel()
             if Task.isCancelled { return }
             if !out.text.isEmpty { self.addLog(self.settings.name, out.text) }
+            while moment, self.voice.mode == .speaking, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+            if Task.isCancelled { return }
+            self.talkOn = aloud && out.service != nil
             if speak && !out.text.isEmpty && self.line.speaks(id) {
                 // The owner may be asking the next thing, and a sheet's yes or no must not be mixed up with this answer.
                 guard await self.quiet(speechToo: false) else { return }
@@ -882,10 +901,11 @@ final class Assistant: ObservableObject {
         }
         guard !pilotActive else { return }
         let asked = out.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
-        if spoken && settings.followUp && asked && line.isIdle && pendingAction == nil && consentPrompt == nil {
+        // Beside music he would take the song for a question.
+        if spoken && settings.followUp && (asked || (talkOn && !voice.musicPlays())) && line.isIdle && pendingAction == nil && consentPrompt == nil {
             promptedOnce = true
             phase = .listening
-            voice.listenForCommand(timeout: 6)
+            voice.listenForCommand(timeout: asked ? 6 : 4)
         } else {
             standDown()
         }

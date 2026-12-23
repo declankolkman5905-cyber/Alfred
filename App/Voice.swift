@@ -212,6 +212,9 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         }
     }
 
+    /// Another app plays music, a film or directions.
+    var musicPlays: () -> Bool = { AVAudioSession.sharedInstance().isOtherAudioPlaying }
+
     /// Push-to-talk, follow-up questions, and "Jarvis?" with nothing after it.
     func listenForCommand(timeout: TimeInterval = 7) {
         guard start(forCommand: true) else { return }
@@ -796,7 +799,7 @@ struct VoiceSettingsSection: View {
                 .onChange(of: s.alwaysListen) { _, on in
                     if on { Assistant.shared.voice.start() } else { Assistant.shared.voice.stop(); Assistant.shared.voiceSettled() }
                 }
-            Toggle("Keep listening after questions", isOn: $s.followUp)
+            Toggle("Keep listening after he answers", isOn: $s.followUp)
             Toggle("Tea greeting when I only say Alfred", isOn: $s.teaGreeting)
             Toggle("Share my screen when I say Alfred", isOn: $s.shareOnName)
             Picker("Voice engine", selection: $s.voiceEngine) {

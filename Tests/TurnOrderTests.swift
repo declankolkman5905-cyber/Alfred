@@ -30,6 +30,7 @@ import XCTest
         a.voice.speaker = { [weak self] in self?.lines.append($0) }
         a.think = { [weak self] text, _, _ in try await self?.slow(text) ?? AgentOutcome(text: "", actions: []) }
         FirstStart.shared.close()   // on a fresh iPhone the guide is open, and "Talk" does nothing behind it
+        a.patience = 60   // a slow Mac must not add "One moment" to the other tests
         a.cancelCurrent()
         a.log = []
     }
@@ -40,6 +41,7 @@ import XCTest
         a.voice.stopSpeaking()
         try? await Task.sleep(nanoseconds: 100_000_000)
         a.voice.speaker = nil
+        a.patience = 3
         a.think = { try await Agent.run($0, image: $1, session: $2) }
         a.pilotOpen = false
         (s.alwaysListen, s.followUp, s.voiceEngine, s.approvalMode, s.screenMode) = was
@@ -95,6 +97,68 @@ import XCTest
         a.ask("two")
         await until("two answered") { shown.contains("Answer to two.") }
         XCTAssertEqual(shown.filter { $0 == "Answer to one." }.count, 1)
+    }
+
+    func testWhenTheAIIsSlowHeSaysSoOnceAndTheAnswerWaitsForThat() async {
+        a.patience = 0.05
+        held = ["one"]
+        a.ask("one", speak: true)
+        await until("he says so") { said == ["One moment, master."] }
+        held = []
+        await until("answered") { shown.contains("Answer to one.") }
+        await pause()
+        XCTAssertEqual(said.count, 1, "the answer must not cut him off")
+        endSpeech()
+        await until("the answer spoken") { said == ["One moment, master.", "Answer to one."] }
+        endSpeech()
+        held = ["two"]
+        a.ask("two")
+        await pause()
+        XCTAssertEqual(said.count, 2, "a typed question stays silent")
+        a.cancelCurrent()
+        a.ask("three", speak: true)
+        await until("three spoken") { said.last == "Answer to three." }
+        XCTAssertEqual(said.count, 3, "a quick answer needs no excuse")
+    }
+
+    func testAStopWhileHeAsksForAMomentEndsTheQuestion() async {
+        a.patience = 0.05
+        held = ["one"]
+        a.ask("one", speak: true)
+        await until("he says so") { said.count == 1 }
+        a.cancelCurrent()
+        held = []
+        await pause()
+        XCTAssertEqual(said, ["One moment, master."])
+        XCTAssertFalse(shown.contains("Answer to one."))
+    }
+
+    func testAConversationGoesOnWithoutHisName() async {
+        let was = (a.voice.musicPlays, a.voice.microphone)
+        defer { (a.voice.musicPlays, a.voice.microphone) = was }
+        (a.voice.musicPlays, a.voice.microphone) = ({ false }, false)   // only whether he wants to listen counts here
+        func afterwards(_ words: String, typed: Bool = false) async -> Assistant.Phase {
+            let before = said.count
+            if typed { a.ask(words, speak: true) } else { a.voice.onCommand?(words) }
+            await until("\(words) spoken") { said.count > before }
+            endSpeech()
+            await until("the end of \(words)") { a.phase != .speaking }
+            let phase = a.phase
+            a.cancelCurrent()
+            return phase
+        }
+        var phase = await afterwards("tell me about otters")
+        XCTAssertNotEqual(phase, .listening, "switched off in Settings")
+        s.followUp = true
+        phase = await afterwards("tell me about foxes")
+        XCTAssertEqual(phase, .listening)
+        phase = await afterwards("thanks")
+        XCTAssertNotEqual(phase, .listening, "that ends it")
+        phase = await afterwards("tell me about owls", typed: true)
+        XCTAssertNotEqual(phase, .listening, "typed: nobody is talking")
+        a.voice.musicPlays = { true }
+        phase = await afterwards("tell me about bees")
+        XCTAssertNotEqual(phase, .listening, "a song is no question")
     }
 
     func testASheetBelongsToOneQuestionAndTheNextWaits() async {
