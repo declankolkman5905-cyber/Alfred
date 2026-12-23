@@ -190,10 +190,11 @@ final class UsageToday: @unchecked Sendable {
         lock.unlock()
         let resting = models.compactMap { m in blocks[Self.key(p, m)].flatMap { $0.holds(now) ? $0 : nil } }
         let untils = resting.map(\.until)
-        // Without `why`, a model refused by the spend meter must not hide the limit on the others.
-        guard e.next, !e.gone, let soonest = untils.min(), untils.count == models.count || e.why == nil else { return e }
-        let who = p.short.prefix(1).uppercased() + p.short.dropFirst()
         var out = e
+        out.limit = e.next && resting.contains(where: \.limit)
+        // Without `why`, a model refused by the spend meter must not hide the limit on the others.
+        guard e.next, !e.gone, let soonest = untils.min(), untils.count == models.count || e.why == nil else { return out }
+        let who = p.short.prefix(1).uppercased() + p.short.dropFirst()
         out.message = "\(who) can't take my questions just now, master. It is likely to work again at \(clock(soonest))."
         out.why = e.why ?? (resting.contains(where: \.limit) ? "is at its usage limit" : "isn't working right now")
         out.back = "\(who) is likely to work again at \(clock(soonest))."

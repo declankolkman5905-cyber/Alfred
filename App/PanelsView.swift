@@ -163,6 +163,7 @@ struct SettingsView: View {
                         keyDraft = ""
                         let charges = s.freeOnly && !SpendRules.canBeFree(Spending.modelKey(keyFor, keyFor.models.first ?? ""))
                         keyNote = !Keychain.has("key." + keyFor.rawValue) ? "Key removed."
+                            : keyFor == .openrouter && s.secondAI ? "Key saved. Now choose its model under Who answers what, Second free AI."
                             : charges ? "Key saved. It stays unused while “Only free services” is on, under Spending."
                             : "Key saved. Now enter its price under Spending."
                     }

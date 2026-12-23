@@ -22,7 +22,8 @@ extension Provider {
 enum ModelChoice {
     /// `careful`: the everyday service, given more time to think.
     /// `local`: the small local AI, which gets only the question (LocalBrain).
-    enum Kind { case everyday, careful, hard, named, opinion, fallback, local }
+    /// `spare`: the second free AI, which also gets only the question (SecondAI).
+    enum Kind { case everyday, careful, hard, named, opinion, fallback, local, spare }
 
     /// How long the model may think: more only when the question needs it, as the owner is waiting.
     static func effort(_ kind: Kind) -> String { kind == .hard ? "high" : kind == .careful ? "medium" : "low" }
@@ -62,7 +63,7 @@ enum ModelChoice {
     static let memoryTools: Set<String> = ["search_memory", "forget", "run_agent"]
     /// Whether the service answering as `kind` is offered this tool.
     static func offers(_ tool: String, to kind: Kind) -> Bool {
-        kind == .local ? false : kind == .opinion ? webOnly.contains(tool) : getsMemories(kind) || !memoryTools.contains(tool)
+        kind == .local || kind == .spare ? false : kind == .opinion ? webOnly.contains(tool) : getsMemories(kind) || !memoryTools.contains(tool)
     }
 
     // MARK: the owner's words
@@ -113,7 +114,10 @@ enum ModelChoice {
         func mayJoin(_ p: Provider) -> Bool { others && p != home && order.contains(p) }
         func ready(_ p: Provider) -> Bool { mayJoin(p) && facts.usable(p, p.models[0]) }
         func stop(_ p: Provider, _ kind: Kind) -> Stop { Stop(service: p, models: p == home ? homeModels : [p.models[0]], kind: kind) }
-        func route(_ kind: Kind) -> Plan { .go(WhoAnswers.route(kind, more ? .more : WhoAnswers.fit(words, names: names), facts)) }
+        func route(_ kind: Kind) -> Plan {
+            let stops = WhoAnswers.route(kind, more ? .more : WhoAnswers.fit(words, names: names), facts)
+            return .go(SecondAI.mayGet(words, names: names) ? stops : stops.filter { $0.kind != .spare })
+        }
         /// For a service the owner named.
         func ask(_ p: Provider) -> Plan { .go(WhoAnswers.withFallbacks(p == home ? WhoAnswers.home(.everyday, facts) : stop(p, .named), facts)) }
         /// Why a service the owner named can't answer; nil when it can.
@@ -157,12 +161,14 @@ enum ModelChoice {
 
     /// The models Alfred may call, for the price list: those of the service in Settings, and for each other service
     /// with a key the one it answers with. The stronger model for hard questions and the small local one come last.
-    static func priced(home: Provider, homeModels: [String], keys: Set<Provider>, local: String = "") -> [(Provider, String)] {
+    static func priced(home: Provider, homeModels: [String], keys: Set<Provider>, local: String = "",
+                       spare: String = "") -> [(Provider, String)] {
         var all = homeModels.filter { !$0.isEmpty }.map { (home, $0) }
         for p in order where p != home && keys.contains(p) { all.append((p, p.models[0])) }
         for p in order where keys.contains(p) {
             if let m = p.hardModel, !all.contains(where: { $0 == (p, m) }) { all.append((p, m)) }
         }
+        if keys.contains(.openrouter) && !spare.isEmpty && !all.contains(where: { $0 == (.openrouter, spare) }) { all.append((.openrouter, spare)) }
         if home != .custom && !local.isEmpty { all.append((.custom, local)) }
         return all
     }
@@ -175,12 +181,13 @@ enum ModelChoice {
         case .fallback: return own
         case .opinion: return own || (isLast && !isPrivate)
         case .local: return !isPrivate
+        case .spare: return false
         case .everyday, .careful, .hard, .named: return own || !isPrivate
         }
     }
 
     /// Memories go to the service chosen for the request, never to one that only steps in or gives an opinion.
-    static func getsMemories(_ kind: Kind) -> Bool { ![.fallback, .opinion, .local].contains(kind) }
+    static func getsMemories(_ kind: Kind) -> Bool { ![.fallback, .opinion, .local, .spare].contains(kind) }
 
     /// An answer stays private while it may still repeat a private one: only web lookups lead away from it.
     static func isPrivate(saw: Bool, sentPrivate: Bool, tools: Set<String>) -> Bool {

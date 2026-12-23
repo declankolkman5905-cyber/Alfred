@@ -11,6 +11,8 @@ struct JarvisError: LocalizedError {
     var out = false
     /// When resting models are why: the sentence saying when one is likely to work again.
     var back: String?
+    /// One of the service's models is resting after a limit, whatever the last one tried said.
+    var limit = false
     /// The spending limit leaves no room for this call. A service that costs no more may still be asked.
     var overLimit = false
     var errorDescription: String? { message }

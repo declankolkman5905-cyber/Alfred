@@ -114,6 +114,8 @@ final class Settings: ObservableObject {
     @Published var localForEveryday: Bool { didSet { Self.d.set(localForEveryday, forKey: "localForEveryday") } }
     @Published var localModel: String { didSet { Self.d.set(localModel, forKey: "localModel") } }
     /// Only services that cost nothing may be called. On until the owner switches it off.
+    @Published var secondAI: Bool { didSet { Self.d.set(secondAI, forKey: "secondAI") } }
+    @Published var secondModel: String { didSet { Self.d.set(secondModel, forKey: "secondModel") } }
     @Published var freeOnly: Bool { didSet { Self.d.set(freeOnly, forKey: "freeOnly") } }
     /// The same switch for the spend meter, which runs off the main thread.
     static var freeOnlyNow: Bool { d.object(forKey: "freeOnly") as? Bool ?? true }
@@ -166,6 +168,8 @@ final class Settings: ObservableObject {
         claudeForHard = d.object(forKey: "claudeForHard") as? Bool ?? false
         localForEveryday = d.object(forKey: "localForEveryday") as? Bool ?? false
         localModel = d.string(forKey: "localModel") ?? ""
+        secondAI = d.object(forKey: "secondAI") as? Bool ?? false
+        secondModel = d.string(forKey: "secondModel") ?? ""
         freeOnly = Self.freeOnlyNow
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."

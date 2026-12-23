@@ -7,7 +7,7 @@ struct WhoAnswersSection: View {
 
     /// Changes with every setting the lines depend on.
     private var settings: String {
-        "\(s.providerRaw)|\(s.model)|\(s.useOtherServices)|\(s.freeOnly)|\(s.claudeForHard)|\(s.localForEveryday)|\(s.localModel)|\(s.baseURL)|\(s.screenMode)"
+        "\(s.providerRaw)|\(s.model)|\(s.useOtherServices)|\(s.freeOnly)|\(s.claudeForHard)|\(s.localForEveryday)|\(s.localModel)|\(s.baseURL)|\(s.screenMode)|\(s.secondAI)|\(s.secondModel)"
     }
 
     var body: some View {
@@ -23,6 +23,7 @@ struct WhoAnswersSection: View {
                     .accessibilityLabel("Model of the small local AI")
             }
             Toggle("Use Claude for hard research", isOn: $s.claudeForHard)
+            NavigationLink("Second free AI") { SecondAIView() }
         } header: {
             Text("Who answers what")
         } footer: {
