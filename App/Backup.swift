@@ -471,7 +471,7 @@ enum Backup {
     }
     private static func note(_ e: Earlier) throws {
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(e).write(to: before.appendingPathComponent("earlier.json"), options: .atomic)
+        try Protect.write(encoder.encode(e), to: before.appendingPathComponent("earlier.json"))
     }
     /// When the state that can be put back was set aside; nil when there is none.
     static var earlierDate: Date? { earlier().flatMap { $0.finished ? $0.date : nil } }
@@ -593,8 +593,8 @@ enum Backup {
             for p in parts {
                 let mine = Files.root.appendingPathComponent(p.rawValue)
                 if exists(mine) { try move(mine, before.appendingPathComponent(p.rawValue)) }
-                // Back to the usual class: Alfred also reads these while the iPhone is locked.
-                for u in all(next.appendingPathComponent(p.rawValue)) { try protect(u, .completeUntilFirstUserAuthentication) }
+                // Back to the class each of these has in Files.
+                for u in all(next.appendingPathComponent(p.rawValue)) { try protect(u, Protect.kind(mine)) }
                 try move(next.appendingPathComponent(p.rawValue), mine)
             }
             c.settings?.apply(to: s)

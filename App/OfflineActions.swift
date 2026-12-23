@@ -289,6 +289,10 @@ enum OfflineTimers {
     }
     private static func save(_ all: [Running]) { UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: key) }
 
+    /// A label is the owner's words: it goes once the timer has run out.
+    static func prune() { if UserDefaults.standard.data(forKey: key) != nil { save(running()) } }
+    static func forgetAll() { UserDefaults.standard.removeObject(forKey: key) }
+
     /// Returns the id to give the notification.
     static func add(label: String, end: Date) -> String {
         let id = "timer-" + UUID().uuidString
@@ -321,20 +325,38 @@ final class KeptQuestions: ObservableObject {
     static let shared = KeptQuestions()
     static let most = 10
     private static let file = "kept.json"
-    @Published private(set) var items: [KeptQuestion] = Files.read(file, as: [KeptQuestion].self) ?? []
+    @Published private(set) var items: [KeptQuestion] = []
+    private var unread = false
+    init() { reload() }
+    func reload() {
+        let l = Files.load(Self.file, as: [KeptQuestion].self)
+        if l.unread {
+            if !unread { items = [] }
+            unread = true
+            return
+        }
+        let held = unread ? items : []
+        items = (l.value ?? []) + held
+        unread = false
+        if !held.isEmpty { save() }
+    }
+    func refresh() { if unread { reload() } }
+    private func save() { if !unread { Files.write(Self.file, items) } }
 
     /// False when the list is full; nothing of the owner's is dropped to make room.
     func add(_ text: String) -> Bool {
+        if unread { reload() }
         if items.contains(where: { $0.text == text }) { return true }
         guard items.count < Self.most else { return false }
         items.append(KeptQuestion(text: String(text.prefix(800))))
-        Files.write(Self.file, items)
+        save()
         return true
     }
     func answered(_ text: String) { remove(Set(items.filter { $0.text == text }.map(\.id))) }
     func remove(_ gone: Set<UUID>) {
+        if unread { reload() }
         items.removeAll { gone.contains($0.id) }
-        Files.write(Self.file, items)
+        save()
     }
 }
 

@@ -6,6 +6,7 @@ struct MemoryView: View {
     @ObservedObject private var mem = MemoryStore.shared
     @State private var newFact = ""
     @State private var confirmClear = false
+    @State private var erasing = false
 
     var body: some View {
         let facts = Array(mem.facts.reversed())
@@ -44,6 +45,10 @@ struct MemoryView: View {
                 }
                 KeptQuestionsSection()
                 Section {
+                    NavigationLink("Past conversations") { PastConversationsView() }
+                    Button("Erase everything Alfred knows about me", role: .destructive) { erasing = true }
+                }
+                Section {
                     Button("Clear conversation history") { mem.clearHistory() }
                     Button("Erase all memories", role: .destructive) { confirmClear = true }
                 } footer: {
@@ -51,6 +56,7 @@ struct MemoryView: View {
                 }
             }
             .navigationTitle("Memory")
+            .sheet(isPresented: $erasing) { EraseEverythingView() }
             .confirmationDialog("Erase everything I remember?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Erase all memories", role: .destructive) { mem.clearAll() }
             }

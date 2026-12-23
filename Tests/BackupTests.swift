@@ -578,7 +578,7 @@ final class BackupTests: XCTestCase {
             if from.path.contains("/next/") {
                 moved += 1
                 let inside = seen.kind.filter { $0.key == short(from) || $0.key.hasPrefix(short(from) + "/") }
-                XCTAssertTrue(inside.values.allSatisfy { $0 == .completeUntilFirstUserAuthentication }, "usual class once in place")
+                XCTAssertTrue(inside.values.allSatisfy { $0 == Protect.kind(to) }, "its own class once in place")
                 XCTAssertFalse(inside.isEmpty)
             } else if moved == 0 {
                 XCTAssertEqual(seen.kind["next/history.json"], .complete, "still waiting")

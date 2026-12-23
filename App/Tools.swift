@@ -877,7 +877,7 @@ enum Research {
             let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HHmm"
             let title = question.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.prefix(8).joined(separator: " ")
             let url = Files.dir("Reports").appendingPathComponent("\(df.string(from: Date())) \(title).md")
-            try? ("# \(question)\n\n" + final).write(to: url, atomically: true, encoding: .utf8)
+            try? Protect.write(Data(("# \(question)\n\n" + final).utf8), to: url)
             let spoken = try await LLM.quick("Summarize this report in 2 or 3 spoken sentences, no markdown:\n\n\(final.prefix(12000))")
             return "Report saved as \"\(url.lastPathComponent)\" in the Reports tab. Summary: \(spoken)"
         } catch {
