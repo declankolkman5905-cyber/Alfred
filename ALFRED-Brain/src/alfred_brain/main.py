@@ -516,12 +516,25 @@ async def chat(
     automatic_route = payload.provider in (None, "auto") and settings.default_provider == "auto"
     if automatic_route:
         task_tier = classify_task(payload.message).tier
+        local_provider_label = (
+            "local Ollama"
+            if settings.local_provider_backend == "ollama"
+            else "local llama.cpp inference"
+        )
+        provider_label = {
+            "openai": "ChatGPT (OpenAI)",
+            "gemini": "Gemini",
+            "local": local_provider_label,
+        }.get(provider_name, provider_name)
         if (
             task_tier.value == "gemini"
             and settings.gemini_enabled
             and usage["gemini"] >= settings.gemini_monthly_request_limit
         ):
-            route_reason = "Gemini monthly request budget is exhausted; using local Ollama."
+            route_reason = (
+                "Gemini monthly request budget is exhausted; "
+                f"using {provider_label}."
+            )
         elif (
             task_tier.value == "collaborative"
             and settings.anthropic_enabled
@@ -529,11 +542,8 @@ async def chat(
             and usage["anthropic"] >= settings.anthropic_monthly_request_limit
         ):
             route_reason = (
-                "Anthropic monthly request budget is exhausted; using Gemini without "
-                "claiming a Claude review."
-                if provider_name == "gemini"
-                else "Anthropic monthly request budget is exhausted; using local inference "
-                "without claiming a Claude review."
+                "Anthropic monthly request budget is exhausted; "
+                f"using {provider_label} without claiming a Claude review."
             )
         elif (
             task_tier.value == "openai"
@@ -542,9 +552,8 @@ async def chat(
             and provider_name != "openai"
         ):
             route_reason = (
-                "OpenAI monthly request budget is exhausted; using local Ollama."
-                if provider_name == "local"
-                else f"OpenAI monthly request budget is exhausted; using {provider_name} instead."
+                "OpenAI monthly request budget is exhausted; "
+                f"using {provider_label} instead."
             )
     provider = providers.get(provider_name)
     if provider is None:
