@@ -22,7 +22,7 @@ enum Words {
 
     /// Things no other screen would tell him he can say.
     static let sayings = ["Teach me about fractions", "Quiz me on the planets", "When do I have to leave?", "Remind me when I have to leave", "Get a second opinion",
-                          "Undo that", "Make a problem note", "Lock down the lab", "Stand down"]
+                          "Undo that", "Make a problem note", "Lock down the lab", "Focus Shield for 45 minutes", "Shield status", "Note this for later: call the dentist", "Stand down"]
 }
 
 struct SayingsSection: View {
