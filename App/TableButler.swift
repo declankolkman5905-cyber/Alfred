@@ -95,6 +95,10 @@ enum TableButlerRules {
     }
 
     static let minimumSurfaceSide: Float = 0.20
+
+    static func acceptsHorizontalSurface(width: Float, depth: Float) -> Bool {
+        width >= minimumSurfaceSide && depth >= minimumSurfaceSide
+    }
 }
 
 /// Builds Alfred entirely from SceneKit primitives. No downloaded model, account, or network connection is needed.
@@ -241,6 +245,19 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         status = .idle
     }
 
+    func pauseForBackground() {
+        sceneView?.session.pause()
+        if status == .lookingForTable || status == .placed {
+            status = .interrupted
+        }
+    }
+
+    func resumeFromBackground() {
+        guard status == .interrupted,
+              TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video)) == .authorized else { return }
+        runTrackingSession(reset: false)
+    }
+
     private func runTrackingSession(reset: Bool) {
         guard ARWorldTrackingConfiguration.isSupported else {
             status = .unsupported
@@ -256,10 +273,17 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     }
 
     func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
+        placeButlerIfReady(in: node, anchor: anchor)
+    }
+
+    func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+        placeButlerIfReady(in: node, anchor: anchor)
+    }
+
+    private func placeButlerIfReady(in node: SCNNode, anchor: ARAnchor) {
         guard let plane = anchor as? ARPlaneAnchor,
               plane.alignment == .horizontal,
-              plane.extent.x >= TableButlerRules.minimumSurfaceSide,
-              plane.extent.z >= TableButlerRules.minimumSurfaceSide,
+              TableButlerRules.acceptsHorizontalSurface(width: plane.extent.x, depth: plane.extent.z),
               placedPlanes.insert(anchor.identifier).inserted else { return }
 
         let figure = TableButlerFigure.make()
@@ -310,6 +334,7 @@ private struct TableButlerCameraSurface: UIViewRepresentable {
 /// Present this screen from the app when the owner explicitly asks Alfred to join them on the table.
 struct TableButlerView: View {
     @StateObject private var controller = TableButlerController()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -343,6 +368,16 @@ struct TableButlerView: View {
         }
         .onAppear { controller.start() }
         .onDisappear { controller.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                controller.resumeFromBackground()
+            case .inactive, .background:
+                controller.pauseForBackground()
+            @unknown default:
+                controller.pauseForBackground()
+            }
+        }
         .accessibilityElement(children: .contain)
     }
 }
