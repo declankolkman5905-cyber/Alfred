@@ -85,8 +85,9 @@ and kind for sensitive topics, and to keep jokes affectionate rather than cruel.
 - The authenticated `GET /v1/status` endpoint reports local-model readiness and cloud settings.
 - These are request-count ceilings, not dollar-denominated billing meters. They do not account
   for differing input/output token prices or provider-side SDK retries.
-- When an automatic cloud route hits its configured request cap, ALFRED stays local. An
-  explicitly requested cloud route returns HTTP 429 at the cap.
+- When an automatic cloud route hits its configured request cap, ALFRED falls back to another
+  enabled cloud route or to the local model, and `route_reason` names the provider that really
+  answered. An explicitly requested cloud route returns HTTP 429 at the cap.
 - A failed local model call never silently triggers a paid provider.
 - Model outputs are untrusted data; the orchestrator does not grant tools or permissions.
 - Responses identify the provider, model, and routing reason.

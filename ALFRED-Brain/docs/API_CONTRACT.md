@@ -85,8 +85,9 @@ non-paid route, and `route_reason` states every downgrade.
 
 Explicitly selecting a disabled or unconfigured cloud provider returns `503`. An explicit cloud
 request that has exhausted its monthly request ceiling returns `429`. An automatic cloud route
-that hits its ceiling falls back to local Ollama and reports that decision. A local Ollama failure
-returns `502` and never triggers a paid fallback.
+that hits its ceiling falls back to another enabled cloud route or to the local model, and
+`route_reason` names the provider that really answered. A local Ollama failure returns `502` and
+never triggers a paid fallback.
 
 Example response:
 
