@@ -127,6 +127,12 @@ final class TableButlerPlacementGate: @unchecked Sendable {
         isForeground = foreground
     }
 
+    var hasPlaced: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hasPlacedButler
+    }
+
     func endSession() {
         lock.lock()
         defer { lock.unlock() }
@@ -309,7 +315,9 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         isForeground = false
         placementGate.setForeground(false)
         sceneView?.session.pause()
-        if status == .lookingForTable || status == .placed {
+        if placementGate.hasPlaced {
+            status = .placed
+        } else if status == .lookingForTable {
             status = .interrupted
         }
     }
@@ -339,7 +347,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         }
     }
 
-    private func runTrackingSession(reset: Bool) {
+    private func runTrackingSession(reset: Bool, keepPlaced: Bool = false) {
         guard ARWorldTrackingConfiguration.isSupported else {
             status = .unsupported
             return
@@ -350,7 +358,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         configuration.planeDetection = [.horizontal]
         let options: ARSession.RunOptions = reset ? [.resetTracking, .removeExistingAnchors] : []
         sceneView.session.run(configuration, options: options)
-        status = .lookingForTable
+        status = keepPlaced && placementGate.hasPlaced ? .placed : .lookingForTable
     }
 
     nonisolated func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
@@ -372,7 +380,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         node.addChildNode(figure)
 
         Task { @MainActor [weak self] in
-            guard let self, self.isVisible else { return }
+            guard let self, self.isVisible, self.isForeground, self.placementGate.hasPlaced else { return }
             self.status = .placed
         }
     }
@@ -388,14 +396,14 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     nonisolated func sessionWasInterrupted(_ session: ARSession) {
         Task { @MainActor [weak self] in
             guard let self, self.isVisible else { return }
-            self.status = .interrupted
+            self.status = self.placementGate.hasPlaced ? .placed : .interrupted
         }
     }
 
     nonisolated func sessionInterruptionEnded(_ session: ARSession) {
         Task { @MainActor [weak self] in
             guard let self, self.isVisible, self.isForeground else { return }
-            self.runTrackingSession(reset: false)
+            self.runTrackingSession(reset: false, keepPlaced: self.placementGate.hasPlaced)
         }
     }
 }
