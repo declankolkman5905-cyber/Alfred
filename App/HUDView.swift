@@ -303,6 +303,8 @@ struct HUDView: View {
 
                 Button { tapCore() } label: { CreatureView(phase: a.phase, level: voice.level) }
                     .buttonStyle(.plain)
+                    // The floating window starts from this layer, hidden behind the card. Never inside an `if`.
+                    .background(FloatingHost().padding(16).accessibilityHidden(true))
                     .accessibilityHint(a.phase.tapStops ? "Stops Alfred" : "Starts listening")
 
                 Text(a.phase.rawValue.uppercased())

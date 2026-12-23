@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         UIDevice.current.isBatteryMonitoringEnabled = true
         _ = SharedScreen.launched
         Assistant.shared.boot()
+        FloatingLink.start()
         UltronHost.shared.start()
         CrashReports.shared.start()
         Task { @MainActor in ArrivalBriefManager.shared.setup() }

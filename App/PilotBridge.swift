@@ -17,12 +17,12 @@ final class PilotController: ObservableObject {
         let reasons: [String]
     }
 
-    @Published private(set) var waiting = false
+    @Published private(set) var waiting = false { didSet { FloatingLink.changed() } }
     private var shareWait: Task<Void, Never>?
     @Published private(set) var entries: [PilotLogEntry] = []
     /// The latest instruction Jarvis spoke. The only model text shown.
     @Published private(set) var spoken: String?
-    @Published private(set) var running = false
+    @Published private(set) var running = false { didSet { FloatingLink.changed() } }
     @Published private(set) var outcome: String?
     @Published var confirmation: Confirmation?
 
@@ -47,6 +47,8 @@ final class PilotController: ObservableObject {
     private var speechToken = 0
     /// A sentence from the app (LLM or UltronHost) explaining the last failure. Never model text.
     private var problem: String?
+    /// The frame the model saw last, for showing where it points.
+    private var seen: PilotFrame?
     private var ownerAway = false
     private var unanswered = false
 
@@ -56,6 +58,7 @@ final class PilotController: ObservableObject {
     func startWhenShared(goal: String) {
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, !waiting, !goal.isEmpty else { return }
+        FloatingLink.pilot = self
         waiting = true
         outcome = nil
         Assistant.shared.pilot = self
@@ -109,6 +112,8 @@ final class PilotController: ObservableObject {
         problem = nil
         ownerAway = false
         unanswered = false
+        dropSeen()
+        FloatingLink.pilot = self
         running = true
         Assistant.shared.pilot = self
         // The pilot and the Assistant share one VoiceEngine: the Assistant stands aside until the run ends.
@@ -123,6 +128,7 @@ final class PilotController: ObservableObject {
 
     /// The emergency stop: sets the flag, cancels the run and answers any open question with no.
     func stop() {
+        dropSeen()
         if waiting {
             shareWait?.cancel()
             shareWait = nil
@@ -141,6 +147,7 @@ final class PilotController: ObservableObject {
     func allow(_ id: UUID) { resolveConfirmation(id, allowed: true) }
 
     private func finish(_ result: PilotOutcome) {
+        dropSeen()
         running = false
         task = nil
         confirmation = nil
@@ -169,6 +176,29 @@ final class PilotController: ObservableObject {
         }
     }
 
+    // MARK: the floating window
+
+    func keep(_ frame: PilotFrame) {
+        if !stopFlag.isStopped { seen = frame }
+    }
+
+    /// Shows where `action` points on the kept frame. Any other step takes the hand away.
+    func show(_ action: PilotAction) {
+        guard !stopFlag.isStopped else { return }
+        guard case let .point(x, y, text, _) = action, let frame = seen, frame.width > 0, frame.height > 0,
+              let source = CGImageSourceCreateWithData(frame.jpeg as CFData, nil),
+              let picture = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return FloatingLink.clearTarget() }
+        let spot = CGPoint(x: min(max(Double(x) / Double(frame.width), 0), 1),
+                           y: min(max(Double(y) / Double(frame.height), 0), 1))
+        FloatingLink.pointed(picture: picture, spot: spot, caption: String(text.prefix(80)))
+    }
+
+    private func dropSeen() {
+        seen = nil
+        FloatingLink.clearTarget()
+    }
+
     // MARK: the adapters
 
     private func dependencies() -> PilotDependencies {
@@ -176,6 +206,7 @@ final class PilotController: ObservableObject {
         return PilotDependencies(
             frame: { try Self.readFrame() },
             decide: { [weak self] goal, frame, history in
+                await self?.keep(frame)
                 do {
                     let reply = try await LLM.ask(Self.prompt(goal: goal, history: history),
                                                   image: ImageInput(mime: "image/jpeg", base64: frame.jpeg.base64EncodedString()),
@@ -199,6 +230,7 @@ final class PilotController: ObservableObject {
                 var confirmed = flags.takeConfirmed(action)
                 switch action {
                 case .point, .say:
+                    await self.show(action)
                     if let text = action.spokenText { await self.speak(text) }
                 case .openURL, .runShortcut:
                     var target: URL?
@@ -294,6 +326,7 @@ final class PilotController: ObservableObject {
         let json = (try? encoder.encode(history)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         return "Goal: \(goal)\(hint(for: goal))\nEarlier steps (JSON): \(json)"
             + "\nIf the screen shows only the Home Screen, the app switcher or Alfred himself, the user is still on the way to the app: reply wait, not done, unless the goal is on that screen."
+            + "\nA small floating window with a butler is Alfred himself; ignore it and never point at it."
     }
 
     /// The latest shared-screen frame: its bytes, pixel size and modification time.

@@ -766,6 +766,11 @@ struct VoiceSettingsSection: View {
         } footer: {
             Text(footer)
         }
+        Section {
+            Toggle("Show Alfred outside the app", isOn: $s.floatButler)
+        } footer: {
+            Text("When you leave me, a small window with me stays on the screen, and I stand on your Lock Screen. While you share your screen and I guide you, my hand shows where to tap.")
+        }
     }
 
     // MARK: iPhone voices
