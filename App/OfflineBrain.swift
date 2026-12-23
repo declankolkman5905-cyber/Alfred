@@ -6,6 +6,7 @@ enum OfflineIntent: Equatable {
     case tool(String, [String: String])
     case contact(Reach, name: String, body: String)
     case agenda(tomorrow: Bool)
+    case leave(for: String?, by: LeaveTime.Way, remind: Bool)
     case reminders(all: Bool)
     case cancelTimer(label: String?, all: Bool)
     case alarms(tomorrow: Bool)
@@ -171,7 +172,7 @@ private struct Parse {
             return m[2].isEmpty ? .ask("What shall it say, master?", stem: "text \(name) saying") : .contact(.text, name: name, body: m[2])
         }
         let t = RX.replace("(?:,? (?:please|master|alfred|jarvis|for me|thanks|thank you|right now|now))+$", head, with: "")
-        return timer(t) ?? alarm(t) ?? reminder(t) ?? phone(t) ?? diary(t) ?? phoneItself(t) ?? clockAndDates(t) ?? chance(t)
+        return leave(t) ?? timer(t) ?? alarm(t) ?? reminder(t) ?? phone(t) ?? diary(t) ?? phoneItself(t) ?? clockAndDates(t) ?? chance(t)
             ?? Sums.answer(t).map(OfflineIntent.say) ?? .unknown
     }
 
@@ -389,6 +390,14 @@ private struct Parse {
     }
 
     // MARK: the owner's day and memory
+    private func leave(_ t: String) -> OfflineIntent? {
+        let go = "(?:leave|set off|head (?:out|off))(?: (?:for|to get to) (?:my |the |our )?(.+?))?(?: (by car|on foot|walking|by (?:public transport|train|bus)))?"
+        let ask = match("(?:when|what time) (?:do i (?:have|need) to|should i|must i) \(go)", t)
+        let remind = match("(?:(?:remind|tell|warn|alert) me|let me know) when (?:i (?:have|need) to|i should|i must|it(?:'s| is) time to) \(go)", t)
+        guard let m = ask ?? remind, !OfflineParser.isDay(m[1]) else { return nil }
+        let way = m[2].lowercased()
+        return .leave(for: m[1].isEmpty ? nil : m[1], by: way.isEmpty || way == "by car" ? .car : way.hasPrefix("by") ? .transit : .foot, remind: ask == nil)
+    }
     private func diary(_ t: String) -> OfflineIntent? {
         let whats = "(?:what(?:'s| is| do i have)|read(?: me)?|tell me|show me)"
         if let m = match("(?:\(whats) )?(?:on )?(?:my |the )?(?:agenda|calendar|diary|schedule)(?: (?:for|look like))?(?: (today|tomorrow))?", t) {

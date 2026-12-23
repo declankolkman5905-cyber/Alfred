@@ -51,7 +51,9 @@ import SwiftUI
     /// Anything less clear, and everything while he teaches or quizzes, goes on to the AI.
     func everyday(_ text: String) async -> AgentOutcome? {
         guard !awaitsAnswer, !Tutor.shared.on else { return nil }
-        switch intent(text).0 {
+        let (what, words) = intent(text)
+        switch what {
+        case .leave(let about, let way, let remind): return await leave(about, way, remind, env(words))
         case .say, .coin, .dice, .battery, .alarms, .cancelAlarm, .agenda, .reminders: break
         case .tool(let name, _): guard Self.everydayTools.contains(name) else { return nil }
         default: return nil
@@ -178,6 +180,8 @@ import SwiftUI
             let battery = Self.unwrap(line).components(separatedBy: ", thermal")[0]
             return say(battery + ", master.")
         case .agenda(let tomorrow): return say(await agenda(tomorrow, env(words)))
+        case .leave(let about, let way, let remind):
+            return await leave(about, way, remind, env(words)) ?? say("I see no “\(about ?? "")” with a place in the next day, master. Put the place in Calendar and I can work it out.")
         case .reminders(let all):
             return say(await read("list_reminders", ["scope": all ? "all" : "today"], env(words)))
         case .tool(let name, let args):
@@ -252,6 +256,30 @@ import SwiftUI
         if tomorrow { return Self.short(Self.onlyLater(events, today: Date().formatted(date: .abbreviated, time: .omitted))) }
         events = Self.short(events)
         return events + "\n" + (await read("list_reminders", ["scope": "today"], env))
+    }
+
+    /// "The airport" may be a trip that is in no calendar.
+    static func leavesToAI(_ about: String?, _ visits: [LeaveTime.Visit], now: Date = Date()) -> Bool {
+        about != nil && LeaveTime.pick(visits, about: about, now: now) == nil
+    }
+
+    /// nil when what the owner named is not in the calendar: the AI may know more.
+    private func leave(_ about: String?, _ way: LeaveTime.Way, _ remind: Bool, _ env: ToolEnv) async -> AgentOutcome? {
+        func say(_ line: String) -> AgentOutcome { AgentOutcome(text: line, actions: []) }
+        // On a locked iPhone this says so and reads nothing.
+        let allowed = await Tools.askRead(env, tool: "list_events", scope: ReadConsentScope.calendar(days: 1), "Read your calendar?",
+                                          "Alfred will look for your next appointment. Apple Maps gets its place and where you are, for the travel time.", approve: "Read calendar")
+        let visits = allowed ? await CalendarService.visits() : nil
+        ActionLogStore.shared.record(tool: "list_events", outcome: visits != nil ? .done : allowed ? .failed : env.failureCode == "needs_approval" ? .waited : .declined,
+                                     code: visits != nil ? "ok" : allowed ? "no_access" : env.failureCode == "needs_approval" ? "needs_approval" : "consent_denied")
+        guard allowed else { return say(env.failureCode == "needs_approval" ? env.waitingLine : "Very good, master. I'll leave your calendar alone.") }
+        guard let visits else { return say(AgendaBrief.noAccess) }
+        if Self.leavesToAI(about, visits) { return nil }
+        let answer = await LeaveTime.plan(visits, about: about, way: way)
+        guard remind, let at = answer.leaveAt, !Task.isCancelled else { return say(answer.say) }
+        let line = await Tools.run("set_alarm", ["time": LeaveTime.stamp(at), "label": "Time to leave"], env: env)
+        if env.failureCode != nil || !env.actions.isEmpty { return await finish(env, line, at: LeaveTime.stamp(at)) }
+        return say("An alert is set for \(LeaveTime.clock(at)), master, though silent mode keeps it quiet. \(answer.facts) The traffic may change.")
     }
 
     private func memories(_ env: ToolEnv) async -> String {
