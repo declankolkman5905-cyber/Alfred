@@ -23,7 +23,7 @@ enum FloatingLink {
                    alwaysListen: Settings.shared.alwaysListen, micRunning: Assistant.shared.voice.isRunning)
         }
         butler.scene = {
-            scene(phase: Assistant.shared.phase, level: Double(Assistant.shared.voice.level),
+            scene(phase: Assistant.shared.phase, speaking: Assistant.shared.voice.mode == .speaking, level: Double(Assistant.shared.voice.level),
                   target: target, caption: caption, locked: DeviceLock.isLocked, sharing: SharedScreen.isLive)
         }
         butler.onStop = { if pilot?.running == true || pilot?.waiting == true { pilot?.stop() } }
@@ -71,9 +71,10 @@ enum FloatingLink {
         }
     }
 
-    static func scene(phase: Assistant.Phase, level: Double, target: FloatingScene.Target?, caption: String?,
+    /// `speaking`: during a pilot run the phase stays asleep while he talks.
+    static func scene(phase: Assistant.Phase, speaking: Bool = false, level: Double, target: FloatingScene.Target?, caption: String?,
                       locked: Bool, sharing: Bool) -> FloatingScene {
-        FloatingScene(pose: pose(phase), level: min(max(level, 0), 1), caption: caption, target: target)
+        FloatingScene(pose: speaking ? .talking : pose(phase), level: min(max(level, 0), 1), caption: caption, target: target)
             .safe(locked: locked, sharing: sharing)
     }
 }

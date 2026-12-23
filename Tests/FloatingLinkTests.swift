@@ -84,4 +84,9 @@ final class FloatingLinkTests: XCTestCase {
     func testThePilotIsToldToIgnoreTheWindow() {
         XCTAssertTrue(PilotController.prompt(goal: "x", history: []).contains("floating window with a butler is Alfred himself"))
     }
+
+    @MainActor func testHeTalksInTheWindowDuringAPilotRun() {
+        XCTAssertEqual(FloatingLink.scene(phase: .sleeping, speaking: true, level: 0.5, target: nil, caption: nil, locked: false, sharing: true).pose, .talking)
+        XCTAssertEqual(FloatingLink.scene(phase: .sleeping, level: 0, target: nil, caption: nil, locked: false, sharing: true).pose, .standby)
+    }
 }

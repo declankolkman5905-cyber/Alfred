@@ -29,6 +29,8 @@ final class FloatingButler: NSObject, ObservableObject {
     private var shown = FloatingScene()
     private var changedAt = CACurrentMediaTime()
     private var closing = false
+    /// Since when the window is up without a reason.
+    private var idleSince: CFTimeInterval?
     private var restoring = false
 
     func attach(_ layer: AVSampleBufferDisplayLayer) {
@@ -73,6 +75,11 @@ final class FloatingButler: NSObject, ObservableObject {
     private func tick() {
         guard !drawing, let renderer = layer?.sampleBufferRenderer else { return }
         let now = CACurrentMediaTime()
+        if isUp && !wanted() {
+            // Not at once: the microphone rests while he speaks, and iOS starts no window from the background.
+            if now - (idleSince ?? now) > FloatingRules.linger { idleSince = nil; close(); return }
+            idleSince = idleSince ?? now
+        } else { idleSince = nil }
         let value = scene()
         if value.target != shown.target || value.caption != shown.caption { changedAt = now }
         shown = value
@@ -162,6 +169,9 @@ extension FloatingButler: AVPictureInPictureSampleBufferPlaybackDelegate {
 }
 
 enum FloatingRules {
+    /// Seconds the window stays when nothing needs it any more.
+    static let linger: TimeInterval = 20
+
     /// Seconds between frames, nil for none. In front, one a second keeps a picture ready for the automatic start.
     static func interval(wanted: Bool, isUp: Bool) -> TimeInterval? {
         if isUp { return 1.0 / 12 }
