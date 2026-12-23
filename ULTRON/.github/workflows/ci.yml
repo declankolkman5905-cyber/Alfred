@@ -20,7 +20,9 @@ jobs:
     name: Rust kernel, C ABI, Python harness
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Rust toolchain
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
@@ -41,7 +43,7 @@ jobs:
           ./build/abi_test
       - name: C ABI under ASan, UBSan and leaks
         run: sh scripts/sanitize_c_abi.sh
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: "3.12"
       - name: Python harness
@@ -53,7 +55,9 @@ jobs:
     name: XCFramework and UltronKit (iOS)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Rust toolchain
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal \
