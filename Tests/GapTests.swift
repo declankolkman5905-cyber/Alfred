@@ -67,6 +67,18 @@ final class GapTests: XCTestCase {
         XCTAssertEqual(s.homeLon, was.1)
     }
 
+    /// The first sentence and the voice settings must not wait on the main thread for iOS to list its voices.
+    @MainActor func testTheVoicesAreNeverListedOnTheMainThread() async {
+        defer { VoiceEngine.listVoices = VoiceEngine.realVoices }
+        let butler = VoiceInfo(id: "gap", name: "Arthur", language: "en-GB", quality: .premium, isNovelty: false, isPersonal: false, gender: .male)
+        VoiceEngine.listVoices = { Thread.isMainThread ? [] : [butler] }
+        var got: [VoiceInfo]?
+        VoiceEngine.loadVoices { got = $0 }
+        XCTAssertNil(got, "it doesn't wait")
+        for _ in 0..<500 where got == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(got?.map(\.id), ["gap"])
+    }
+
     /// iOS can take its time over a cancel, and the screen must not stand still for it.
     @MainActor func testANotificationIsNeverCancelledOnTheMainThread() async {
         defer { Notify.remove = Notify.realRemove }

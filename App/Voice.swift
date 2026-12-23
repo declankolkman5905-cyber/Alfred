@@ -39,8 +39,8 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     private var speakDone: (() -> Void)?
     /// The iPhone-voice utterance being spoken now; callbacks about any other one are stale.
     private var current: AVSpeechUtterance?
-    /// The automatic (butler) voice's id, looked up once and again when installed voices change.
-    private var butlerID: String??
+    /// The automatic (butler) voice's id, looked up at the start and again when installed voices change; nil until then.
+    private var butlerID: String?
     /// For tests: speaks in place of the iPhone's voice.
     var speaker: ((AVSpeechUtterance) -> Void)?
     /// How long a text may take at most, in the slowest voice and with a cloud voice to fetch first.
@@ -65,6 +65,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         nc.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(mediaReset(_:)), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
         nc.addObserver(self, selector: #selector(voicesChanged), name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+        findButler()
     }
 
     static func requestPermissions(_ done: @escaping (Bool) -> Void) {
@@ -425,8 +426,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     /// No voice picked: for English the best British male voice installed, else the en-GB voice of today.
     private func automaticVoice(language: String) -> AVSpeechSynthesisVoice? {
         guard language.hasPrefix("en") else { return AVSpeechSynthesisVoice(language: language) }
-        if butlerID == nil { butlerID = .some(VoiceCatalog.britishButler(Self.installedVoices)?.id) }
-        if let id = butlerID ?? nil, let v = AVSpeechSynthesisVoice(identifier: id) { return v }
+        if let id = butlerID, let v = AVSpeechSynthesisVoice(identifier: id) { return v }
         return AVSpeechSynthesisVoice(language: "en-GB")
     }
 
@@ -439,7 +439,11 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     @objc private func voicesChanged() {
-        DispatchQueue.main.async { self.butlerID = nil }
+        DispatchQueue.main.async { self.findButler() }
+    }
+
+    private func findButler() {
+        Self.loadVoices { [weak self] in self?.butlerID = VoiceCatalog.britishButler($0)?.id }
     }
 
     /// Fetches the reply's audio from the chosen company, then plays it. Any failure
@@ -596,10 +600,17 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
                          isNovelty: v.voiceTraits.contains(.isNoveltyVoice), isPersonal: v.voiceTraits.contains(.isPersonalVoice), gender: g)
     }
 
-    /// Every installed iPhone voice, Personal Voices included (listed only once allowed).
-    /// Slow: call it from onAppear, never from a view body.
-    static var installedVoices: [VoiceInfo] {
-        AVSpeechSynthesisVoice.speechVoices().map(info)
+    /// Every installed iPhone voice, Personal Voices included (listed only once allowed). Swapped for a stand-in in tests.
+    static var listVoices: () -> [VoiceInfo] = realVoices
+    static let realVoices: () -> [VoiceInfo] = { AVSpeechSynthesisVoice.speechVoices().map(info) }
+
+    /// iOS can need seconds for the list, so it is never asked on the main thread; `done` runs there.
+    static func loadVoices(_ done: @escaping ([VoiceInfo]) -> Void) {
+        let list = listVoices
+        DispatchQueue.global(qos: .userInitiated).async {
+            let voices = list()
+            DispatchQueue.main.async { done(voices) }
+        }
     }
 
     static var personalVoiceStatus: AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus {
@@ -743,7 +754,7 @@ struct VoiceSettingsSection: View {
             }
         }
         .pickerStyle(.navigationLink)
-        .onAppear(perform: reloadVoices)
+        .onAppear { reloadVoices() }
         .onChange(of: s.language) { _, _ in regroupVoices() }
         .onChange(of: allLanguages) { _, _ in regroupVoices() }
         .onChange(of: s.showNoveltyVoices) { _, _ in regroupVoices() }
@@ -764,11 +775,14 @@ struct VoiceSettingsSection: View {
         return installed.first { $0.id == s.voiceID && !$0.isPersonal }
     }
 
-    private func reloadVoices() {
-        installed = VoiceEngine.installedVoices
-        personalList = VoiceCatalog.personal(installed)
+    private func reloadVoices(then done: @escaping () -> Void = {}) {
         personalStatus = VoiceEngine.personalVoiceStatus
-        regroupVoices()
+        VoiceEngine.loadVoices { voices in
+            installed = voices
+            personalList = VoiceCatalog.personal(voices)
+            regroupVoices()
+            done()
+        }
     }
 
     private func regroupVoices() {
@@ -782,10 +796,11 @@ struct VoiceSettingsSection: View {
             case .notDetermined:
                 Button("Allow Alfred to use my Personal Voice") {
                     VoiceEngine.requestPersonalVoice { status in
-                        reloadVoices()
-                        personalStatus = status
-                        note = status == .authorized && personalList.isEmpty
-                            ? "No Personal Voice yet. Make one in Settings › Accessibility › Personal Voice." : ""
+                        reloadVoices {
+                            personalStatus = status
+                            note = status == .authorized && personalList.isEmpty
+                                ? "No Personal Voice yet. Make one in Settings › Accessibility › Personal Voice." : ""
+                        }
                     }
                 }
             case .authorized:
@@ -801,7 +816,7 @@ struct VoiceSettingsSection: View {
                 EmptyView()
             }
         }
-        .onAppear(perform: reloadVoices)
+        .onAppear { reloadVoices() }
     }
 
     // MARK: cloud voices
