@@ -51,6 +51,7 @@ import SwiftUI
         if !offline() {
             do {
                 let out = try await ai()
+                try Task.checkCancellation()   // stopped: nobody hears this answer
                 // A kept question leaves the list only once a service has answered it.
                 if out.service != nil { KeptQuestions.shared.answered(text) }
                 return out

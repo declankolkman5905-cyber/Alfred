@@ -41,6 +41,8 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     private var current: AVSpeechUtterance?
     /// The automatic (butler) voice's id, looked up once and again when installed voices change.
     private var butlerID: String??
+    /// For tests: speaks in place of the iPhone's voice.
+    var speaker: ((AVSpeechUtterance) -> Void)?
     private var levelTick = 0
     private var player: AVAudioPlayer?
     private var cloudTask: Task<Void, Never>?
@@ -55,6 +57,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         synth.delegate = self
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        nc.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(mediaReset(_:)), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
         nc.addObserver(self, selector: #selector(voicesChanged), name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
     }
@@ -389,7 +392,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         u.rate = Float(s.speechRate)
         u.pitchMultiplier = 0.95
         current = u
-        synth.speak(u)
+        if let speaker { speaker(u) } else { synth.speak(u) }
     }
 
     /// No voice picked: for English the best British male voice installed, else the en-GB voice of today.
@@ -590,10 +593,32 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             if type == .began {
                 self.stopTask()
                 self.stopCloud()
+                MainActor.assumeIsolated { Assistant.shared.cutShort() }
                 self.abandonSpeech()
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.restartEngine() }
             }
+        }
+    }
+    /// Headphones pulled out or out of reach: he doesn't go on over the loudspeaker.
+    @objc private func routeChanged(_ n: Notification) {
+        guard let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { Assistant.shared.cutShort() }
+            if self.mode == .speaking { self.stopSpeaking() }   // the pilot's line, or a question about a sheet
+            guard self.isRunning else { return }
+            // Without "always listen" nothing may hold the microphone on.
+            guard Settings.shared.alwaysListen else {
+                self.stop()
+                MainActor.assumeIsolated { Assistant.shared.voiceSettled() }
+                return
+            }
+            // The microphone went with them; the iPhone's own needs a fresh engine.
+            self.engine.stop()
+            self.engine = AVAudioEngine()
+            self.tapInstalled = false
+            self.restartEngine()
         }
     }
     @objc private func mediaReset(_ n: Notification) {
