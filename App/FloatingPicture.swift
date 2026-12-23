@@ -172,7 +172,8 @@ enum FloatingPicture {
             line(outline, ink, 4)
         }
 
-        // Black sleeve, running out of the window.
+        // Black sleeve. It fades out below the cuff, or it would hide too much of the screen.
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         let sleeve = path { s in
             s.move(to: pt(-35, 180))
             s.addCurve(to: pt(-70, 700), control1: pt(-48, 270), control2: pt(-62, 500))
@@ -187,6 +188,12 @@ enum FloatingPicture {
             s.move(to: pt(20, 200))
             s.addCurve(to: pt(42, 500), control1: pt(30, 290), control2: pt(38, 400))
         }, rgb(0.24, 0.27, 0.4, 1), 5)
+        if let fade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [rgb(0, 0, 0, 0), rgb(0, 0, 0, 1)] as CFArray, locations: [0, 1]) {
+            ctx.setBlendMode(.destinationOut)
+            ctx.drawLinearGradient(fade, start: pt(0, 215), end: pt(0, 330), options: [.drawsAfterEndLocation])
+        }
+        ctx.endTransparencyLayer()
+        ctx.setBlendMode(.normal)
 
         // Index finger and back of the hand, one shape.
         let palm = path { s in
