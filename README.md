@@ -39,8 +39,9 @@ Two more can help, both off by default: a small AI on your own computer for smal
 | iOS | Does he work? | Tested? |
 | --- | --- | --- |
 | 27 | Yes | iOS 27.3, on a simulated iPhone 14 Plus and iPhone 18 Pro |
-| 18 and 26 | Built for them | Not tested |
-| 17 | Built for it, without the "Talk to Alfred" button, which needs iOS 18 | Not tested |
+| 26 | Yes | iOS 26.5, on a simulated iPhone 14 Plus and iPhone 17 Pro |
+| 18 | Built for it | Not tested: Apple no longer offers it for testing in this Xcode |
+| 17 | Built for it, without the "Talk to Alfred" button, which needs iOS 18 | Not tested, for the same reason |
 | 16 and older | **Not compatible.** The app uses parts that Apple added in iOS 17 | No |
 
 iOS 17 runs on the iPhone XS, XR and newer. Not for iPad, Mac or Apple Watch.
