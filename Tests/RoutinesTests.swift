@@ -85,8 +85,8 @@ import XCTest
         Settings.shared.approvalMode = "always"
         let (out, sheets) = await run(routine("Desk", [say("First."), battery, torch, say("Last.")]), [true, false, true])
         XCTAssertEqual(sheets, ["Read iPhone status?", "Turn on the flashlight?", "Go on with your routine?"])
-        XCTAssertTrue(out.text.hasPrefix("Battery "), out.text)
-        XCTAssertTrue(out.text.hasSuffix("; I didn't switch the flashlight, master. First. Last."), out.text)
+        XCTAssertTrue(out.text.hasPrefix("First. Battery "), out.text)
+        XCTAssertTrue(out.text.hasSuffix("; I didn't switch the flashlight, master. Last."), out.text)
     }
 
     func testARefusedStepAsksAndGoesOnOnlyWithAYes() async {
@@ -209,5 +209,118 @@ import XCTest
         XCTAssertEqual(Routines.fact(events, list, tomorrow: true, today: "Dec 22, 2026"), "1 appointment tomorrow: Dentist")
         XCTAssertEqual(Routines.fact(RoutineStep(tool: "list_reminders"), "- a\n- b (due x)\n- c\n- d"), "4 reminders: a, b, c and 1 more")
         XCTAssertEqual(Routines.stepLabel(torch, 2, of: 3), "Step 2 of 3, Flashlight, On: Yes")
+    }
+
+    private func sheet() async {
+        for _ in 0..<300 where a.consentPrompt == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    private let home = RoutineStep(tool: "directions", args: ["destination": "Home", "mode": "driving"])
+    private func alarm(_ ask: String) -> RoutineStep { RoutineStep(tool: "set_alarm", args: ["time": "07:00", "ask": ask]) }
+
+    func testStopDropsWhatWasPrepared() async {
+        _ = MemoryStore.shared.remember("The test teapot is blue")
+        defer { MemoryStore.shared.delete(MemoryStore.shared.matches("test teapot")) }
+        let task = Task { await r.run(routine("Home", [home, RoutineStep(tool: "forget", args: ["about": "test teapot"])])) }
+        await sheet()
+        r.heardNo("stop")
+        a.resolveConsent(false)
+        let out = await task.value
+        XCTAssertEqual(out.actions.count, 0)
+        XCTAssertEqual(out.text, "I've stopped there.")
+    }
+
+    func testAClockHelperDoesNotReplaceWhatWasPrepared() async {
+        let helpers = Settings.shared.helpers
+        defer { Settings.shared.helpers = helpers }
+        Settings.shared.helpers = [Helper(name: "Jarvis Alarm", about: "alarm"), Helper(name: "Jarvis Timer", about: "timer")]
+        let (out, sheets) = await run(routine("Home", [home, alarm("yes")]), [])
+        XCTAssertEqual(sheets, [])
+        XCTAssertEqual(out.actions.map(\.tool), ["directions"])
+        XCTAssertTrue(out.text.contains("only one thing"), out.text)
+        let timer = RoutineStep(tool: "set_timer", args: ["minutes": "5"])
+        let (two, _) = await run(routine("Home", [timer, alarm("no")]), [])
+        XCTAssertEqual(two.actions.map(\.tool), ["set_timer"])
+    }
+
+    func testOnePercentIsOnePercent() async {
+        Settings.shared.approvalMode = "always"
+        let task = Task { await r.run(routine("Dim", [RoutineStep(tool: "set_brightness", args: ["level": "1"])])) }
+        await sheet()
+        XCTAssertEqual(a.consentPrompt?.message, "Alfred will set brightness to 1 percent.")
+        a.resolveConsent(false)
+        _ = await task.value
+    }
+
+    func testTimesHeCannotReadAreRefused() {
+        for time in ["25:00", "7:75"] { XCTAssertNotNil(Routines.stepProblem(RoutineStep(tool: "set_alarm", args: ["time": time, "ask": "no"])), time) }
+        for due in ["tomorrow at 9", "6 pm tonight", "25:00"] {
+            XCTAssertNotNil(Routines.stepProblem(RoutineStep(tool: "create_reminder", args: ["title": "Bins", "due": due])), due)
+        }
+        XCTAssertNil(Routines.stepProblem(RoutineStep(tool: "create_reminder", args: ["title": "Bins"])))
+    }
+
+    func testABareReminderTimeIsTheNextOne() async {
+        Settings.shared.approvalMode = "always"
+        let task = Task { await r.run(routine("Bed", [RoutineStep(tool: "create_reminder", args: ["title": "Bins", "due": "00:01"])])) }
+        await sheet()
+        let next = Tools.parseWhen("00:01", future: true)?.0.formatted(date: .abbreviated, time: .shortened) ?? "?"
+        XCTAssertTrue(a.consentPrompt?.message.contains("Due: \(next)") == true, a.consentPrompt?.message ?? "no sheet")
+        a.resolveConsent(false)
+        _ = await task.value
+    }
+
+    func testALaterWakeWordLosesNoRoutine() {
+        let words = Settings.shared.wakeWords
+        defer { Settings.shared.wakeWords = words }
+        XCTAssertNil(r.save(routine("Gym", [battery])))
+        XCTAssertNil(r.save(routine("Friday gym", [battery])))
+        XCTAssertNotNil(r.match("run my gym routine"))
+        Settings.shared.wakeWords = words + ", friday"
+        r.load()
+        XCTAssertFalse(r.unreadable)
+        XCTAssertEqual(r.list.count, 5)
+        // Two names now sound the same: neither is heard, and the screen says why.
+        XCTAssertNil(r.match("run my gym routine"))
+        XCTAssertNotNil(r.list.last.flatMap(r.clash))
+    }
+
+    func testStartingAgainClearsTheOldNotifications() async throws {
+        let (pending, cancel) = (r.pending, r.cancel)
+        defer { (r.pending, r.cancel) = (pending, cancel) }
+        var cancelled: [String] = []
+        r.pending = { ["routine-old", "timer-1"] }
+        r.cancel = { cancelled.append($0) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: r.url)
+        r.load()
+        let task = Task { await r.startAgain() }
+        await sheet()
+        a.resolveConsent(true)
+        await task.value
+        XCTAssertEqual(cancelled, ["routine-old"])
+    }
+
+    func testLeavingTheAppAtTheAlarmQuestionIsNoNo() async {
+        let task = Task { await r.run(routine("Bed", [alarm("yes"), say("Sleep well.")])) }
+        await sheet()
+        a.appEnteredBackground()
+        let out = await task.value
+        XCTAssertFalse(out.text.contains("No alarm"), out.text)
+        XCTAssertTrue(out.text.hasSuffix("I've stopped there."), out.text)
+    }
+
+    func testATimeWithNotificationsOffIsSaid() async {
+        let access = FirstStart.shared.access
+        defer { FirstStart.shared.access = access }
+        FirstStart.shared.access = PermissionAccess(hearing: { .granted }, askHearing: { $0(true) }, notices: { .refused }, askNotices: {})
+        var timed = routine("Gym time", [battery])
+        timed.minute = 60
+        XCTAssertNil(r.save(timed))
+        for _ in 0..<300 where !r.silent { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(r.silent)
+        timed.minute = nil
+        XCTAssertNil(r.save(timed))
+        XCTAssertFalse(r.silent)
     }
 }

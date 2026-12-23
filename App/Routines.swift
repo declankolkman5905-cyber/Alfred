@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import SwiftUI
+import UserNotifications
 
 /// Several steps with one sentence. A routine is not an approval: every step goes through Tools.run alone,
 /// in a session of its own, so the same gate asks as when the owner asks for that one thing.
@@ -72,10 +73,17 @@ struct StepKind {
     static let most = 20
     static let version = 1
     static let unreadableLine = "I can't read your routines, master, so I won't run any."
+    static let silentLine = "Notifications are off, master, so no reminder will come. Allow them in iPhone Settings for Alfred."
 
     @Published private(set) var list: [Routine] = []
     @Published private(set) var unreadable = false
 
+    /// A time was saved but notifications are off.
+    @Published private(set) var silent = false
+
+    /// Changed only by tests.
+    var pending: () async -> [String] = { await UNUserNotificationCenter.current().pendingNotificationRequests().map(\.identifier) }
+    var cancel: (String) -> Void = { Notify.cancel($0) }
     var offline: () -> Bool = { NetMonitor.shared.status == "offline" }
     /// Changed only by tests.
     var url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ultron/routines.json")
@@ -150,12 +158,19 @@ struct StepKind {
             || Tools.parseWhen(a["time"] ?? "") == nil: return "Alarm: give a time like 07:00, master."
         case "set_timer" where !(Double(a["minutes"] ?? "").map { $0 > 0 && $0 <= 10_080 } ?? false): return "Timer: give the minutes as a number, master."
         case "set_brightness" where ActionGate.brightness(a["level"]) == nil: return "Brightness: give 0 to 100, master."
+        // Tools would drop a time it can't read and add a reminder that never rings.
+        case "create_reminder" where a["due"] != nil && !(a["due"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+            && Tools.parseWhen(a["due"] ?? "") == nil: return "New reminder: give a time like 18:00, master."
         default: return nil
         }
     }
 
     static func problem(_ r: Routine, others: [String]) -> String? {
-        if let p = nameProblem(r.name, others: others) { return p }
+        nameProblem(r.name, others: others) ?? stepsProblem(r)
+    }
+
+    /// What can't change with the settings, so it may judge the whole file.
+    private static func stepsProblem(_ r: Routine) -> String? {
         if r.steps.isEmpty { return "Add a step, master." }
         if r.steps.count > mostSteps { return "A routine has at most eight steps, master." }
         if let m = r.minute, !(0..<1440).contains(m) { return "That time won't do, master." }
@@ -179,7 +194,8 @@ struct StepKind {
     static func decode(_ data: Data) -> [Routine]? {
         guard let s = try? JSONDecoder().decode(Stored.self, from: data), s.version == version, s.check == check(s.routines),
               s.routines.count <= most, Set(s.routines.map(\.id)).count == s.routines.count else { return nil }
-        for r in s.routines where problem(r, others: s.routines.filter { $0.id != r.id }.map(\.name)) != nil { return nil }
+        // Not the names: a new wake word must not lose every routine. A clashing one is just not heard.
+        guard s.routines.allSatisfy({ stepsProblem($0) == nil }) else { return nil }
         return s.routines
     }
 
@@ -225,17 +241,19 @@ struct StepKind {
     func startAgain() async {
         guard unreadable, await Assistant.shared.requestConsent(title: "Start your routines again?", message: "The routines file can't be read. It will be replaced by the three ready-made ones, all off.",
                                                                 approveTitle: "Replace", phase: .approving) else { return }
+        // The old file's ids can't be read, so every routine's notification goes.
+        for id in await pending() where id.hasPrefix("routine-") { cancel(id) }
         unreadable = false
         list = []
         _ = write(Self.readyMade())
     }
 
     private func schedule(old: [Routine], new: [Routine]) {
-        for r in old { Notify.cancel("routine-" + r.id.uuidString) }
+        for r in old { cancel("routine-" + r.id.uuidString) }
         let timed = new.filter { $0.on && $0.minute != nil }
-        guard !timed.isEmpty else { return }
+        guard !timed.isEmpty else { silent = false; return }
         Task {
-            await Notify.requestPermission()
+            silent = !(await FirstStart.shared.canNotify())
             for r in timed {
                 let m = r.minute ?? 0
                 await Notify.daily(hour: m / 60, minute: m % 60, id: "routine-" + r.id.uuidString, title: r.name,
@@ -244,12 +262,15 @@ struct StepKind {
         }
     }
 
+    /// Why a saved routine isn't heard any more, or nil.
+    func clash(_ r: Routine) -> String? { Self.nameProblem(r.name, others: list.filter { $0.id != r.id }.map(\.name)) }
+
     // MARK: starting
     /// Only the whole name as a sentence, or "run my … routine". Routines that are off are not heard.
     func match(_ text: String) -> Routine? {
         let said = Assistant.nameless(text)
         return list.first { r in
-            guard r.on else { return false }
+            guard r.on, clash(r) == nil else { return false }
             let name = NSRegularExpression.escapedPattern(for: Self.key(r.name))
             return said == Assistant.nameless(r.name)
                 || said.range(of: "^(?:(?:can|could|will|would) you )?(?:run|start) (?:my |the )?\(name)(?: routine)?$", options: .regularExpression) != nil
@@ -299,7 +320,9 @@ struct StepKind {
 
     func run(_ r: Routine) async -> AgentOutcome {
         let mine = stops
-        var facts: [String] = [], words: [String] = []
+        /// What he says at the end, in the order of the steps; `words` are the owner's own.
+        var parts: [(text: String, words: Bool)] = []
+        var readyAt: Int?
         var opens: PendingAction?
         /// Why he had to stop without asking.
         var blocked: String?
@@ -308,17 +331,19 @@ struct StepKind {
             if ended { break }
             // Checked here too: nothing unknown is run, wherever the routine came from.
             guard Self.stepProblem(step) == nil, let kind = StepKind.of(step.tool) else {
-                facts.append("I skipped a step I don't know"); continue
+                parts.append(("I skipped a step I don't know", false)); continue
             }
-            if step.tool == "say" { words.append(step.args["text"] ?? ""); continue }
+            if step.tool == "say" { parts.append((step.args["text"] ?? "", true)); continue }
+            let queued = opens != nil
             let result = await perform(step, kind, opens: &opens)
             if ended { break }
+            if !queued && opens != nil { readyAt = parts.count }
             let problem: String
             switch result {
-            case .done(let line), .no(let line): facts.append(line); continue
+            case .done(let line), .no(let line): parts.append((line, false)); continue
             // Nothing can be asked now, so he stops here.
             case .waiting(let line): blocked = line; stop(); continue
-            case .failed(let line): facts.append(line); problem = line
+            case .failed(let line): parts.append((line, false)); problem = line
             }
             if at < r.steps.count - 1 {
                 let on = await Assistant.shared.requestConsent(title: "Go on with your routine?", message: "\(problem). Shall I do the other steps?",
@@ -326,19 +351,31 @@ struct StepKind {
                 if !on { stop() }
             }
         }
-        var said: [String] = []
-        if !facts.isEmpty {
+        // Stopped means nothing more happens: what was prepared is not opened, or called ready.
+        if ended {
+            if let at = readyAt { parts.remove(at: at) }
+            parts.removeAll { $0.words }
+        }
+        let lastFact = parts.lastIndex { !$0.words }
+        var said: [String] = [], facts: [String] = []
+        for (at, part) in parts.enumerated() {
+            if part.words { said.append(part.text); continue }
+            facts.append(part.text)
+            if at + 1 < parts.count && !parts[at + 1].words { continue }
             let all = facts.joined(separator: "; ")
-            said.append(all.prefix(1).uppercased() + all.dropFirst() + ", master.")
+            said.append(all.prefix(1).uppercased() + all.dropFirst() + (at == lastFact ? ", master." : "."))
+            facts = []
         }
         if ended { said += [blocked, "I've stopped there."].compactMap { $0 } }
-        else { said += words }
-        return AgentOutcome(text: said.isEmpty ? "Very good, master." : said.joined(separator: " "), actions: opens.map { [$0] } ?? [])
+        return AgentOutcome(text: said.isEmpty ? "Very good, master." : said.joined(separator: " "), actions: ended ? [] : opens.map { [$0] } ?? [])
     }
 
     private func perform(_ step: RoutineStep, _ kind: StepKind, opens: inout PendingAction?) async -> Result {
         let a = step.args
-        if kind.opens && opens != nil { return .failed("I can open only one thing in a routine") }
+        // A Clock helper shortcut makes a timer or alarm open another app too.
+        let helper = ["set_timer": "timer", "set_alarm": "alarm"][step.tool]
+        let queues = kind.opens || Settings.shared.helpers.contains { h in helper.map(h.name.lowercased().contains) ?? false }
+        if queues && opens != nil { return .failed("I can open only one thing in a routine") }
         if step.tool == "get_weather" && offline() { return .failed("I need the internet for the weather") }
         // What he would have said to ask for this one thing, from the owner's own fixed values.
         let spoken: String
@@ -361,14 +398,26 @@ struct StepKind {
         if step.tool == "set_alarm" && a["ask"] == "yes" && Settings.shared.approvalMode == "smart" {
             guard !session.locked, Assistant.shared.canShowPrompt else { return .waiting(env.waitingLine) }
             let time = a["time"] ?? ""
+            let backgrounds = Assistant.shared.backgroundCount
             if !(await Assistant.shared.requestConsent(title: "Set an alarm?", message: "Shall I set an alarm for \(time)?", approveTitle: "Set alarm",
                                                        phase: .approving, spokenYes: true, spoken: "Shall I set an alarm for \(time)?")) {
+                // Leaving the app is not a no.
+                if await Assistant.shared.leftScreen(since: backgrounds) { return .waiting(env.waitingLine) }
                 return .no("no alarm")
             }
         }
         var args: [String: Any] = a
         let tomorrow = step.tool == "list_events" && a["day"] == "tomorrow"
         if step.tool == "list_events" { args = ["days": tomorrow ? "2" : "1"] }
+        // The field says percent; the gate would take "1" for all of it.
+        if step.tool == "set_brightness" { args["level"] = (a["level"] ?? "").trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(["%"])) + "%" }
+        // A bare time in a routine means the next time it comes round.
+        if step.tool == "create_reminder", let due = a["due"], !due.contains("-"), let next = Tools.parseWhen(due, future: true) {
+            let full = DateFormatter()
+            full.locale = Locale(identifier: "en_US_POSIX")
+            full.dateFormat = "yyyy-MM-dd'T'HH:mm"
+            args["due"] = full.string(from: next.0)
+        }
         let raw = await Tools.run(step.tool, args, env: env)
         if let action = env.actions.first {
             var stamped = ConsentPolicy.stamp(action, await env.facts(), mode: Settings.shared.approvalMode)
@@ -461,12 +510,14 @@ struct RoutinesView: View {
                     .frame(minHeight: 44)
                     .accessibilityLabel("Routine \(r.name)")
                     NavigationLink("Edit \(r.name)") { RoutineEditor(draft: r) }.frame(minHeight: 44)
+                    if r.on, let why = routines.clash(r) { Text(why).font(.footnote) }
                 }
                 if !routines.unreadable {
                     NavigationLink("New routine") { RoutineEditor(draft: Routine(name: "", steps: [], on: true)) }.frame(minHeight: 44)
                 }
             } footer: {
-                Text(problem.isEmpty ? "Say a routine's name, or “run my … routine”. Every step still asks you as it would by itself." : problem)
+                Text(!problem.isEmpty ? problem : routines.silent ? Routines.silentLine
+                     : "Say a routine's name, or “run my … routine”. Every step still asks you as it would by itself.")
             }
         }
         .navigationTitle("Routines")

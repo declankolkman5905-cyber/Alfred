@@ -313,7 +313,7 @@ enum Tools {
             let mi = Int(m[2]) ?? 0
             if m[3].hasPrefix("p") && h < 12 { h += 12 }
             if m[3].hasPrefix("a") && h == 12 { h = 0 }
-            var d = Calendar.current.date(bySettingHour: h, minute: mi, second: 0, of: Date()) ?? Date()
+            guard var d = Calendar.current.date(bySettingHour: h, minute: mi, second: 0, of: Date()) else { return nil }
             if future && d <= Date() { d = Calendar.current.date(byAdding: .day, value: 1, to: d) ?? d }
             return (d, true)
         }
