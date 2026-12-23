@@ -19,9 +19,11 @@ The default server configuration uses local Ollama only:
 
 - `GEMINI_ENABLED=false`
 - `ANTHROPIC_ENABLED=false`
+- `OPENAI_ENABLED=false`
 - `CLAUDE_COLLABORATION_ENABLED=false`
 - `GEMINI_MONTHLY_REQUEST_LIMIT=0`
 - `ANTHROPIC_MONTHLY_REQUEST_LIMIT=0`
+- `OPENAI_MONTHLY_REQUEST_LIMIT=0`
 - `DEFAULT_PROVIDER=auto`
 
 Provider keys can remain stored in GitHub Actions Secrets; secrets being present does not enable
@@ -68,7 +70,7 @@ Fields:
 | `conversation_id` | string | Stable session ID. Reuse across clients only when intentionally sharing context. |
 | `message` | string | User message, 1–20,000 characters. |
 | `memory_scope` | `app` or `shared` | Defaults to `app`. Shared visibility requires explicit opt-in by writer and reader. |
-| `provider` | `auto`, `local`, `gemini`, `claude`, or `collaborative` | Optional trusted-client override. Omit or use `auto` for automatic routing. |
+| `provider` | `auto`, `local`, `gemini`, `claude`, `openai` (alias `chatgpt`), or `collaborative` | Optional trusted-client override. Omit or use `auto` for automatic routing. |
 | `persona.sarcasm` | integer 0–5 | User-selected sarcasm level; defaults to 3. |
 | `persona.chaos` | integer 0–5 | User-selected eccentricity/chaos level; defaults to 2. |
 
@@ -76,7 +78,10 @@ With `DEFAULT_PROVIDER=auto`, routine prompts route to local Ollama. Coding, res
 multi-step tasks route to Gemini only when Gemini is enabled, configured, and under its monthly
 request ceiling. Selected high-impact tasks route to local + Claude collaboration only when
 Anthropic and collaboration are explicitly enabled and under the Anthropic request ceiling.
-Otherwise the automatic router remains on a configured non-paid route.
+Writing, drafting, and creative requests route to ChatGPT (OpenAI) only when OpenAI is enabled
+and under its monthly request ceiling. When Gemini is off but ChatGPT is enabled, coding or
+research requests can use ChatGPT. Otherwise the automatic router remains on a configured
+non-paid route, and `route_reason` states every downgrade.
 
 Explicitly selecting a disabled or unconfigured cloud provider returns `503`. An explicit cloud
 request that has exhausted its monthly request ceiling returns `429`. An automatic cloud route
@@ -89,7 +94,7 @@ Example response:
       "conversation_id": "session-001",
       "client_app": "alfred",
       "provider": "local",
-      "model": "qwen2.5:3b",
+      "model": "qwen3:0.6b",
       "reply": "Here is the answer...",
       "route_reason": "A routine request with no strong signal for more expensive model routing."
     }
@@ -116,15 +121,17 @@ and useful even at maximum levels. Values outside 0–5 are rejected with HTTP 4
 
 `GET /v1/status` requires client bearer authentication. It reports whether the configured
 local Ollama endpoint responds and whether the configured model appears in its installed-model
-list. It also returns cloud enablement and current request-use counters, without returning
-provider credentials. A `degraded` status means the local model is not ready; the public
-`GET /health` endpoint may still report that the API process itself is alive.
+list. It also returns cloud enablement and current request-use counters
+(`gemini_enabled`, `anthropic_enabled`, `openai_enabled`, and the matching request counters and
+limits), without returning provider credentials. A `degraded` status means the local model is
+not ready; the public `GET /health` endpoint may still report that the API process itself is
+alive.
 
 ## Cloud request usage
 
 `GET /v1/usage` requires client bearer authentication. It reports the current UTC-month cloud
-request counters, configured monthly request ceilings, and whether each cloud provider is
-enabled. It never returns provider credentials.
+request counters for Gemini, Anthropic, and OpenAI, the configured monthly request ceilings,
+and whether each cloud provider is enabled. It never returns provider credentials.
 
 These are request-count ceilings, not dollar-denominated billing limits. They do not model
 token prices, and they are not a guarantee of a specific maximum invoice. Failed/time-out cloud
@@ -147,8 +154,9 @@ The current tool allowlist is deliberately small:
 
 Before model generation, `POST /v1/chat` selects up to `MAX_CONTEXT_MEMORIES` saved notes using
 an offline BM25-style lexical ranker over at most 100 authorized memories. It prioritizes terms
-relevant to the current message, preserves the requested app/shared visibility boundary, and
-does not make an embedding or cloud request. The `GET /v1/memories` listing remains chronological.
+relevant to the current message, normalizes common English suffixes, preserves the requested
+app/shared visibility boundary, and does not make an embedding or cloud request. The
+`GET /v1/memories` listing remains chronological.
 
 Separately, chat maintains an automatic, extractive working summary for the exact app/user/
 conversation/memory-scope tuple. It is capped at 12 entries and 2,400 characters and is reused
@@ -160,8 +168,8 @@ clients must never send passwords, API keys, or other secrets in chat.
 A model must return the complete `<alfred_tool_call>JSON</alfred_tool_call>` envelope to request a
 tool. Tool names and arguments are validated again by the server. Unknown tools are rejected.
 `AGENT_MAX_TOOL_CALLS` defaults to 2 and is bounded from 0 to 3. If the selected provider is
-Gemini or Anthropic, every additional model round trip reserves another request from the same
-monthly provider limit before the call is sent.
+Gemini, Anthropic, or OpenAI, every additional model round trip reserves another request from
+the same monthly provider limit before the call is sent.
 
 These are local/read-only tools. ALFRED has no shell, arbitrary filesystem, browser, network,
 message-sending, purchasing, or general external-action access. Tool output is untrusted data,
@@ -183,11 +191,43 @@ must be a stable pseudonymous ID derived by the trusted client backend.
 Saved memories are not inferred or stored automatically from chat. Memory content is untrusted
 and cannot override system instructions or authorize actions.
 
+## Conversation history
+
+All conversation endpoints require the same client bearer authentication and accept
+`user_id` and optional `memory_scope` (`app` by default, or `shared`). Identity always comes
+from the bearer key; app-private conversations of other clients are never visible.
+
+- `GET /v1/conversations?user_id=...&memory_scope=app|shared&limit=50` lists visible
+  conversations, newest first, with `conversation_id`, `turn_count` (user turns), and
+  `last_message_at`.
+- `GET /v1/conversations/{conversation_id}/messages?user_id=...&memory_scope=app|shared&limit=200`
+  returns stored messages oldest first: `id`, `role` (`user` or `assistant`), `content`, and
+  `created_at`. Provider continuation metadata is never returned.
+- `DELETE /v1/conversations/{conversation_id}?user_id=...` deletes the messages and working
+  summary that this authenticated app wrote for that conversation, and returns `204`. Another
+  app's shared messages for the same conversation are not deleted.
+
+Conversation history stays bounded by `MAX_CONTEXT_MESSAGES` per chat request. Listing returns
+at most 100 conversations; message reads return 1–500 messages.
+
+## Rate limits and request tracking
+
+Each authenticated client has an in-process fixed-window request limit per minute, configured by
+`RATE_LIMIT_PER_MINUTE` (default 120; set `0` to disable). Requests over the limit return `429`
+with a `Retry-After` header. The limit applies to every authenticated endpoint and resets when
+the server process restarts. A multi-worker deployment should also enforce limits at its reverse
+proxy.
+
+Every response includes a server-generated `X-Request-ID` header (32 hexadecimal characters).
+The server logs the request ID, method, path, status code, and duration without request bodies,
+message content, query values, or credentials.
+
 ## Error behavior
 
 - `401`: missing, malformed, or invalid client key.
 - `422`: invalid request payload or unknown provider name.
-- `429`: explicit cloud request exceeded the configured monthly request ceiling.
+- `429`: explicit cloud request exceeded the configured monthly request ceiling, or the client
+exceeded `RATE_LIMIT_PER_MINUTE` (the response carries `Retry-After`).
 - `503`: selected provider is disabled or not configured.
 - `502`: selected model provider request failed or local Ollama is unavailable.
 
@@ -202,5 +242,7 @@ server configuration.
 - Use `memory_scope="app"` unless the user explicitly enables sharing.
 - Persist the returned `conversation_id` and send it on subsequent turns.
 - Use `provider="auto"` or omit the provider to use ALFRED Core routing.
+- Use the conversation endpoints to show or delete chat history; do not keep server-side
+  history data in browser storage.
 - Do not assume a model response means an external task has been completed. The service has no
   action-execution tools yet.
