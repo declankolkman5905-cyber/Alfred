@@ -19,7 +19,9 @@ enum LearnParser {
         guard let c = g(#"^(?:(?:hey|ok|okay)[,\s]+)?(?:(?:alfred|jarvis|ultron)\b[\s,.:;!\-]*)?learn this\b[\s,.:;\-]*(.*)$"#, raw) else { return nil }
         let body = c[1].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return .problem(howLine) }
-        guard let sep = g(#"^(.+?)\s*(?:=|:|\bmeans\b)\s*(.+)$"#, body) else {
+        // "=" first, so a time in the name ("7:30 wake up = say hi") is not cut at the colon.
+        let sep = g(#"^(.+?)\s*=\s*(.+)$"#, body) ?? g(#"^(.+?)\s*(?::|\bmeans\b)\s*(.+)$"#, body)
+        guard let sep else {
             return .problem("Give it a name and its steps, master, like: learn this: Friday tidy up = say time to tidy; set a timer for 10 minutes.")
         }
         let quotes = CharacterSet(charactersIn: " \"'“”")
@@ -38,37 +40,57 @@ enum LearnParser {
         return .lesson(name: name, steps: steps)
     }
 
-    /// Steps are split on ";", then "then". A comma only splits when every piece is a step,
-    /// so "text Sam saying hi, I am late" stays one step.
+    /// Steps are split on ";", then "then" and commas inside each piece, but only when
+    /// every part is a step the parser knows. So "text Sam saying hi, I am late" stays one step.
     static func parts(_ text: String) -> [String] {
-        func clean(_ list: [String]) -> [String] {
-            list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let bySemi = split(text, on: #"\s*;\s*"#)
+        if bySemi.count > 1 { return bySemi.flatMap { subparts($0) } }
+        return subparts(text)
+    }
+
+    /// " then " and commas split a piece only when every part is a known step.
+    /// So "flashlight on, brightness 40" is two steps, while "say Ready, then go" and
+    /// "text Sam saying I will call then leave" stay whole with their words untouched.
+    static func subparts(_ text: String) -> [String] {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return [] }
+        for pattern in [#"\s+\bthen\b\s+"#, #"\s*,\s*"#] {
+            let pieces = split(t, on: pattern)
+            if pieces.count > 1, pieces.allSatisfy({ step($0) != nil }) { return pieces }
         }
-        let bySemi = clean(text.components(separatedBy: ";"))
-        if bySemi.count > 1 { return bySemi }
-        let byThen = clean(text.replacingOccurrences(of: #"\bthen\b"#, with: "|", options: [.regularExpression, .caseInsensitive]).components(separatedBy: "|"))
-        if byThen.count > 1 { return byThen }
-        let byComma = clean(text.components(separatedBy: ","))
-        if byComma.count > 1, byComma.allSatisfy({ step($0) != nil }) { return byComma }
-        return clean([text])
+        return [t]
+    }
+
+    /// Splits on a regular expression, keeping the order and dropping empty parts.
+    static func split(_ text: String, on pattern: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [text] }
+        let ns = text as NSString
+        var out: [String] = []
+        var start = 0
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out.append(ns.substring(with: NSRange(location: start, length: m.range.location - start)))
+            start = m.range.location + m.range.length
+        }
+        out.append(ns.substring(from: start))
+        return out.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     /// One step of the handful Alfred can do; nil for anything else, so nothing unknown is ever saved.
     static func step(_ raw: String) -> RoutineStep? {
+        // `s` keeps the owner's punctuation for words he will say or send; `bare` drops a final . ! ? for commands.
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bare = s.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
         if let c = g(#"^say\s*[:,]?\s+(.+)$"#, s) { return RoutineStep(tool: "say", args: ["text": c[1]]) }
-        if let c = g(#"^(?:turn\s+)?(on|off)\s+(?:the\s+)?flashlight$"#, s) ?? g(#"^(?:turn\s+)?(?:the\s+)?flashlight\s+(on|off)$"#, s) {
+        if let c = g(#"^(?:turn\s+)?(on|off)\s+(?:the\s+)?flashlight$"#, bare) ?? g(#"^(?:turn\s+)?(?:the\s+)?flashlight\s+(on|off)$"#, bare) {
             return RoutineStep(tool: "flashlight", args: ["on": c[1].lowercased() == "on" ? "true" : "false"])
         }
-        if let c = g(#"^(?:set\s+)?(?:a\s+)?timer\s+(?:for\s+)?(\d+)\s*(?:minutes?|mins?)(?:\s*,?\s*(?:called|named|labelled|labeled)\s+(.+))?$"#, s) {
+        if let c = g(#"^(?:set\s+)?(?:a\s+)?timer\s+(?:for\s+)?(\d+)\s*(?:minutes?|mins?)(?:\s*,?\s*(?:called|named|labelled|labeled)\s+(.+))?$"#, bare) {
             var a = ["minutes": c[1]]
             if !c[2].isEmpty { a["label"] = c[2] }
             return RoutineStep(tool: "set_timer", args: a)
         }
-        if let c = g(#"^(?:set\s+)?(?:an?\s+)?alarm\s+(?:for|at)\s+(.+)$"#, s) {
+        if let c = g(#"^(?:set\s+)?(?:an?\s+)?alarm\s+(?:for|at)\s+(.+)$"#, bare) {
             var when = c[1].trimmingCharacters(in: .whitespaces)
             let ask = g(#"\bask me\b"#, when) != nil
             when = when.replacingOccurrences(of: #"\s*(?:,|and)?\s*ask me(?:\s+first)?$"#, with: "", options: [.regularExpression, .caseInsensitive])
@@ -76,7 +98,7 @@ enum LearnParser {
             guard let time = clock(when) else { return nil }
             return RoutineStep(tool: "set_alarm", args: ["time": time, "ask": ask ? "yes" : "no"])
         }
-        if let c = g(#"^remind me to\s+(.+)$"#, s) {
+        if let c = g(#"^remind me to\s+(.+)$"#, bare) {
             var title = c[1].trimmingCharacters(in: .whitespaces)
             var due: String?
             if let t = g(#"^(.+?)\s+(?:at|by)\s+(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)$"#, title) {
@@ -89,20 +111,20 @@ enum LearnParser {
             if let due { a["due"] = due }
             return RoutineStep(tool: "create_reminder", args: a)
         }
-        if let c = g(#"^(?:set\s+)?(?:the\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*%?$"#, s) {
+        if let c = g(#"^(?:set\s+)?(?:the\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*%?$"#, bare) {
             return RoutineStep(tool: "set_brightness", args: ["level": c[1]])
         }
-        if let c = g(#"^(?:open|launch)\s+(?:the\s+)?(.+)$"#, s) {
+        if let c = g(#"^(?:open|launch)\s+(?:the\s+)?(.+)$"#, bare) {
             var name = c[1].trimmingCharacters(in: .whitespaces)
             if name.lowercased().hasSuffix(" app") { name = String(name.dropLast(4)) }
             if name.lowercased().hasPrefix("the ") { name = String(name.dropFirst(4)) }
             return name.isEmpty ? nil : RoutineStep(tool: "open_app", args: ["name": name])
         }
-        if let c = g(#"^play\s+(.+?)\s+on\s+(spotify|apple(?:\s+music)?)$"#, s) {
+        if let c = g(#"^play\s+(.+?)\s+on\s+(spotify|apple(?:\s+music)?)$"#, bare) {
             return RoutineStep(tool: "play_music", args: ["query": c[1], "app": c[2].lowercased().hasPrefix("spotify") ? "spotify" : "apple"])
         }
-        if let c = g(#"^play\s+(.+)$"#, s) { return RoutineStep(tool: "play_music", args: ["query": c[1], "app": "apple"]) }
-        if let c = g(#"^(?:directions|route)\s+to\s+(.+)$"#, s) {
+        if let c = g(#"^play\s+(.+)$"#, bare) { return RoutineStep(tool: "play_music", args: ["query": c[1], "app": "apple"]) }
+        if let c = g(#"^(?:directions|route)\s+to\s+(.+)$"#, bare) {
             var place = c[1].trimmingCharacters(in: .whitespaces)
             var mode = "driving"
             let modes: [(String, String)] = [(#"^(.+?)\s+(?:by car|driving)$"#, "driving"), (#"^(.+?)\s+(?:on foot|walking)$"#, "walking"), (#"^(.+?)\s+(?:by transit|by bus|by train|transit)$"#, "transit")]
@@ -117,24 +139,24 @@ enum LearnParser {
         if let c = g(#"^(?:text|message|send a message to)\s+(.+?)\s+(?:saying|that says|with)\s+(.+)$"#, s) {
             return RoutineStep(tool: "send_message", args: ["to": c[1], "body": c[2]])
         }
-        if let c = g(#"^call\s+(.+)$"#, s) { return RoutineStep(tool: "call", args: ["number": c[1]]) }
+        if let c = g(#"^call\s+(.+)$"#, bare) { return RoutineStep(tool: "call", args: ["number": c[1]]) }
         if let c = g(#"^(?:email|send an email to|send email to)\s+(\S+@\S+)\s+about\s+(.+?)\s+(?:saying|with)\s+(.+)$"#, s) {
             return RoutineStep(tool: "send_email", args: ["to": c[1], "subject": c[2], "body": c[3]])
         }
         if let c = g(#"^(?:email|send an email to|send email to)\s+(\S+@\S+)\s+(?:saying|with)\s+(.+)$"#, s) {
             return RoutineStep(tool: "send_email", args: ["to": c[1], "body": c[2]])
         }
-        if let c = g(#"^(?:run|start)\s+(?:the\s+)?shortcut\s+(.+)$"#, s) { return RoutineStep(tool: "run_shortcut", args: ["name": c[1]]) }
-        if g(#"^(?:(?:get|check)\s+)?(?:the\s+)?weather$"#, s) != nil { return RoutineStep(tool: "get_weather") }
-        if let c = g(#"^(?:(?:get|check)\s+)?(?:the\s+)?weather\s+(?:in|for)\s+(.+)$"#, s) { return RoutineStep(tool: "get_weather", args: ["place": c[1]]) }
-        if let c = g(#"^(?:(?:read|check|show)\s+)?(?:my\s+)?(?:agenda|calendar)(?:\s+(?:for\s+)?(today|tomorrow))?$"#, s) {
+        if let c = g(#"^(?:run|start)\s+(?:the\s+)?shortcut\s+(.+)$"#, bare) { return RoutineStep(tool: "run_shortcut", args: ["name": c[1]]) }
+        if g(#"^(?:(?:get|check)\s+)?(?:the\s+)?weather$"#, bare) != nil { return RoutineStep(tool: "get_weather") }
+        if let c = g(#"^(?:(?:get|check)\s+)?(?:the\s+)?weather\s+(?:in|for)\s+(.+)$"#, bare) { return RoutineStep(tool: "get_weather", args: ["place": c[1]]) }
+        if let c = g(#"^(?:(?:read|check|show)\s+)?(?:my\s+)?(?:agenda|calendar)(?:\s+(?:for\s+)?(today|tomorrow))?$"#, bare) {
             return RoutineStep(tool: "list_events", args: ["day": c[1].isEmpty ? "today" : c[1].lowercased()])
         }
-        if let c = g(#"^(?:(?:read|check|show)\s+)?(?:my\s+)?reminders?(?:\s+(today|all))?$"#, s) {
+        if let c = g(#"^(?:(?:read|check|show)\s+)?(?:my\s+)?reminders?(?:\s+(today|all))?$"#, bare) {
             return RoutineStep(tool: "list_reminders", args: ["scope": c[1].isEmpty ? "today" : c[1].lowercased()])
         }
-        if g(#"^(?:(?:check|read)\s+)?(?:the\s+)?(?:battery|battery status|device status)$"#, s) != nil { return RoutineStep(tool: "device_status") }
-        if let c = g(#"^forget\s+(?:the\s+memory\s+about\s+|that\s+)?(.+)$"#, s) { return RoutineStep(tool: "forget", args: ["about": c[1]]) }
+        if g(#"^(?:(?:check|read)\s+)?(?:the\s+)?(?:battery|battery status|device status)$"#, bare) != nil { return RoutineStep(tool: "device_status") }
+        if let c = g(#"^forget\s+(?:the\s+memory\s+about\s+|that\s+)?(.+)$"#, bare) { return RoutineStep(tool: "forget", args: ["about": c[1]]) }
         return nil
     }
 
@@ -179,6 +201,13 @@ enum LearnParser {
     /// The last line for the typed "Teach Alfred" screen.
     @Published var line = ""
     private static let listPhrases: Set<String> = ["what have you learned", "what routines do i have", "list my routines", "list routines"]
+
+    /// What the typed screen sends: a sentence that already reads as a lesson goes unchanged,
+    /// even when it starts with "Alfred, learn this".
+    static func command(_ typed: String) -> String {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return LearnParser.parse(text) != nil ? text : "learn this: " + text
+    }
 
     /// nil when the words are not about learning, listing or forgetting a routine.
     func heard(_ text: String) async -> AgentOutcome? {
@@ -231,7 +260,7 @@ struct LearnView: View {
                     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { return }
                     Task {
-                        let said = text.lowercased().hasPrefix("learn this") ? text : "learn this: " + text
+                        let said = LearnStore.command(text)
                         let reply = (await learn.heard(said))?.text ?? ""
                         learn.line = reply
                         if reply.hasPrefix("Learned") { typed = "" }
