@@ -1,0 +1,13 @@
+[package]
+name = "ultron-chess"
+description = "Chess rules and forced-mate solver for ULTRON's screen-vision chess tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

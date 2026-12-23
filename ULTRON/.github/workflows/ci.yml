@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  kernel:
+    name: Rust kernel, C ABI, Python harness
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: cargo test (debug)
+        run: cargo test --workspace
+      - name: cargo test (release)
+        run: cargo test --workspace --release
+      - name: C ABI test
+        run: |
+          mkdir -p build
+          clang -std=c11 -Wall -Wextra -Werror -I crates/ffi/include \
+            crates/ffi/tests/c/abi_test.c target/debug/libultron_ffi.a -o build/abi_test
+          ./build/abi_test
+      - name: C ABI under ASan, UBSan and leaks
+        run: sh scripts/sanitize_c_abi.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python harness
+        run: |
+          python -m pip install -e "./python[test]"
+          python -m pytest
+
+  iphone:
+    name: XCFramework and UltronKit (iOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin
+          rustup default "$RUST_VERSION"
+      - name: Build UltronFFI.xcframework
+        run: scripts/build_xcframework.sh
+      - name: UltronKit tests (macOS slice)
+        working-directory: ios/UltronKit
+        run: swift test
+      - name: UltronKit builds for iPhone
+        working-directory: ios/UltronKit
+        run: xcodebuild build -scheme UltronKit -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+      - name: UltronKit builds for the iOS Simulator
+        working-directory: ios/UltronKit
+        run: xcodebuild build -scheme UltronKit -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO

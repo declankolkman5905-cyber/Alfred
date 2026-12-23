@@ -1,0 +1,26 @@
+[package]
+name = "ultron-ffi"
+description = "C ABI for the ULTRON kernel, shared by the iPhone app (Swift) and the Python harness (ctypes)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "ultron_ffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+ultron-kernel = { path = "../kernel" }
+ultron-chess = { path = "../chess" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+serde_json = "1.0.157"
+
+[lints]
+workspace = true
