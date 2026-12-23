@@ -95,11 +95,26 @@ import XCTest
             ("cancel the alarm called gym", cancel("gym")),
             ("cancel all alarms", cancel(all: true)),
             ("cancel all of my alarms", cancel(all: true)),
-            ("stop the pasta timer", .cancelTimer(label: "pasta", all: false))
+            ("stop the pasta timer", .cancelTimer(label: "pasta", all: false)),
+            // From another model's list of what people say.
+            ("Show me my alarms please.", .alarms(tomorrow: false)),
+            ("List my active alarms.", .alarms(tomorrow: false)),
+            ("Check my alarms.", .alarms(tomorrow: false)),
+            ("List alarms.", .alarms(tomorrow: false)),
+            ("Do I have any alarms set?", .alarms(tomorrow: false)),
+            ("What alarms are set for tomorrow?", .alarms(tomorrow: true)),
+            ("Turn off the alarm for seven.", cancel(nil, "seven")),
+            ("Stop the alarm at 6:30 am.", cancel(nil, "6:30 am")),
+            ("Delete the 7 alarm.", cancel(nil, "7")),
+            ("Turn off that alarm.", cancel()),
+            ("Delete the alarm called pasta.", cancel("pasta")),
+            ("Cancel every single alarm.", cancel(all: true)),
+            ("Clear out my alarms.", cancel(all: false))
         ]
         for (words, want) in table { XCTAssertEqual(read(words), want, words) }
         for words in ["cancel my meeting", "I'm alarmed", "the fire alarm is going off", "stop the music", "what is a car alarm",
-                      "cancel my alarm at the office", "don't cancel my alarm"] {
+                      "cancel my alarm at the office", "don't cancel my alarm",
+                      "Set a gym alarm for half past six.", "Cancel my meeting at 6:30 am.", "I'm alarmed by this news.", "Stop the alarm bells.", "Cancel my flight to seven."] {
             let got = read(words)
             XCTAssertTrue(got == .unknown || got == .nothing, "\(words): \(got)")
         }

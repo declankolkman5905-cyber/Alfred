@@ -188,10 +188,10 @@ private struct Parse {
     private func alarm(_ t: String) -> OfflineIntent? {
         if let m = match("(?:(?:which|what) alarms?(?: (?:are|is))?(?: set| on| do i have(?: set)?| have i (?:got|set))?|do i have (?:an |any )?alarms?(?: set)?|(?:is|are) (?:there )?(?:an |any |my )?alarms? set"
                          + "|when (?:does my (?:next )?alarm go off|is my (?:next )?alarm(?: set for)?|will my alarm go off)|what time (?:is my (?:next )?alarm(?: set(?: for)?)?|does my alarm go off)"
-                         + "|(?:list|read|tell|show)(?: me)? my alarms)(?: (?:for )?(tomorrow))?", t) {
+                         + "|(?:list|read|tell|show|check)(?: me)?(?: my)?(?: active)? alarms)(?: (?:for )?(tomorrow))?", t) {
             return .alarms(tomorrow: !m[1].isEmpty)
         }
-        if let m = match("(?:cancel|stop|delete|remove|clear|end|turn off|switch off) (?:(all|every)(?: of)? )?(?:(?:the|my) )?(?:(.+?) )?alarms?(?: (at|for|called|named) (?:the )?(.+))?", t) {
+        if let m = match("(?:cancel|stop|delete|remove|clear(?: out)?|end|turn off|switch off) (?:(all|every(?: single)?)(?: of)? )?(?:(?:the|my|that) )?(?:(.+?) )?alarms?(?: (at|for|called|named) (?:the )?(.+))?", t) {
             var name = m[2].lowercased(), time: String?
             let all = !m[1].isEmpty || name == "all"
             if name == "all" { name = "" }
