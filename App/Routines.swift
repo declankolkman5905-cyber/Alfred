@@ -302,6 +302,8 @@ struct StepKind {
         wanted = nil
         // Only the request start() made: another one that got in first drops it.
         if let one, text == Self.sentence(one) { return await run(one) }
+        // "Alfred, learn this", "unlearn …" and "what have you learned" live in Learn.swift; nil for any other request.
+        if let learned = await LearnStore.shared.heard(text) { return learned }
         // The next words after a question of his are its answer.
         guard !OfflineBrain.shared.awaitsAnswer else { return nil }
         if unreadable { load() }
@@ -519,6 +521,7 @@ struct RoutinesView: View {
                 }
                 if !routines.unreadable {
                     NavigationLink("New routine") { RoutineEditor(draft: Routine(name: "", steps: [], on: true)) }.frame(minHeight: 44)
+                    NavigationLink("Teach Alfred") { LearnView() }.frame(minHeight: 44)
                 }
             } footer: {
                 Text(!problem.isEmpty ? problem : routines.silent ? Routines.silentLine
