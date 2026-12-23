@@ -277,7 +277,8 @@ final class FocusShieldController: ObservableObject {
     func hold(_ line: String, priority: FocusShieldPriority = .normal, now: Date = Date()) -> Bool {
         expireIfNeeded(now: now)
         guard priority == .normal else { return false }
-        return state.enqueueChatter(line, now: now) == .queued
+        let result = state.enqueueChatter(line, now: now)
+        return result == .queued || result == .dropped
     }
 
     func queueNote(_ text: String, now: Date = Date()) -> FocusShieldEnqueueResult {
