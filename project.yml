@@ -28,6 +28,15 @@ schemes:
         - JarvisTests
     archive:
       config: Release
+  # The tapping helper, started from a Mac: tools/hand.sh. Apart from JarvisTests, because it runs until it is stopped.
+  AlfredHand:
+    build:
+      targets:
+        AlfredHand: [test]
+    test:
+      config: Debug
+      targets:
+        - AlfredHand
 targets:
   Jarvis:
     type: application
@@ -137,3 +146,14 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app.tests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Jarvis
+  AlfredHand:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Hand
+      - path: App/HandSignal.swift
+      - path: App/HandCall.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.myjarvis.app.hand
+        GENERATE_INFOPLIST_FILE: YES

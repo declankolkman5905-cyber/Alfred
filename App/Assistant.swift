@@ -135,6 +135,7 @@ final class Assistant: ObservableObject {
     func boot() {
         guard !booted else { return }
         booted = true
+        HandLink.takeKey()
         _ = FirstStart.shared   // decides before anything new is written whether this is a first start
         _ = LocationService.shared
         _ = NetMonitor.shared
