@@ -4,6 +4,7 @@ import Foundation
 enum FocusShieldPriority: Equatable {
     case normal
     case urgent
+    case interactive
 }
 
 enum FocusShieldCommand: Equatable {
