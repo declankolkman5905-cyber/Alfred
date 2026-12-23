@@ -99,6 +99,40 @@ enum TableButlerRules {
     static func acceptsHorizontalSurface(width: Float, depth: Float) -> Bool {
         width >= minimumSurfaceSide && depth >= minimumSurfaceSide
     }
+
+    static func mayStartAfterPermission(isVisible: Bool, permissionGranted: Bool) -> Bool {
+        isVisible && permissionGranted
+    }
+}
+
+/// Serializes plane placement because SceneKit calls its renderer delegate off the main thread.
+final class TableButlerPlacementGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isVisible = false
+    private var hasPlacedButler = false
+
+    func beginSession() {
+        lock.lock()
+        defer { lock.unlock() }
+        isVisible = true
+        hasPlacedButler = false
+    }
+
+    func endSession() {
+        lock.lock()
+        defer { lock.unlock() }
+        isVisible = false
+        hasPlacedButler = false
+    }
+
+    func claimPlacement(width: Float, depth: Float, isHorizontal: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isVisible, !hasPlacedButler, isHorizontal,
+              TableButlerRules.acceptsHorizontalSurface(width: width, depth: depth) else { return false }
+        hasPlacedButler = true
+        return true
+    }
 }
 
 /// Builds Alfred entirely from SceneKit primitives. No downloaded model, account, or network connection is needed.
@@ -203,7 +237,8 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     @Published private(set) var status: TableButlerStatus = .idle
 
     private weak var sceneView: ARSCNView?
-    private var placedPlanes = Set<UUID>()
+    private var isVisible = false
+    nonisolated private let placementGate = TableButlerPlacementGate()
 
     func connect(to view: ARSCNView) {
         sceneView = view
@@ -213,7 +248,14 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     }
 
     func start() {
+        isVisible = true
         guard sceneView != nil else { return }
+        // Do not ask for camera permission on devices that cannot run world tracking.
+        guard ARWorldTrackingConfiguration.isSupported else {
+            status = .unsupported
+            return
+        }
+        placementGate.beginSession()
 
         let permission = TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video))
         let initial = TableButlerRules.initialStatus(cameraPermission: permission,
@@ -226,12 +268,11 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self else { return }
-                    guard granted else {
-                        self.status = .cameraDenied
-                        return
-                    }
+                    guard let self,
+                          TableButlerRules.mayStartAfterPermission(isVisible: self.isVisible,
+                                                                  permissionGranted: granted) else { return }
                     self.runTrackingSession(reset: true)
+                    if !granted { self.status = .cameraDenied }
                 }
             }
         case .denied, .restricted:
@@ -240,8 +281,10 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     }
 
     func stop() {
+        // Close the gate before pausing: a late renderer or permission callback cannot place/start Alfred.
+        isVisible = false
+        placementGate.endSession()
         sceneView?.session.pause()
-        placedPlanes.removeAll()
         status = .idle
     }
 
@@ -253,7 +296,7 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
     }
 
     func resumeFromBackground() {
-        guard status == .interrupted,
+        guard isVisible, status == .interrupted,
               TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video)) == .authorized else { return }
         runTrackingSession(reset: false)
     }
@@ -272,44 +315,49 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         status = .lookingForTable
     }
 
-    func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
+    nonisolated func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
         placeButlerIfReady(in: node, anchor: anchor)
     }
 
-    func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+    nonisolated func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
         placeButlerIfReady(in: node, anchor: anchor)
     }
 
-    private func placeButlerIfReady(in node: SCNNode, anchor: ARAnchor) {
+    nonisolated private func placeButlerIfReady(in node: SCNNode, anchor: ARAnchor) {
         guard let plane = anchor as? ARPlaneAnchor,
-              plane.alignment == .horizontal,
-              TableButlerRules.acceptsHorizontalSurface(width: plane.extent.x, depth: plane.extent.z),
-              placedPlanes.insert(anchor.identifier).inserted else { return }
+              placementGate.claimPlacement(width: plane.extent.x,
+                                           depth: plane.extent.z,
+                                           isHorizontal: plane.alignment == .horizontal) else { return }
 
         let figure = TableButlerFigure.make()
         figure.position = SCNVector3(plane.center.x, 0.012, plane.center.z)
         node.addChildNode(figure)
 
-        DispatchQueue.main.async { [weak self] in
-            self?.status = .placed
+        Task { @MainActor [weak self] in
+            guard let self, self.isVisible else { return }
+            self.status = .placed
         }
     }
 
-    func session(_ session: ARSession, didFailWithError error: Error) {
-        DispatchQueue.main.async { [weak self] in
-            self?.status = .failed(error.localizedDescription)
+    nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
+        let message = error.localizedDescription
+        Task { @MainActor [weak self] in
+            guard let self, self.isVisible else { return }
+            self.status = .failed(message)
         }
     }
 
-    func sessionWasInterrupted(_ session: ARSession) {
-        DispatchQueue.main.async { [weak self] in
-            self?.status = .interrupted
+    nonisolated func sessionWasInterrupted(_ session: ARSession) {
+        Task { @MainActor [weak self] in
+            guard let self, self.isVisible else { return }
+            self.status = .interrupted
         }
     }
 
-    func sessionInterruptionEnded(_ session: ARSession) {
-        DispatchQueue.main.async { [weak self] in
-            self?.runTrackingSession(reset: false)
+    nonisolated func sessionInterruptionEnded(_ session: ARSession) {
+        Task { @MainActor [weak self] in
+            guard let self, self.isVisible else { return }
+            self.runTrackingSession(reset: false)
         }
     }
 }
