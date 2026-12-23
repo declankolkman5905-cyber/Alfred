@@ -100,6 +100,7 @@ def test_openai_can_take_gemini_and_collaboration_fallbacks_when_enabled():
     )
     assert gemini_missing.tier is TaskTier.OPENAI
     assert "ChatGPT (OpenAI)" in gemini_missing.reason
+    assert "local" not in gemini_missing.reason.lower()
 
     collaboration_missing = resolve_available_tier(
         RouteDecision(TaskTier.COLLABORATIVE, "security"),
@@ -109,4 +110,6 @@ def test_openai_can_take_gemini_and_collaboration_fallbacks_when_enabled():
         openai_available=True,
     )
     assert collaboration_missing.tier is TaskTier.OPENAI
+    assert "ChatGPT (OpenAI)" in collaboration_missing.reason
     assert "without claiming a review" in collaboration_missing.reason
+    assert "local" not in collaboration_missing.reason.lower()
