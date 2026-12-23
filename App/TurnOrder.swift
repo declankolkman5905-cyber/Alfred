@@ -51,7 +51,7 @@ final class DoneActs {
     @TaskLocal static var current: DoneActs?
 
     private static let words = [
-        "set_timer": "set the timer", "set_alarm": "set the alarm", "create_reminder": "made the reminder", "create_event": "made the event",
+        "set_timer": "set the timer", "set_alarm": "set the alarm", "cancel_timer": "cancelled what you asked", "create_reminder": "made the reminder", "create_event": "made the event",
         "complete_reminder": "ticked off the reminder", "change_reminder": "changed the reminder", "delete_reminder": "deleted the reminder",
         "change_event": "changed the event", "delete_event": "deleted the event", "remember": "saved the memory", "forget": "deleted the memory",
         "save_note": "saved the note", "copy_to_clipboard": "copied the text", "flashlight": "switched the flashlight",

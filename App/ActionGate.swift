@@ -104,7 +104,7 @@ struct OriginFacts: Equatable {
 
 /// The approval policy. Pure: no UI, so it is tested on its own.
 enum ConsentPolicy {
-    private static let reads: Set<String> = ["list_events", "list_reminders", "find_contact", "get_location", "get_weather",
+    private static let reads: Set<String> = ["list_events", "list_reminders", "list_timers", "find_contact", "get_location", "get_weather",
                                              "search_memory", "device_status", "read_clipboard", "look_at_screen", "agent_file"]
     private static let reversible: Set<String> = ["set_timer", "set_alarm", "create_reminder", "create_event", "set_brightness", "complete_reminder",
                                                   "flashlight", "copy_to_clipboard", "save_note", "remember", "directions",
@@ -147,7 +147,7 @@ enum ConsentPolicy {
         // Nothing is seen before the owner taps Start Broadcast; that tap is the approval. The goal must be the owner's own idea.
         if tool == "start_pilot" && smart && !f.locked && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts && !f.privateInHistory && !f.privateData { return .run }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents",
-            "change_reminder", "delete_reminder", "change_event", "delete_event"].contains(tool) { return .ask }
+            "change_reminder", "delete_reminder", "change_event", "delete_event", "cancel_timer"].contains(tool) { return .ask }
         return .askWithOwnerCheck
     }
 

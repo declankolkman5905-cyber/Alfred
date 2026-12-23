@@ -155,7 +155,7 @@ struct Forgettable {
     // MARK: everything
 
     static let everything = ["Saved memories", "Past conversations and their summaries", "Research reports", "Your notes", "Kept questions",
-                             "Today's usage counters", "The action log", "Screen pictures and saved voice lines", "My running timers",
+                             "Today's usage counters", "The action log", "Screen pictures and saved voice lines", "My running timers and alarms",
                              "The put-back copy from a restore", "What I call you, your home city and home point"]
 
     /// What was spent stays, or erasing would lift the spending limit.
@@ -168,7 +168,7 @@ struct Forgettable {
         Tutor.shared.end()
         UndoStack.shared.clear()
         a.forgetWhatWasDone()
-        for timer in OfflineTimers.running() { await OfflineTimers.cancel(timer) }
+        for timer in OfflineTimers.running() + OfflineTimers.alarms() { await OfflineTimers.cancel(timer) }
         OfflineTimers.forgetAll()
         Backup.forgetEarlier()
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ultron")

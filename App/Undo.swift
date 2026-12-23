@@ -164,6 +164,13 @@ final class UndoStack: ObservableObject {
         facts.count == 1 ? "the memory \(short(facts[0].text))" : "\(facts.count) memories"
     }
 
+    /// What a cancelled lot holds, one or several.
+    private static func noun(_ all: [OfflineTimers.Running]) -> String {
+        let alarms = all.filter(\.isAlarm).count
+        if alarms > 0 && alarms < all.count { return "timers and alarms" }
+        return (alarms > 0 ? "alarm" : "timer") + (all.count == 1 ? "" : "s")
+    }
+
     /// What was done, as Alfred says it.
     static func what(_ deed: Deed) -> String {
         switch deed {
@@ -172,7 +179,7 @@ final class UndoStack: ObservableObject {
         case .finished(let i): return "I finished \(name(i))"
         case .deleted(let i): return "I deleted \(name(i))"
         case .rings(_, let label, _, let alarm): return "I set the \(alarm ? "alarm" : "timer") \(short(label))"
-        case .stopped(let all): return "I cancelled " + (all.count == 1 ? "the timer \(short(all[0].label))" : "\(all.count) timers")
+        case .stopped(let all): return "I cancelled " + (all.count == 1 ? "the \(noun(all)) \(short(all[0].label))" : "\(all.count) \(noun(all))")
         case .memory(let added, let removed):
             if removed.isEmpty { return "I saved \(memories(added))" }
             return added.isEmpty ? "I forgot \(memories(removed.map(\.fact)))" : "I updated \(memories(added))"
@@ -202,8 +209,9 @@ final class UndoStack: ObservableObject {
             let noun = alarm ? "alarm" : "timer"
             return ("Cancel the \(noun) \(short(label))?", "\(label), at \(clock(end))", "Cancel \(noun)", true)
         case .stopped(let all):
-            return (all.count == 1 ? "Start the timer \(short(all[0].label)) again?" : "Start these \(all.count) timers again?",
-                    all.map { "\($0.label), ending \(clock($0.end))" }.joined(separator: "\n"), "Start again", true)
+            let verb = all.contains(where: \.isAlarm) ? "Set" : "Start"
+            return (all.count == 1 ? "\(verb) the \(noun(all)) \(short(all[0].label)) again?" : "\(verb) these \(all.count) \(noun(all)) again?",
+                    all.map { OfflineTimers.line($0) }.joined(separator: "\n"), "\(verb) again", true)
         case .memory(let added, let removed):
             let gone = added.map { "- " + $0.text }.joined(separator: "\n"), back = removed.map { "- " + $0.fact.text }.joined(separator: "\n")
             if removed.isEmpty { return ("Forget what I just saved?", gone, "Forget it", false) }
@@ -314,10 +322,10 @@ final class UndoStack: ObservableObject {
         case .deleted(let i): return await store.reread(i) == nil ? nil : changed
         case .rings(let id, _, let end, let alarm):
             if end <= now() { return "That one has already rung, master." }
-            return alarm || OfflineTimers.running().contains { $0.id == id } ? nil : changed
+            return (alarm ? OfflineTimers.alarms() : OfflineTimers.running()).contains { $0.id == id } ? nil : changed
         case .stopped(let all):
             if ahead(all).isEmpty { return "Its time has already passed, master." }
-            return OfflineTimers.running().contains { t in all.contains { $0.id == t.id } } ? changed : nil
+            return (OfflineTimers.running() + OfflineTimers.alarms()).contains { t in all.contains { $0.id == t.id } } ? changed : nil
         case .memory(let added, let removed):
             let facts = MemoryStore.shared.facts
             let back = removed.contains { r in facts.contains { $0.id == r.fact.id || $0.text == r.fact.text } && !added.contains { $0.text == r.fact.text } }
@@ -355,7 +363,7 @@ final class UndoStack: ObservableObject {
             follow(i, try await store.create(i))
             return "I've brought back \(Self.name(i)), master."
         case .rings(let id, let label, _, let alarm):
-            if let timer = OfflineTimers.running().first(where: { $0.id == id }) { await OfflineTimers.cancel(timer) }
+            if let timer = (OfflineTimers.running() + OfflineTimers.alarms()).first(where: { $0.id == id }) { await OfflineTimers.cancel(timer) }
             else { Notify.cancel(id) }
             return "I've cancelled the \(alarm ? "alarm" : "timer") \(Self.short(label)), master."
         case .stopped(let all):
@@ -363,11 +371,20 @@ final class UndoStack: ObservableObject {
             let late = passed(all).map { " " + $0 } ?? ""
             let live = ahead(all)
             for t in live {
-                _ = OfflineTimers.add(label: t.label, end: t.end, id: t.id)
-                await Notify.schedule(title: "⏱ \(t.label) done", body: "Your timer finished.", at: t.end, id: t.id)
-                _ = LiveTimer.start(label: t.label, endDate: t.end)
+                _ = OfflineTimers.add(label: t.label, end: t.end, id: t.id, alarm: t.isAlarm)
+                if t.isAlarm {
+                    let notice = OfflineTimers.notice(t.label, at: t.end)
+                    await Notify.schedule(title: notice.title, body: notice.body, at: t.end, id: t.id)
+                } else {
+                    await Notify.schedule(title: "⏱ \(t.label) done", body: "Your timer finished.", at: t.end, id: t.id)
+                    _ = LiveTimer.start(label: t.label, endDate: t.end)
+                }
             }
-            return (live.count == 1 ? "The timer is running again, master." : "The timers are running again, master.") + late
+            let alarms = live.filter(\.isAlarm).count
+            let again = alarms == 0 ? (live.count == 1 ? "The timer is running again, master." : "The timers are running again, master.")
+                : alarms < live.count ? "Your timers and alarms are set again, master."
+                : (live.count == 1 ? "The alarm is set again, master." : "The alarms are set again, master.")
+            return again + late
         case .memory(let added, let removed):
             let memory = MemoryStore.shared
             memory.facts.removeAll { added.contains($0) }
