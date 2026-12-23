@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import XCTest
 @testable import Jarvis
@@ -117,5 +118,31 @@ final class HandTests: XCTestCase {
         let outcome = await link.tap(CGPoint(x: 0.5, y: 0.5), says: "Tap Play", asked: false, isStopped: { false })
         XCTAssertEqual(outcome, .yours(line: nil))
         XCTAssertFalse(asked)
+    }
+
+    // MARK: the spot must still look the same
+
+    private func picture(_ paint: (CGContext) -> Void) -> CGImage {
+        let c = CGContext(data: nil, width: 400, height: 800, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        c.fill(CGRect(x: 0, y: 0, width: 400, height: 800))
+        c.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        paint(c)
+        return c.makeImage()!
+    }
+
+    func testAChangedSpotIsNoticedAndAChangeElsewhereIsNot() {
+        let button = picture { $0.fill(CGRect(x: 190, y: 390, width: 20, height: 20)) }
+        let middle = CGPoint(x: 0.5, y: 0.5)
+        XCTAssertTrue(HandSight.same(button, button, around: middle))
+        XCTAssertTrue(HandSight.same(button, picture { $0.fill(CGRect(x: 190, y: 390, width: 20, height: 20)); $0.fill(CGRect(x: 0, y: 0, width: 80, height: 80)) }, around: middle))
+        XCTAssertFalse(HandSight.same(button, picture { _ in }, around: middle))
+        XCTAssertFalse(HandSight.same(button, picture { $0.fill(CGRect(x: 180, y: 380, width: 20, height: 20)) }, around: middle))
+    }
+
+    func testTheModelHearsOfTheTapsOnlyWhenHeMayTap() {
+        XCTAssertTrue(PilotController.prompt(goal: "x", history: [], taps: true).contains("tapped for the owner"))
+        XCTAssertFalse(PilotController.prompt(goal: "x", history: []).contains("tapped for the owner"))
     }
 }

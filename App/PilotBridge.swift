@@ -49,6 +49,7 @@ final class PilotController: ObservableObject {
     private var problem: String?
     /// The frame the model saw last, for showing where it points.
     private var seen: PilotFrame?
+    private var saidAllowMe = false
     private var ownerAway = false
     private var unanswered = false
 
@@ -183,15 +184,44 @@ final class PilotController: ObservableObject {
     }
 
     /// Shows where `action` points on the kept frame. Any other step takes the hand away.
-    func show(_ action: PilotAction) {
-        guard !stopFlag.isStopped else { return }
+    @discardableResult
+    func show(_ action: PilotAction) -> Pointed? {
+        guard !stopFlag.isStopped else { return nil }
         guard case let .point(x, y, text, _) = action, let frame = seen, frame.width > 0, frame.height > 0,
               let source = CGImageSourceCreateWithData(frame.jpeg as CFData, nil),
               let picture = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        else { return FloatingLink.clearTarget() }
+        else { FloatingLink.clearTarget(); return nil }
         let spot = CGPoint(x: min(max(Double(x) / Double(frame.width), 0), 1),
                            y: min(max(Double(y) / Double(frame.height), 0), 1))
         FloatingLink.pointed(picture: picture, spot: spot, caption: String(text.prefix(80)))
+        return Pointed(picture: picture, spot: spot, text: text)
+    }
+
+    struct Pointed {
+        var picture: CGImage
+        var spot: CGPoint
+        var text: String
+    }
+
+    /// He taps the spot himself where he may (HandLink); otherwise he only points and the owner taps.
+    private func touch(_ action: PilotAction, asked: Bool) async -> HandLink.Outcome {
+        guard let pointed = show(action) else { return .yours(line: nil) }
+        let flags = stopFlag
+        return await HandLink.shared.tap(pointed.spot, says: pointed.text, asked: asked, isStopped: { flags.isStopped }) {
+            // The screen may have moved on since the model looked at it.
+            guard let now = try? Self.readFrame(), let source = CGImageSourceCreateWithData(now.jpeg as CFData, nil),
+                  let picture = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+            return HandSight.same(pointed.picture, picture, around: pointed.spot)
+        }
+    }
+
+    /// The first tap is announced; after each one the app gets a moment to show what it did.
+    private func afterTap() async {
+        if !saidAllowMe {
+            saidAllowMe = true
+            await speak("Allow me, master.")
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
     }
 
     private func dropSeen() {
@@ -208,7 +238,7 @@ final class PilotController: ObservableObject {
             decide: { [weak self] goal, frame, history in
                 await self?.keep(frame)
                 do {
-                    let reply = try await LLM.ask(Self.prompt(goal: goal, history: history),
+                    let reply = try await LLM.ask(Self.prompt(goal: goal, history: history, taps: await HandLink.shared.mayTry),
                                                   image: ImageInput(mime: "image/jpeg", base64: frame.jpeg.base64EncodedString()),
                                                   system: PilotPrompt.system(width: frame.width, height: frame.height))
                     await self?.setProblem(nil)
@@ -230,8 +260,12 @@ final class PilotController: ObservableObject {
                 var confirmed = flags.takeConfirmed(action)
                 switch action {
                 case .point, .say:
-                    await self.show(action)
-                    if let text = action.spokenText { await self.speak(text) }
+                    let outcome = await self.touch(action, asked: confirmed)
+                    guard let text = action.spokenText else { return }
+                    switch outcome {
+                    case .tapped: await self.afterTap()
+                    case let .yours(line): await self.speak([text, line].compactMap { $0 }.joined(separator: " "))
+                    }
                 case .openURL, .runShortcut:
                     var target: URL?
                     if case let .openURL(url) = action { target = url }
@@ -320,13 +354,14 @@ final class PilotController: ObservableObject {
     }
 
     /// The goal plus a compact JSON history of earlier steps.
-    nonisolated static func prompt(goal: String, history: [PilotHistoryEntry]) -> String {
+    nonisolated static func prompt(goal: String, history: [PilotHistoryEntry], taps: Bool = false) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = (try? encoder.encode(history)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         return "Goal: \(goal)\(hint(for: goal))\nEarlier steps (JSON): \(json)"
             + "\nIf the screen shows only the Home Screen, the app switcher or Alfred himself, the user is still on the way to the app: reply wait, not done, unless the goal is on that screen."
             + "\nA small floating window with a butler is Alfred himself; ignore it and never point at it."
+            + (taps ? "\nWhere it is safe, a point step is tapped for the owner. Point at the middle of the target, call it by the name written on it, and check on the next screen whether it worked." : "")
     }
 
     /// The latest shared-screen frame: its bytes, pixel size and modification time.

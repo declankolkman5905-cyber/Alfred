@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import SwiftUI
@@ -33,8 +34,15 @@ final class HandLink: ObservableObject {
         return nil
     }
 
+    /// For the model's instructions only; every tap is judged by itself.
+    var mayTry: Bool {
+        let s = Settings.shared
+        return s.handTaps && !s.handApps.isEmpty && Keychain.has("handKey")
+    }
+
     /// `asked`: this step needed the owner's approval, so the tap itself is the owner's too.
-    func tap(_ spot: CGPoint, says: String, asked: Bool, isStopped: () -> Bool) async -> Outcome {
+    /// `unchanged`: the spot still looks as it did when the step was decided.
+    func tap(_ spot: CGPoint, says: String, asked: Bool, isStopped: () -> Bool, unchanged: () -> Bool = { true }) async -> Outcome {
         let s = Settings.shared
         let hex = Keychain.get("handKey")
         guard !asked, PilotRules.sensitiveRefusal(says) == nil,
@@ -45,7 +53,7 @@ final class HandLink: ObservableObject {
         guard !HandRules.isDangerous(says) else { return .yours(line: HandRules.Refusal.danger.line) }
         // The owner sees his hand on the spot first, and can still say stop.
         try? await Task.sleep(nanoseconds: 700_000_000)
-        guard !isStopped(), !DeviceLock.isLocked else { return .yours(line: nil) }
+        guard !isStopped(), !DeviceLock.isLocked, unchanged() else { return .yours(line: nil) }
         let ask = HandSignal.Ask(kind: .tap, apps: s.handApps, x: spot.x, y: spot.y, says: String(says.prefix(300)))
         do {
             let answer = try await send(ask, key)
@@ -62,6 +70,32 @@ final class HandLink: ObservableObject {
     func check() async {
         guard let key = HandSignal.key(Keychain.get("handKey")) else { answers = false; return }
         answers = (try? await send(HandSignal.Ask(kind: .hello), key)) != nil
+    }
+}
+
+/// Compares the small piece of the screen under the finger in two pictures.
+enum HandSight {
+    /// Brightness of 16 x 16 fields, 0 to 255, of the square around `spot`; its side is a tenth of the width.
+    static func patch(_ picture: CGImage, around spot: CGPoint) -> [UInt8]? {
+        let w = CGFloat(picture.width), h = CGFloat(picture.height), side = max(w / 10, 16)
+        let square = CGRect(x: spot.x * w - side / 2, y: spot.y * h - side / 2, width: side, height: side)
+            .intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
+        guard !square.isEmpty, let piece = picture.cropping(to: square) else { return nil }
+        var fields = [UInt8](repeating: 0, count: 256)
+        let drawn = fields.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(piece, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+            return true
+        }
+        return drawn ? fields : nil
+    }
+
+    /// Few fields may differ clearly: a blinking cursor or a moving bar, not another button.
+    static func same(_ a: CGImage, _ b: CGImage, around spot: CGPoint) -> Bool {
+        guard a.width == b.width, a.height == b.height, let a = patch(a, around: spot), let b = patch(b, around: spot) else { return false }
+        return zip(a, b).filter { abs(Int($0) - Int($1)) > 24 }.count <= 20
     }
 }
 
