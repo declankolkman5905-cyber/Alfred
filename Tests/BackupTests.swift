@@ -9,6 +9,31 @@ final class BackupTests: XCTestCase {
     private let day = Date(timeIntervalSince1970: 1_780_000_000)
     private let mem = MemoryStore.shared
     private let s = Settings.shared
+    /// How the app itself writes the log; `settle` changes it, as a locked Mac refuses complete protection.
+    private static let shipped = ActionLogStore.shared.writing
+    private var before: BackupSettings?
+
+    /// In the simulator all tests share one app: each starts with nothing in it and leaves nothing behind.
+    override func setUp() async throws {
+        _ = Self.shipped
+        before = BackupSettings(s)
+        empty()
+    }
+    override func tearDown() async throws {
+        empty()
+        before?.apply(to: s)
+        _ = await ActionLogStore.shared.snapshot()   // written before the way of writing changes back
+        ActionLogStore.shared.writing = Self.shipped
+    }
+    private func empty() {
+        ActionLogStore.shared.writing = [.atomic]
+        ActionLogStore.shared.clear()
+        Backup.forgetEarlier()
+        for p in ["Reports", "Agents", "Jarvis Notes.md"] { try? FileManager.default.removeItem(at: Files.root.appendingPathComponent(p)) }
+        mem.facts = []; mem.diary = []
+        mem.save()
+        mem.clearHistory()
+    }
 
     /// Deriving the key is slow on purpose; one answer per salt and rounds is enough here.
     private final class Keys {
@@ -30,7 +55,7 @@ final class BackupTests: XCTestCase {
 
     /// What is on this iPhone before a test.
     private func settle() throws {
-        XCTAssertTrue(ActionLogStore.shared.writing.contains(.completeFileProtection))
+        XCTAssertTrue(Self.shipped.contains(.completeFileProtection))
         ActionLogStore.shared.writing = [.atomic]
         try FileManager.default.createDirectory(at: Files.root, withIntermediateDirectories: true)
         mem.facts = [Fact(text: "Tea at four", date: day)]

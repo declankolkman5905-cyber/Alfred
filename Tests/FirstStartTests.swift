@@ -194,11 +194,12 @@ import UltronKit
 
     /// Left the guide before its notifications page: the first timer or alarm asks, and none is called set if it can't ring.
     func testATimerOrAlarmAsksForNotificationsAndNeverClaimsOneThatCannotRing() async {
-        let phone = Phone(), mode = Settings.shared.approvalMode
+        let phone = Phone(), mode = Settings.shared.approvalMode, helpers = Settings.shared.helpers
         phone.notices = .refused
+        Settings.shared.helpers = []   // an "Alarm" shortcut would be used instead
         Settings.shared.approvalMode = "smart"   // the owner's own request: no sheet
         FirstStart.shared.access = phone.access
-        defer { Settings.shared.approvalMode = mode; FirstStart.shared.access = .phone }
+        defer { Settings.shared.approvalMode = mode; Settings.shared.helpers = helpers; FirstStart.shared.access = .phone }
         let timer = await Tools.run("set_timer", ["minutes": 10], env: ToolEnv(userText: "set a timer for ten minutes"))
         let alarm = await Tools.run("set_alarm", ["time": "2099-01-01T07:00"], env: ToolEnv(userText: "set an alarm"))
         XCTAssertEqual(phone.asked, ["notices", "notices"])
