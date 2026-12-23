@@ -61,10 +61,17 @@ protocol AgendaStore {
     /// The same one as it is now; nil when it is gone, finished or moved.
     func reread(_ item: AgendaItem) async -> AgendaItem?
     func apply(_ edit: AgendaEdit, to item: AgendaItem, following: Bool) async throws
+    // For "undo that" (Undo.swift).
+    func find(_ kind: AgendaKind, id: String) async -> AgendaItem?
+    /// The finished reminder as it is now; nil when it is gone or open again.
+    func done(_ item: AgendaItem) async -> AgendaItem?
+    func reopen(_ item: AgendaItem) async throws
+    func restore(_ old: AgendaItem, over current: AgendaItem) async throws
+    func create(_ item: AgendaItem) async throws -> AgendaItem
 }
 
 struct EventKitAgenda: AgendaStore {
-    private var store: EKEventStore { CalendarService.store }
+    var store: EKEventStore { CalendarService.store }
     private struct Gone: Error {}
 
     func allowed(_ kind: AgendaKind) async -> Bool {
@@ -81,13 +88,13 @@ struct EventKitAgenda: AgendaStore {
         }
     }
 
-    private func event(_ item: AgendaItem) -> EKEvent? {
+    func event(_ item: AgendaItem) -> EKEvent? {
         guard let start = item.start else { return nil }
         let window = store.predicateForEvents(withStart: start.addingTimeInterval(-86_400), end: (item.end ?? start).addingTimeInterval(86_400), calendars: nil)
         return store.events(matching: window).first { $0.eventIdentifier == item.id && $0.startDate == start }
     }
 
-    private func reminder(_ item: AgendaItem) -> EKReminder? {
+    func reminder(_ item: AgendaItem) -> EKReminder? {
         guard let r = store.calendarItem(withIdentifier: item.id) as? EKReminder, r.refresh(), !r.isCompleted else { return nil }
         return r
     }
@@ -142,7 +149,7 @@ struct EventKitAgenda: AgendaStore {
         (item.alarms ?? []).map { AgendaAlarm(date: $0.absoluteDate, offset: $0.relativeOffset) }
     }
 
-    private static func item(_ e: EKEvent) -> AgendaItem {
+    static func item(_ e: EKEvent) -> AgendaItem {
         AgendaItem(kind: .event, id: e.eventIdentifier ?? "", title: e.title ?? "", start: e.startDate, end: e.endDate, allDay: e.isAllDay,
                    location: e.location ?? "", notes: e.notes ?? "", url: e.url, alarms: alarms(e),
                    calendar: e.calendar?.title ?? "", calendarID: e.calendar?.calendarIdentifier ?? "",
@@ -150,7 +157,7 @@ struct EventKitAgenda: AgendaStore {
                    repeats: e.hasRecurrenceRules || e.isDetached, rules: e.recurrenceRules ?? [])
     }
 
-    private static func item(_ r: EKReminder) -> AgendaItem {
+    static func item(_ r: EKReminder) -> AgendaItem {
         let comps = r.dueDateComponents
         return AgendaItem(kind: .reminder, id: r.calendarItemIdentifier, title: r.title ?? "",
                           start: comps.flatMap { AgendaChanges.calendar.date(from: $0) }, allDay: comps != nil && comps?.hour == nil,
@@ -502,11 +509,13 @@ enum AgendaChanges {
             env.sideEffectCount -= 1
             return env.fail("item_changed", "That \(noun) has changed or gone since I looked, master. I've left it alone.")
         }
-        AgendaHistory.keep(AgendaUndo(old: old, edit: edit, following: following))
+        let record = AgendaUndo(old: old, edit: edit, following: following)
+        AgendaHistory.keep(record)
         do { try await store.apply(edit, to: old, following: following) } catch {
             AgendaHistory.records.removeLast()
             return env.fail("save_failed", "The iPhone wouldn't save that, master.")
         }
+        await UndoStack.shared.agenda(record)
         var now = old
         if case .change(let new) = edit { now = new }
         let rest = following ? " The following ones too." : ""

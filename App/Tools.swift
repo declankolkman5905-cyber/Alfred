@@ -341,6 +341,7 @@ enum Tools {
         env.phaseBeforeAction = nil
         let queuedBefore = env.actions.count
         let result = await dispatch(name, a, env: env)
+        if env.failureCode == nil { await UndoStack.shared.ran(name) }
         // No reply may be coming to move the phase on (a background job), so it must not stay at executing.
         if let before = env.phaseBeforeAction {
             await MainActor.run { if Assistant.shared.phase == .executing { Assistant.shared.phase = before } }
@@ -511,7 +512,7 @@ enum Tools {
             guard await askAction(env, "Save this to memory?", "Alfred wants to add this fact to long-term memory:\n\n\(fact)", approve: "Save memory", action: "save a memory") else {
                 return consentDenied(env, "saved that memory")
             }
-            let saved = MemoryStore.shared.remember(fact)
+            let saved = await MainActor.run { UndoStack.shared.memory { MemoryStore.shared.remember(fact) } }
             if settings.shareContextWithAI || saved == "Nothing to save." { return saved }
             // The old wording of a memory is a saved memory: not sent while sharing is off.
             return (saved.hasPrefix("Updated") ? "Updated memory." : saved) + " Saved on this iPhone. Sharing saved memories is off, so I won't recall it by myself; you can turn it on in Settings."
@@ -527,7 +528,7 @@ enum Tools {
             guard await askAction(env, "Delete saved memory?", "Alfred wants to delete \(hits.count == 1 ? "this memory" : "these \(hits.count) memories"):\n\n\(listed)", approve: "Delete memory", action: "delete saved memory") else {
                 return consentDenied(env, "deleted that memory")
             }
-            MemoryStore.shared.delete(hits)
+            await MainActor.run { UndoStack.shared.memory { MemoryStore.shared.delete(hits) } }
             return settings.shareContextWithAI ? "Forgot: " + hits.map { $0.text }.joined(separator: "; ") : "Forgotten."
         case "search_memory":
             guard settings.shareContextWithAI else {
@@ -542,7 +543,7 @@ enum Tools {
             guard await askAction(env, "Save this note?", "Alfred wants to add this to Jarvis Notes:\n\n\(note)", approve: "Save note", action: "save a note") else {
                 return consentDenied(env, "saved that note")
             }
-            return MemoryStore.shared.saveNote(note)
+            return await MainActor.run { UndoStack.shared.note(note) { MemoryStore.shared.saveNote(note) } }
         case "web_search":
             let results = await Web.search(s(a, "query"))
             env.session.seenLinks.formUnion(ActionGate.resultLinks(results))
@@ -697,7 +698,9 @@ enum Tools {
                 return env.fail("no_access", "Notifications are off, so a timer would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again.")
             }
             let endDate = Date().addingTimeInterval(m * 60)
-            await Notify.schedule(title: "⏱ \(label) done", body: "Your \(Int(m.rounded()))-minute timer finished.", at: endDate, id: OfflineTimers.add(label: label, end: endDate))
+            let id = OfflineTimers.add(label: label, end: endDate)
+            await Notify.schedule(title: "⏱ \(label) done", body: "Your \(Int(m.rounded()))-minute timer finished.", at: endDate, id: id)
+            await UndoStack.shared.keep(.rings(id: id, label: label, end: endDate, alarm: false))
             let live = LiveTimer.start(label: label, endDate: endDate)
             return "Timer set as a notification for \(endDate.formatted(date: .omitted, time: .shortened))" + (live ? ", with a countdown on the Lock Screen." : ".")
         case "set_alarm":
@@ -714,7 +717,9 @@ enum Tools {
             guard await FirstStart.shared.canNotify() else {
                 return env.fail("no_access", "Notifications are off, so an alarm would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again.")
             }
-            await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0)
+            let id = "alarm-" + UUID().uuidString
+            await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0, id: id)
+            await UndoStack.shared.keep(.rings(id: id, label: label, end: when.0, alarm: true))
             return "Set as a notification for \(when.0.formatted(date: .abbreviated, time: .shortened)). It won't ring through silent mode; add a \"Jarvis Alarm\" helper shortcut for real Clock alarms."
         case "send_message":
             let to = s(a, "to"), body = s(a, "body")

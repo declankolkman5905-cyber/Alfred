@@ -34,7 +34,7 @@ enum ActionLog {
     static let toolNames: [String: String] = [
         "send_message": "Text message", "send_email": "Email", "call": "Call", "open_app": "Open an app",
         "open_url": "Open a link", "directions": "Directions", "play_music": "Play music",
-        "run_shortcut": "Run a shortcut", "set_timer": "Timer", "set_alarm": "Alarm", "cancel_timer": "Cancel a timer",
+        "run_shortcut": "Run a shortcut", "set_timer": "Timer", "set_alarm": "Alarm", "cancel_timer": "Cancel a timer", "undo": "Undo",
         "start_pilot": "Pilot", "create_reminder": "Reminder", "create_event": "Calendar event",
         "complete_reminder": "Finish reminder", "change_reminder": "Change reminder", "delete_reminder": "Delete reminder",
         "change_event": "Change event", "delete_event": "Delete event",
