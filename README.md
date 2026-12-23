@@ -59,10 +59,9 @@ One free Google Gemini key from [aistudio.google.com/apikey](https://aistudio.go
 
 ## Build it
 
-You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup), Python 3, and access to the private kernel repository ULTRON, a safety engine used as a submodule.
+You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup) and Python 3. ULTRON, the safety engine, is in this repository.
 
 ```sh
-git submodule update --init
 sh ULTRON/scripts/install_dependencies.sh
 sh ULTRON/scripts/build_xcframework.sh
 xcodegen generate
@@ -118,7 +117,8 @@ The skipped test needs a microphone.
 | `Widgets/` | "Ask Alfred" widget, timer countdown and the butler on the Lock Screen |
 | `Hand/` | The tapping helper, a UI test |
 | `Tests/` | Tests |
-| `ULTRON/` | The kernel (submodule) |
+| `ULTRON/` | The safety kernel, before in the repository jarvis-ultron |
+| `ALFRED-Brain/` | ChatGPT's Python brain server, before in the repository ALFRED-. For reading only: it is not part of the iPhone app |
 | `docs/` | When Alfred asks before acting |
 | `tools/` | `hand.sh` starts the tapping helper. `icon.swift` draws the app icon. The GitHub build runs it (step "Make icon" in `.github/workflows/build.yml`); a build made as above has no icon until you do the same |
 
