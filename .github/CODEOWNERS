@@ -1,0 +1,9 @@
+# Security-sensitive code and automation should always be reviewed by the repository owner.
+/.github/ @declankolkman5905-cyber
+/ALFRED-Brain/ @declankolkman5905-cyber
+/ULTRON/ @declankolkman5905-cyber
+/App/Store.swift @declankolkman5905-cyber
+/App/Backup.swift @declankolkman5905-cyber
+/App/ActionGate.swift @declankolkman5905-cyber
+/docs/ @declankolkman5905-cyber
+/SECURITY.md @declankolkman5905-cyber
