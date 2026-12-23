@@ -711,7 +711,7 @@ enum Tools {
                 return consentDenied(env, "set that timer")
             }
             guard await FirstStart.shared.canNotify() else {
-                return env.fail("no_access", "Notifications are off, so a timer would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again.")
+                return env.fail("no_access", await FirstStart.shared.cannotRing("a timer"))
             }
             let endDate = Date().addingTimeInterval(m * 60)
             let id = OfflineTimers.add(label: label, end: endDate)
@@ -731,7 +731,7 @@ enum Tools {
                 return consentDenied(env, "set that alarm")
             }
             guard await FirstStart.shared.canNotify() else {
-                return env.fail("no_access", "Notifications are off, so an alarm would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again.")
+                return env.fail("no_access", await FirstStart.shared.cannotRing("an alarm"))
             }
             let id = "alarm-" + UUID().uuidString
             await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0, id: id)

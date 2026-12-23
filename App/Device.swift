@@ -74,7 +74,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 // MARK: Contacts
 enum ContactsService {
     static func find(_ name: String) async -> String {
-        let store = CNContactStore()
+        let store = CNContactStore(), shows = await PhoneQuestion.canShow
+        guard shows || CNContactStore.authorizationStatus(for: .contacts) != .notDetermined else { return PhoneQuestion.later }
         let granted = (try? await store.requestAccess(for: .contacts)) ?? false
         guard granted else { return "I can't access Contacts. Allow it in Settings › Apps › Alfred." }
         let q = name.lowercased().trimmingCharacters(in: .whitespaces)
@@ -104,12 +105,18 @@ enum ContactsService {
 // MARK: Calendar & Reminders
 enum CalendarService {
     static let store = EKEventStore()
-    static func remindersOK() async -> Bool { (try? await store.requestFullAccessToReminders()) ?? false }
-    static func eventsOK() async -> Bool { (try? await store.requestFullAccessToEvents()) ?? false }
+    static func remindersOK() async -> Bool { await mayAsk(.reminder) ? (try? await store.requestFullAccessToReminders()) ?? false : false }
+    static func eventsOK() async -> Bool { await mayAsk(.event) ? (try? await store.requestFullAccessToEvents()) ?? false : false }
+    /// False while iOS has yet to ask and can't show its question now.
+    static var status: (EKEntityType) -> EKAuthorizationStatus = { EKEventStore.authorizationStatus(for: $0) }
+    private static func mayAsk(_ type: EKEntityType) async -> Bool {
+        let shows = await PhoneQuestion.canShow
+        return shows || status(type) != .notDetermined
+    }
     static let noAccess = "I can't access that. Allow it in Settings › Apps › Alfred."
 
     static func addReminder(title: String, due: Date?, hasTime: Bool, notes: String?) async -> String {
-        guard await remindersOK() else { return noAccess }
+        guard await remindersOK() else { return status(.reminder) == .notDetermined ? "Couldn't save it. " + PhoneQuestion.later : noAccess }
         let r = EKReminder(eventStore: store)
         r.title = title
         r.notes = notes

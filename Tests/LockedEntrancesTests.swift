@@ -167,6 +167,9 @@ import XCTest
 
     func testALockedTimerOrAlarmLeavesTheHelperShortcutAlone() async {
         s.helpers = [Helper(name: "Rex timer", about: "clock"), Helper(name: "Rex alarm", about: "clock")]
+        let access = FirstStart.shared.access
+        defer { FirstStart.shared.access = access }
+        FirstStart.shared.access = PermissionAccess(hearing: { .granted }, askHearing: { $0(true) }, notices: { .granted }, askNotices: {})
         for (tool, args) in [("set_timer", ["minutes": 5]), ("set_alarm", ["time": "2030-01-01T10:00"])] as [(String, [String: Any])] {
             let env = ToolEnv(userText: "set it")
             env.session.locked = true
@@ -174,6 +177,26 @@ import XCTest
             XCTAssertTrue(env.actions.isEmpty, "\(tool) would open at the next unlock")
             XCTAssertFalse(said.contains("Rex"), said)
         }
+    }
+
+    /// iOS can't show its question over a locked iPhone; waiting for the answer would hold up every later question.
+    func testNoQuestionOfTheIPhonesIsWaitedForWhileLocked() async {
+        let access = FirstStart.shared.access, status = CalendarService.status
+        defer { FirstStart.shared.access = access; CalendarService.status = status }
+        var asked = 0
+        FirstStart.shared.access = PermissionAccess(hearing: { .granted }, askHearing: { $0(true) }, notices: { .notAsked }, askNotices: { asked += 1 })
+        CalendarService.status = { _ in .notDetermined }
+        s.helpers = []
+        await locked {
+            for (tool, args) in [("set_timer", ["minutes": 5]), ("set_alarm", ["time": "2030-01-01T10:00"]), ("create_reminder", ["title": "Tea"])] as [(String, [String: Any])] {
+                let env = ToolEnv(userText: "do it")
+                env.session.locked = true
+                let said = await Tools.run(tool, args, env: env)
+                XCTAssertTrue(said.contains(PhoneQuestion.later), "\(tool): \(said)")
+            }
+        }
+        XCTAssertEqual(asked, 0)
+        XCTAssertTrue(OfflineTimers.running().isEmpty)
     }
 
     func testYesWhileLockedKeepsNothing() async {

@@ -280,6 +280,7 @@ final class BackupTests: XCTestCase {
 
     func testARestoreAndAStepBackDropMemoriesKeptForUndo() async throws {
         try settle()
+        UndoStack.shared.clear()   // other tests in the same app leave entries
         defer { UndoStack.shared.clear() }
         let old = UndoStack.Deed.memory(added: mem.facts, removed: [])
         UndoStack.shared.keep(old)

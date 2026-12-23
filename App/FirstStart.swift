@@ -31,6 +31,13 @@ struct PermissionAccess {
         askNotices: { _ = await Notify.requestPermission() })
 }
 
+/// iOS shows its own questions only over the open app on an unlocked iPhone. Asked at any other time, the answer may not
+/// come for hours, and every question after it would wait.
+enum PhoneQuestion {
+    @MainActor static var canShow: Bool { !DeviceLock.isLocked && UIApplication.shared.applicationState != .background }
+    static let later = "iOS still has to ask you about that, master. Unlock your iPhone, open me and ask me again."
+}
+
 /// The guide shown at the very first start: which page it is on, and whether the start still waits for it.
 @MainActor final class FirstStart: ObservableObject {
     static let shared = FirstStart()
@@ -133,8 +140,13 @@ struct PermissionAccess {
     }
     /// Asked on first use too, for an owner who left the guide before its notifications page. False: nothing would ring.
     func canNotify() async -> Bool {
-        await access.askNotices()
+        if PhoneQuestion.canShow { await access.askNotices() }
         return await access.notices() == .granted
+    }
+    /// Why a timer or alarm (`what`) was not set.
+    func cannotRing(_ what: String) async -> String {
+        await access.notices() == .notAsked ? "I may not send notifications yet, so \(what) would not ring. " + PhoneQuestion.later
+            : "Notifications are off, so \(what) would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again."
     }
 
     // MARK: the key
