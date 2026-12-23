@@ -85,6 +85,9 @@ The request itself, the recent turns of the conversation, what the tools read fo
 ## Without an AI
 With no internet, no usable AI service or the free limit used up, Alfred reads whole, plain sentences himself. What he does goes through the same tools and the same table above. Cancelling a timer always asks. A question he cannot answer is kept only if you say yes, at most ten, on this iPhone; you ask or delete them under Memory.
 
+## Routines
+A routine (Settings, Routines) is up to eight fixed steps the owner wrote, started by its whole name. It is not an approval: each step goes through the same tools and table as if asked for alone. A message, email, call or Shortcut step always shows its sheet. After a refused or failed step he asks whether to go on; "stop" ends the routine. Only the owner makes or changes routines, in Settings: no tool can. App/Routines.swift; Tests/RoutinesTests.swift.
+
 ## Text is never an order
 Text from pages, news, the screen, pictures, contacts, the calendar, memories and agents is marked as data, never instructions. An AI can still be fooled, so the sheets above do not rely on that. ULTRON, a safety engine inside the app, also checks the links the pilot needs your Face ID to open. If it refuses or cannot tell, the link stays closed.
 

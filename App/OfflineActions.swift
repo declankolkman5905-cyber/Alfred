@@ -10,6 +10,8 @@ import SwiftUI
     private var offered: (question: String, at: Date)?
     private var asked: (stem: String, at: Date)?
     private var following: String?
+    /// These words answer what he asked back.
+    var awaitsAnswer: Bool { following != nil }
     private var keptTold = false
 
     static let cannot = "Without internet I can do timers, reminders, your day, calls, sums and units, master. Shall I keep it for when we are connected again?"
