@@ -116,7 +116,7 @@ enum ModelChoice {
         func stop(_ p: Provider, _ kind: Kind) -> Stop { Stop(service: p, models: p == home ? homeModels : [p.models[0]], kind: kind) }
         func route(_ kind: Kind) -> Plan {
             let stops = WhoAnswers.route(kind, more ? .more : WhoAnswers.fit(words, names: names), facts)
-            return .go(SecondAI.looksPrivate(words) ? stops.filter { $0.kind != .spare } : stops)
+            return .go(SecondAI.mayGet(words, names: names) ? stops : stops.filter { $0.kind != .spare })
         }
         /// For a service the owner named.
         func ask(_ p: Provider) -> Plan { .go(WhoAnswers.withFallbacks(p == home ? WhoAnswers.home(.everyday, facts) : stop(p, .named), facts)) }
@@ -161,12 +161,14 @@ enum ModelChoice {
 
     /// The models Alfred may call, for the price list: those of the service in Settings, and for each other service
     /// with a key the one it answers with. The stronger model for hard questions and the small local one come last.
-    static func priced(home: Provider, homeModels: [String], keys: Set<Provider>, local: String = "") -> [(Provider, String)] {
+    static func priced(home: Provider, homeModels: [String], keys: Set<Provider>, local: String = "",
+                       spare: String = "") -> [(Provider, String)] {
         var all = homeModels.filter { !$0.isEmpty }.map { (home, $0) }
         for p in order where p != home && keys.contains(p) { all.append((p, p.models[0])) }
         for p in order where keys.contains(p) {
             if let m = p.hardModel, !all.contains(where: { $0 == (p, m) }) { all.append((p, m)) }
         }
+        if keys.contains(.openrouter) && !spare.isEmpty && !all.contains(where: { $0 == (.openrouter, spare) }) { all.append((.openrouter, spare)) }
         if home != .custom && !local.isEmpty { all.append((.custom, local)) }
         return all
     }

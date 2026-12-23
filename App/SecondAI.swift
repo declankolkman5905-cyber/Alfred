@@ -29,6 +29,15 @@ enum SecondAI {
             options: .regularExpression) != nil
     }
 
+    /// Only WhoAnswers' narrow kinds of everyday question, never the owner's own text after a colon. A name or a
+    /// private matter can't be told from any other what, why or how, so those stay with Gemini.
+    static func mayGet(_ words: String, names: [String]) -> Bool {
+        let asked = names.reduce(words) { $1.isEmpty ? $0 : $0.replacingOccurrences(of: $1, with: "", options: .caseInsensitive) }
+        return WhoAnswers.fit(words, names: names) == .everyday && !asked.contains(":") && !looksPrivate(asked)
+            // "Why do people like Anna…" starts like a general question.
+            && asked.range(of: "\\b[Ww]hy\\b.* \\p{Lu}", options: .regularExpression) == nil
+    }
+
     /// The free models in OpenRouter's list: a ":free" name and every price given as zero. Biggest memory first.
     static func freeModels(_ json: String) -> [String] {
         let list = (Net.json(json) as? [String: Any])?["data"] as? [[String: Any]] ?? []
@@ -51,7 +60,7 @@ enum SecondAI {
     @discardableResult
     static func choose(_ model: String) -> String? {
         guard isFreeName(model) else { return SpendRules.chargesSentence }
-        Settings.shared.secondModel = model
+        onMain { Settings.shared.secondModel = model } // the page watches it
         let key = Spending.modelKey(.openrouter, model)
         guard Spending.shared.snapshot().prices[key] == nil else { return nil }
         do { try Spending.shared.setPrice(key, ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0)) }

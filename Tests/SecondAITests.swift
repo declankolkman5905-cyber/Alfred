@@ -95,6 +95,53 @@ final class SecondAITests: XCTestCase {
         }
     }
 
+    func testTheOwnersOwnTextAndQuestionsAboutPeopleAreNotSent() {
+        for w in ["Rephrase this: I was told I have HIV and my wife does not know", "Say: Emma has cancer",
+                  "Rewrite this politely: John, you still owe 4000 pounds for the flat at 12 Elm Street",
+                  "Say this nicely: Anna, we are letting you go on Friday", "Why is Anna Kowalska seeing a psychiatrist?",
+                  "Why was John Smith fired from Acme?", "What should Sarah Jones do about being fired", "What helps John Miller with depression",
+                  "Why did anna leave tom", "Why do people like Anna Kowalska see a psychiatrist?"] {
+            XCTAssertFalse(kinds(w, facts()).contains(.spare), w)
+        }
+        for w in ["What does ephemeral mean?", "Alfred, why is the sky blue, Alfred?"] { XCTAssertTrue(kinds(w, facts()).contains(.spare), w) }
+    }
+
+    func testTheSecondModelHasARowUnderSpending() {
+        let rows = { (keys: Set<Provider>) in ModelChoice.priced(home: .gemini, homeModels: ["g"], keys: keys, spare: self.free).map(\.1) }
+        XCTAssertTrue(rows([.openrouter]).contains(free))
+        XCTAssertFalse(rows([]).contains(free))
+    }
+
+    func testTheModelIsSetOnTheMainThread() async {
+        var onMain: [Bool] = []
+        let watch = Settings.shared.objectWillChange.sink { onMain.append(Thread.isMainThread) }
+        defer { watch.cancel() }
+        let body = "{\"data\":[{\"id\":\"a/big:free\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}}]}"
+        await Task.detached { _ = await SecondAI.open { (200, body) } }.value
+        XCTAssertFalse(onMain.isEmpty)
+        XCTAssertFalse(onMain.contains(false))
+    }
+
+    @MainActor func testALimitOnAnEarlierGeminiModelStillLetsItIn() async throws {
+        let models = ["spare-test-a", "spare-test-b"]
+        UsageToday.shared.forgetRests(.gemini)
+        defer { UsageToday.shared.forgetRests(.gemini) }
+        // The first is at its limit; the last one tried is only overloaded, and LLM.call throws that through restated.
+        _ = try await UsageToday.shared.counted(.gemini, models[0]) { (429, Data("quota".utf8)) }
+        let last = UsageToday.shared.restated(LLM.httpError(503, "", "Gemini"), .gemini, models)
+        let out = try await run(Seen(), gemini: last)
+        XCTAssertTrue(out.text.hasPrefix("Gemini is at its usage limit, so OpenRouter answered"), out.text)
+    }
+
+    @MainActor func testTheSecondAIsOwnErrorDoesNotHideTheLimit() async {
+        do {
+            _ = try await run(Seen(), gemini: LLM.httpError(429, "quota", "Gemini"), spare: LLM.httpError(400, "bad", "OpenRouter"))
+            XCTFail("no error")
+        } catch {
+            XCTAssertTrue((error as? JarvisError)?.message.contains("Gemini is at its usage limit") == true, "\(error)")
+        }
+    }
+
     func testSettingsSayWhetherItStepsIn() {
         XCTAssertEqual(WhoAnswers.lines(facts()).last, "When Gemini is used up: OpenRouter, for plain questions.")
         XCTAssertEqual(WhoAnswers.lines(facts { $0.keys = [.gemini] }).last, "When Gemini is used up: nobody else, because OpenRouter has no key yet.")

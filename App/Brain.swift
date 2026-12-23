@@ -604,17 +604,18 @@ enum Agent {
             let r: LLMReply
             do { r = try await LocalBrain.call(c, model) } catch let e as JarvisError {
                 // Another service only when this one failed before anything was done, and never with a picture.
-                guard let why = e.why ?? (e.overLimit && at + 1 < route.count ? "is over your spending limit" : nil), c.steps == 0, image == nil else {
+                // The second AI's trouble must not hide that Gemini is used up.
+                guard let why = e.why ?? (e.overLimit && at + 1 < route.count ? "is over your spending limit" : c.stop.kind == .spare ? "couldn't answer" : nil), c.steps == 0, image == nil else {
                     if used.isEmpty { throw e }
                     // What was done stays done and is remembered, so asking again doesn't do it twice.
                     final = "I only got part of the way; what I had already done stays done. " + e.message
                     break
                 }
                 // The small local AI fails without a word.
-                if c.stop.kind != .local { failed.append((service: c.stop.service, why: c.stop.kind == .spare && e.gone ? SecondAI.gone : why)); firstError = firstError ?? e }
+                if c.stop.kind != .local { failed.append((service: c.stop.service, why: c.stop.kind == .spare && e.gone ? SecondAI.gone : e.limit ? SecondAI.usedUp : why)); firstError = firstError ?? e }
                 back = back ?? e.back
                 var next = at + 1
-                if next < route.count && route[next].kind == .spare && !(c.stop.service == .gemini && why == SecondAI.usedUp) { next += 1 }
+                if next < route.count && route[next].kind == .spare && !(c.stop.service == .gemini && (e.limit || why == SecondAI.usedUp)) { next += 1 }
                 guard next < route.count else {
                     throw failed.count <= 1 ? firstError ?? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + "." + (back.map { " " + $0 } ?? ""), out: true)
                 }
