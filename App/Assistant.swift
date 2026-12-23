@@ -378,6 +378,7 @@ final class Assistant: ObservableObject {
 
     /// When he asked what to pilot: the next words are the answer. A new "Alfred" starts afresh.
     private var goalAsked: Date?
+    var waitsForGoal: Bool { goalAsked != nil }
     func askForGoal() {
         let t = turn
         phase = .speaking

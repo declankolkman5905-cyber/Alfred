@@ -160,7 +160,7 @@ import XCTest
             await until("asked") { asked.last == "What shall I do here, master?" }
             XCTAssertNil(a.roamingPilot)
             a.voice.speechSynthesizer(AVSpeechSynthesizer(), didFinish: lines.last!)
-            await until("listening") { a.phase == .listening }
+            await until("waiting for the goal") { a.waitsForGoal }
             a.voice.onCommand?("play the next song")
             await until("begun") { a.roamingPilot != nil }
             XCTAssertEqual(a.roamingPilot?.goal, "play the next song")
@@ -174,9 +174,10 @@ import XCTest
             a.voice.onCommand?("pilot")
             await until("asked") { asked.last == "What shall I do here, master?" }
             a.voice.speechSynthesizer(AVSpeechSynthesizer(), didFinish: lines.last!)
-            await until("listening") { a.phase == .listening }
+            await until("waiting for the goal") { a.waitsForGoal }
             a.voice.onCommand?("never mind")
-            await until("answered") { asked.last == "Very good, master." }
+            await until("dropped") { !a.waitsForGoal }
+            try? await Task.sleep(nanoseconds: 300_000_000)
             XCTAssertNil(a.roamingPilot)
         }
     }

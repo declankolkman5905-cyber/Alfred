@@ -26,7 +26,7 @@ import XCTest
     }
 
     func testSpeechRecognitionRestsUntilSomeoneMayBeTalking() async throws {
-        let voice = Assistant.shared.voice, was = Settings.shared.alwaysListen
+        let voice = VoiceEngine(), was = Settings.shared.alwaysListen
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
         func play(_ rms: Float, _ seconds: Double) async throws {
             for _ in 0..<Int((seconds * 10).rounded()) {
