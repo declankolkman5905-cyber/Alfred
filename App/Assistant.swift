@@ -537,6 +537,7 @@ final class Assistant: ObservableObject {
         // Needs no AI service and opens nothing.
         if SelfCheck.isRequest(Self.nameless(text)) { return AgentOutcome(text: SelfCheck.summary(await SelfCheck.current()), actions: []) }
         if !appPrompt, let quick = Tutor.shared.heard(Self.nameless(text)) { return AgentOutcome(text: quick, actions: []) }
+        if !appPrompt, let done = await Routines.shared.heard(text) { return done }
         do {
             await MemoryStore.shared.compact { history in
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""
@@ -796,6 +797,7 @@ final class Assistant: ObservableObject {
         let answer = Self.spokenAnswer(text)
         if answer == false || (answer == true && ask.spokenYes) {
             addLog("you", text)
+            Routines.shared.heardNo(text)
             resolveConsent(answer == true, requestID: ask.id)
         } else if ask.again {
             let line = ask.spokenYes ? "Forgive me, master: yes or no?" : "That one needs your approval on screen, master."
@@ -811,6 +813,7 @@ final class Assistant: ObservableObject {
         voice.resume()
         guard Self.spokenAnswer(text) == false else { return }
         addLog("you", text)
+        Routines.shared.heardNo(text)
         resolveConsent(false, requestID: id)
     }
 
@@ -896,6 +899,7 @@ final class Assistant: ObservableObject {
         if info["briefing"] != nil || info["brief"] == "morning", !pilotActive, consentPrompt == nil,
            UserDefaults.standard.string(forKey: "lastBriefing") != todayKey { runBriefing() }
         if info["action"] == "arrival_brief", !pilotActive { giveAgenda() }
+        if let id = info["routine"] { Routines.shared.tapped(id) }
         if let id = info["job"] {
             let result = jobs.first { $0.id.uuidString == id }?.status ?? "That task's result is gone because the app was closed, master; please ask me again."
             if !log.contains(where: { $0.text == result }) { addLog("\(settings.name) (task)", result) }

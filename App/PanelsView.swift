@@ -252,6 +252,7 @@ struct SettingsView: View {
                     .onChange(of: s.briefingHour) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
                     .onChange(of: s.briefingMinute) { _, _ in Task { await Assistant.shared.scheduleBriefing() } }
                     TextField("News topics for briefings", text: $s.newsTopics)
+                    NavigationLink("Routines") { RoutinesView() }
                     TextField("Home city (used if location is off)", text: $s.homeCity)
                     Picker("Units", selection: $s.units) {
                         Text("Automatic").tag("auto")
