@@ -238,7 +238,7 @@ enum Tools {
         ToolSpec(name: "open_url", description: "Open a website or app link.", params: obj(["url": str("Full URL")], ["url"])),
         ToolSpec(name: "share_screen", description: "Open iOS's screen sharing sheet so Alfred can watch the screen. Use for 'share my screen' or 'watch my screen'. The user taps Start Broadcast.", params: obj()),
         ToolSpec(name: "stop_sharing", description: "Stop sharing the screen with Alfred.", params: obj()),
-        ToolSpec(name: "start_pilot", description: "Start the screen pilot for a multi-step task in another app: Alfred watches the shared screen and guides the user one step at a time. The user reviews the goal and presses Start. If sharing is off, the sharing sheet opens and the pilot starts by itself once the user has tapped Start Broadcast. Use it for guiding through a chess game, homework on the screen, or steps in another app.", params: obj(["goal": str("What the user wants done, e.g. Turn on Dark Mode in Settings")], ["goal"])),
+        ToolSpec(name: "start_pilot", description: "Start the screen pilot for a multi-step task in another app: Alfred watches the shared screen and guides the user one step at a time. The user reviews the goal and presses Start. If sharing is off, the sharing sheet opens and the pilot starts by itself once the user has tapped Start Broadcast. From another app it starts only while the screen is shared, after a spoken yes. Use it for guiding through a chess game, homework on the screen, or steps in another app.", params: obj(["goal": str("What the user wants done, e.g. Turn on Dark Mode in Settings")], ["goal"])),
         ToolSpec(name: "directions", description: "Open Maps with directions.", params: obj(["destination": str("Place or address"), "mode": choice("Travel mode", ["driving", "walking", "transit"])], ["destination"])),
         ToolSpec(name: "play_music", description: "Open Apple Music or Spotify to search results (the user taps play).", params: obj(["query": str("What to play"), "app": choice("Music app", ["apple", "spotify"])], ["query"])),
         ToolSpec(name: "run_shortcut", description: "Run one of the user's Apple Shortcuts by name (helpers listed in your instructions, or one the user named).", params: obj(["name": str("Exact shortcut name"), "input": str("Optional text input")], ["name"])),
@@ -453,6 +453,30 @@ enum Tools {
         env.phaseBeforeAction = before
         await MainActor.run { Assistant.shared.beginAction() }
         return true
+    }
+
+    private static let pilotNeedsAlfred = "I can only open the pilot while you are looking at me, master. Open me and ask again; then go to the app and I'll begin there."
+
+    /// start_pilot while the owner is in another app. Always asked aloud, whatever the approval mode would let pass.
+    @MainActor private static func startRoaming(_ goal: String, env: ToolEnv) async -> String {
+        let assistant = Assistant.shared
+        guard env.sideEffectCount == 0 else {
+            env.failureCode = "one_action_only"
+            return consentDenied(env, "started the screen pilot")
+        }
+        guard SharedScreen.state.isLive, !DeviceLock.isLocked, !env.session.locked,
+              await env.decide("start_pilot") != .askWithOwnerCheck, assistant.canAskAloud else {
+            return env.fail("needs_approval", pilotNeedsAlfred)
+        }
+        // The goal may come from text Alfred read, so the run gets no more of it than the owner hears.
+        let heard = String(goal.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(120))
+        let question = "Shall I look at your screen, master, and help with: \(heard)?"
+        guard await assistant.requestConsent(title: question, message: "The pilot may read on-screen information that you choose to share.",
+                                             approveTitle: "Open pilot", phase: .approving, spokenYes: true, aloudOnly: true),
+              !Task.isCancelled else { return consentDenied(env, "started the screen pilot") }
+        guard assistant.startRoaming(goal: heard) else { return env.fail("pilot_open", "The pilot is already open.") }
+        env.sideEffectCount += 1
+        return "The pilot is starting on the shared screen. Tell the user in one short sentence that it will guide them there."
     }
 
     static func consentDenied(_ env: ToolEnv, _ action: String) -> String {
@@ -814,13 +838,11 @@ enum Tools {
             let goal = s(a, "goal").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !goal.isEmpty else { return env.fail("bad_input", "Say what the pilot should help with.") }
             // An open pilot blocks every sheet, so say so instead of asking.
-            if await MainActor.run(body: { Assistant.shared.pilotOpen }) { return env.fail("pilot_open", "The pilot is already open.") }
+            if await MainActor.run(body: { Assistant.shared.pilotOpen || Assistant.shared.roamingPilot != nil }) { return env.fail("pilot_open", "The pilot is already open.") }
             let state = await MainActor.run { SharedScreen.state }
             if state.isImpossible { return env.fail("no_access", state.line) }
-            // The pilot and the sharing sheet can only open in front of the owner.
-            if await MainActor.run(body: { UIApplication.shared.applicationState == .background }) {
-                return env.fail("needs_approval", "I can only open the pilot while you are looking at me, master. Open me and ask again; then go to the app and I'll begin there.")
-            }
+            // From another app: only over a live share, after a spoken yes. The sharing sheet needs the owner here.
+            if await MainActor.run(body: { AppAway.isAway }) { return await startRoaming(goal, env: env) }
             guard await askAction(env, "Start the screen pilot?", "Alfred will open the screen pilot for this goal. The pilot may read on-screen information that you choose to share:\n\n\(goal)", approve: "Open pilot", action: "start screen pilot") else {
                 return consentDenied(env, "started the screen pilot")
             }

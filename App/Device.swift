@@ -269,7 +269,10 @@ enum SharedScreen {
     private static let extensionURL = ShareFolder.broadcastExtension(in: Bundle.main.bundleURL)
     static var extensionID: String? { extensionURL.flatMap { Bundle(url: $0)?.bundleIdentifier } }
 
+    /// For tests.
+    @TaskLocal static var assumed: ShareState?
     @MainActor static var state: ShareState {
+        if let assumed { return assumed }
         if extensionURL == nil { return .noExtension }
         guard let folder else { return .noFolder }
         return .of(folder.status, now: Date(), captured: UIScreen.main.isCaptured)

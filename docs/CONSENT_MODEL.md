@@ -24,6 +24,7 @@ This request has seen no outside content and no picture, it is not a custom agen
 | A tool Alfred does not know | refused | refused |
 
 - With "Every time", everything that "runs" or "opens" above asks first, except stopping the share.
+- From another app the pilot starts only while the screen is shared, after a spoken yes.
 - The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too, even without internet. Every link, message, email, call or Shortcut it wants to open asks with the whole address shown, then Face ID.
 - Weather for a place that you or Alfred name never asks, with either setting and in either column.
 - Changing or deleting a reminder or event shows the old and new values and needs a tap; a spoken yes does not count. For a repeating event only this one changes, unless you switch on the choice on the sheet. The iPhone cannot change or delete just one reminder of a series. It is read again just before acting.

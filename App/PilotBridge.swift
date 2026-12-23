@@ -39,6 +39,9 @@ final class PilotController: ObservableObject {
     }
 
     private let stopFlag = PilotFlags()
+    /// Told when a wait or a run is over.
+    var onOver: (() -> Void)?
+    private(set) var goal = ""
     private var task: Task<Void, Never>?
     private var pending: PendingConfirmation?
     private var confirmWatch: Task<Void, Never>?
@@ -60,6 +63,7 @@ final class PilotController: ObservableObject {
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, !waiting, !goal.isEmpty else { return }
         FloatingLink.pilot = self
+        self.goal = goal
         waiting = true
         outcome = nil
         Assistant.shared.pilot = self
@@ -68,7 +72,8 @@ final class PilotController: ObservableObject {
         shareWait = Task { [weak self] in
             let deadline = Date().addingTimeInterval(120)
             while !Task.isCancelled, Date() < deadline {
-                if SharedScreen.isLive, let other = SharedScreen.folder?.status?.other, other > asked {
+                if SharedScreen.isLive, let other = SharedScreen.folder?.status?.other, other > asked,
+                   self.map({ Assistant.shared.mayBegin($0) }) == true {
                     break
                 }
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -82,10 +87,12 @@ final class PilotController: ObservableObject {
                     self.start(goal: goal)
                     if !self.running {
                         Assistant.shared.voice.endKeepAlive()
+                        self.onOver?()
                     }
                 } else {
                     let line = SharedScreen.isLive ? ShareState.onlyAlfred : SharedScreen.state.line
                     self.outcome = line
+                    self.onOver?()
                     Task { @MainActor in
                         // The owner may be in the other app, waiting for him to begin.
                         if UIApplication.shared.applicationState != .active {
@@ -135,6 +142,7 @@ final class PilotController: ObservableObject {
             shareWait = nil
             waiting = false
             Assistant.shared.voice.endKeepAlive()
+            onOver?()
             return
         }
         guard running else { return }
@@ -156,6 +164,7 @@ final class PilotController: ObservableObject {
         Self.clearNotification(Self.confirmNotificationID)
         outcome = Self.describe(result, stopped: stopFlag.isStopped, ownerAway: ownerAway,
                                 unanswered: unanswered, problem: problem)
+        onOver?()
     }
 
     static func describe(_ result: PilotOutcome, stopped: Bool, ownerAway: Bool, unanswered: Bool = false,
@@ -576,4 +585,10 @@ struct PilotRequest: Equatable {
     var goal: String
     /// Sharing is still off: open iOS's sheet too, and begin once another app can be seen.
     var sharesFirst = false
+    /// A run already going, started from another app: the sheet shows it instead of making its own.
+    var adopted: PilotController?
+
+    static func == (a: PilotRequest, b: PilotRequest) -> Bool {
+        a.goal == b.goal && a.sharesFirst == b.sharesFirst && a.adopted === b.adopted
+    }
 }
