@@ -79,7 +79,8 @@ struct OriginFacts: Equatable {
     /// Calendar, reminder or saved-memory text: it can carry others' words into what gets sent.
     var personalText = false
     var contacts = false
-    /// Calendar, contacts, memories, clipboard, location, screen or photo reached the model.
+    /// Calendar, contacts, memories, clipboard, location, screen or photo reached the model, or what this call
+    /// sends to the web repeats a detail of an earlier private answer.
     var privateData = false
     var screenMentioned = false
     var clipboardMentioned = false
@@ -262,6 +263,79 @@ extension ActionGate {
         let digits = s.filter { ("0"..."9").contains($0) }
         guard (3...15).contains(digits.count) else { return nil }
         return (s.hasPrefix("+") ? "+" : "") + digits
+    }
+}
+
+/// Whether a text for the web gives away something from an earlier private answer.
+extension ActionGate {
+    /// These give nothing away by themselves, so an ordinary web question doesn't ask. First names that are also
+    /// words (Grace, Rose) are left out on purpose, and so is all that has to do with health.
+    private static let everyday = Set(plainWords("""
+        today tonight tomorrow yesterday morning afternoon evening night noon midnight day week weekend month year hour minute second date time daily
+        weekly monthly yearly early earlier late later latest soon next last past previous current currently recent recently now ago since until
+        monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december
+        spring summer autumn winter season holiday christmas easter birthday anniversary clock
+        zero one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred thousand million billion dozen half quarter
+        first third fourth fifth once twice percent degree celsius fahrenheit mile metre meter kilometre kilometer
+        weather forecast temperature rain rainy snow snowy wind windy cloud cloudy sunny sunshine storm thunderstorm fog mist warm cold cool humid clear
+        shower drizzle overcast breeze light mild chilly partly expect chance dry wet high low
+        calendar event appointment meeting reminder schedule plan planned agenda item title note alarm timer due diary breakfast lunch dinner coffee tea
+        party call visit trip travel start begin finish end free busy available nothing anything something everything
+        people person family friend home house work office school room place street road city town country area address phone number email message text
+        contact name location team game match league player sport football soccer basketball tennis film movie cinema theatre concert music song book
+        show series food restaurant cafe recipe hotel flight train station airport ticket museum park car bus gym class course project report
+        news headline update best better good great nice fine popular review rating price cost cheap cheapest buy pay sale deal store shop compare
+        comparison versus result score live stream watch video photo picture image map direction route open opening close closed official site website
+        page link online internet web search find look tell make need want help guide tip idea example information detail fact meaning mean definition
+        define explain history story summary overview list type kind difference world global international national state public near nearby around
+        where there here have has had having been being were does doing done going goes come coming came take taking give given keep said says told like
+        think know known thing someone everyone them they your yours mine more most less least many much other another different various several new old
+        big small large long short full whole part main general common simple easy hard quick fast slow right wrong left sure true real top bad
+        back down over under after before during between through without within against along across still even again already always never ever maybe
+        perhaps thank welcome hello dear master madam https http html index
+        """)).union(plainWords(TextTools.stop.joined(separator: " ")))
+
+    /// Without accents, "'s" and dates; capitals stay.
+    private static func plain(_ text: String) -> String {
+        (text.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? text)
+            .replacingOccurrences(of: "(?:n['’]t|['’](?:s|re|ve|ll|d|m))\\b", with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "(?<!\\d)(?:(?:19|20)\\d\\d[-./]\\d{1,2}[-./]\\d{1,2}|\\d{1,2}[-./]\\d{1,2}[-./](?:19|20)\\d\\d)(?!\\d)", with: " ", options: .regularExpression)
+    }
+
+    private static func plainWords(_ text: String) -> [String] {
+        plain(text).lowercased().split { !$0.isLetter && !$0.isNumber }.map { $0.count > 4 && $0.hasSuffix("s") ? String($0.dropLast()) : String($0) }
+    }
+
+    /// Every seven digits in a row of the long numbers, however they are spaced and with or without a country code.
+    private static func longNumbers(_ text: String) -> Set<String> {
+        Set(RX.all("\\d[\\d\\s().,-]{5,}\\d", plain(text)).flatMap { run -> [String] in
+            let digits = Array(run[0].filter(\.isNumber))
+            return digits.count < 7 ? [] : (0...(digits.count - 7)).map { String(digits[$0..<($0 + 7)]) }
+        })
+    }
+
+    private static func parts(_ text: String) -> Set<String> {
+        let words = plainWords(text)
+        return Set(words).union(zip(words, words.dropFirst()).map { "\($0) \($1)" }).union(longNumbers(text))
+    }
+
+    /// Whole words of four letters or more that aren't everyday ones, numbers, and two capitals side by side: "Dr Lee"
+    /// is a name, however short. Times and years don't count.
+    private static func details(_ text: String) -> Set<String> {
+        let words = plainWords(text).filter {
+            $0.count > 3 && !everyday.contains($0) && $0.range(of: "^(?:\\d{1,2}[a-z]{1,2}|(?:19|20)\\d\\d)$", options: .regularExpression) == nil
+        }
+        let names = RX.all("\\b(?=([A-Z][A-Za-z]*)\\.? ([A-Z][A-Za-z]*))", plain(text), options: []).compactMap { m -> String? in
+            let pair = plainWords(m[1] + " " + m[2])
+            guard pair.count == 2, !pair.allSatisfy(everyday.contains), !TextTools.stop.contains(pair[0]), pair.allSatisfy({ $0.count > 1 }) else { return nil }
+            return pair.joined(separator: " ")
+        }
+        return Set(words).union(names).union(longNumbers(text))
+    }
+
+    /// `said`: the owner's words in this request; what he names himself may go.
+    static func repeatsDetail(_ sent: String, of earlier: String, said: String) -> Bool {
+        !details(earlier).intersection(parts(sent.removingPercentEncoding ?? sent)).subtracting(parts(said)).isEmpty
     }
 }
 

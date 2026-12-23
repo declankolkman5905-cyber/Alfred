@@ -69,7 +69,8 @@ final class DoneActs {
     var sawOthersWords = false
 
     private static func key(_ tool: String, _ args: [String: Any]) -> String? {
-        guard words[tool] != nil || prepares.contains(tool) else { return nil }   // looking something up again harms nobody
+        // Looking something up again harms nobody; of the web tools only a refusal is kept (`end`).
+        guard words[tool] != nil || prepares.contains(tool) || ModelChoice.webOnly.contains(tool) else { return nil }
         let values = args.mapValues { "\($0)".trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.value.isEmpty }
         return "\(tool) \(values.sorted { $0.key < $1.key }.map { [$0.key, $0.value] })"
     }

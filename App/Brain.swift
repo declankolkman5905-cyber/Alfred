@@ -449,9 +449,9 @@ enum Agent {
                     allowed: Set<String>? = nil, maxSteps: Int = 8, useHistory: Bool = true,
                     photoInView: Bool = false, untrustedSystemContext: Bool = false,
                     session: ToolSession? = nil, preface: String = "", route given: [ModelChoice.Stop]? = nil,
+                    seconds: TimeInterval = 120,
                     model: @escaping (Conversation) async throws -> LLMReply = LLM.call) async throws -> AgentOutcome {
         let s = Settings.shared
-        let started = Date()
         let requestSession = session ?? ToolSession()
         // Only a background job runs without history and without a caller's session.
         if !useHistory && session == nil { requestSession.background = true }
@@ -621,7 +621,11 @@ enum Agent {
                         lead += ModelChoice.questionOnly(t.u, by: t.answeredBy)
                         continue
                     }
-                    if t.staysPrivate { sentPrivate = true; requestSession.privateInHistory = true }
+                    if t.staysPrivate {
+                        sentPrivate = true
+                        requestSession.privateInHistory = true
+                        requestSession.earlierPrivate.insert(t.u + "\n" + t.a)
+                    }
                     if t.mayRepeatMemories { sentMemories = true }
                     // Another model's answer is outside content for this one.
                     if t.isOutside(for: stop.service) {
@@ -642,7 +646,9 @@ enum Agent {
         }
 
         var c = await build()
-        while c.steps < maxSteps && Date().timeIntervalSince(started) < 120 {
+        /// Only thinking uses up the time: not a tool at work, nor a sheet that waits for the owner.
+        var end = Date().addingTimeInterval(seconds)
+        while c.steps < maxSteps && Date() < end {
             try Task.checkCancellation()
             let r: LLMReply
             do { r = try await LocalBrain.call(c, model) } catch let e as JarvisError {
@@ -691,6 +697,8 @@ enum Agent {
             }
             // Starting over with the picture would forget what was already done.
             if image == nil && !restarted && used.isEmpty && mayLook && s.screenMode != "never" && r.calls.contains(where: { $0.name == "look_at_screen" }) {
+                let from = Date()
+                defer { end += Date().timeIntervalSince(from) }
                 if !screenConsentResolved {
                     screenConsentGranted = !requestSession.screenAccessDenied ? await screenConsent() : false
                     screenConsentResolved = screenConsentGranted || !env.askedWhileBusy
@@ -708,7 +716,9 @@ enum Agent {
             for (n, call) in r.calls.enumerated() {
                 try Task.checkCancellation()
                 used.insert(call.name)
+                let from = Date()
                 let out = await LLM.$current.withValue(c.stop.service) { await Tools.run(call.name, call.args, env: env) }
+                end += Date().timeIntervalSince(from)
                 // Even in a full conversation a result keeps enough to be of use.
                 let kept = ContextBudget.cut(out, tokens: max(min(500, c.budget / 4), room / (r.calls.count - n)), characters: 9000)
                 room -= ContextBudget.tokens(kept)
