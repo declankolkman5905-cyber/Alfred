@@ -39,7 +39,8 @@ private struct StopButton: View {
 }
 
 struct ButlerLiveActivity: Widget {
-    private static let url = URL(string: "alfred://listen")
+    /// Only opens the app: "listen" would cut him off while he speaks.
+    private static let url = URL(string: "alfred://open")
 
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ButlerActivityAttributes.self) { context in

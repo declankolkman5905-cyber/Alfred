@@ -24,7 +24,7 @@ final class PilotController: ObservableObject {
     @Published private(set) var spoken: String?
     @Published private(set) var running = false { didSet { FloatingLink.changed() } }
     @Published private(set) var outcome: String?
-    @Published var confirmation: Confirmation?
+    @Published var confirmation: Confirmation? { didSet { LockButler.shared.refresh() } }
 
     /// How long Jarvis waits for the owner to come back before treating the step as declined.
     static let awayLimit: TimeInterval = 120

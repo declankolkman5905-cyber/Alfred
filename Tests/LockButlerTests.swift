@@ -65,4 +65,13 @@ final class LockButlerTests: XCTestCase {
         XCTAssertFalse(a.phase == .speaking)
         XCTAssertNotNil(a.pendingAction)
     }
+
+    func testThePilotsQuestionAsksForTheOwner() {
+        let a = Assistant.shared, before = a.pilot, pilot = PilotController()
+        defer { a.pilot = before }
+        a.pilot = pilot
+        XCTAssertNotEqual(LockButler.shared.doing(), .needsYou)
+        pilot.confirmation = .init(summary: "Send it", reasons: ["It contacts someone"])
+        XCTAssertEqual(LockButler.shared.doing(), .needsYou)
+    }
 }
