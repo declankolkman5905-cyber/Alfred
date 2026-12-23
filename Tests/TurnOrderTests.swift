@@ -407,4 +407,105 @@ import XCTest
             XCTAssertTrue(kept.items.contains { $0.text == "hello there" }, "not answered, so still kept")
         }
     }
+    // MARK: found by the checkers
+
+    private var routeGone: Notification.Name { AVAudioSession.routeChangeNotification }
+    private func pullHeadphones() {
+        NotificationCenter.default.post(name: routeGone, object: nil, userInfo: [
+            AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue])
+    }
+    private var draft: PendingAction {
+        var d = PendingAction(url: URL(string: "alfred-test-nothing://x")!, label: "the test link opens")
+        d.origin = .ownerOnly
+        return d
+    }
+
+    func testStopByVoiceOverASheetEndsTheWaitingQuestions() async {
+        a.think = { [weak self] text, _, _ in
+            self?.asked.append(text)
+            if text == "one" { _ = await self?.a.requestConsent(title: "one?", message: "Test") }
+            return AgentOutcome(text: "Answer to \(text).", actions: [], service: .gemini)
+        }
+        for words in ["stop", "that's enough"] {
+            (asked, lines) = ([], [])
+            a.ask("one", speak: true)
+            a.ask("two", speak: true)
+            await until("\(words): sheet") { a.consentPrompt != nil }
+            a.voice.onCommand?(words)
+            await pause()
+            XCTAssertNil(a.consentPrompt, words)
+            XCTAssertTrue(a.line.isIdle, words)
+            XCTAssertEqual(asked, ["one"], words)
+            XCTAssertEqual(said, [], words)
+        }
+    }
+
+    func testWhatWaitedRunsAfterASiriQuestion() async {
+        s.approvalMode = "always"
+        for what in ["a task's action", "the agenda"] {
+            a.cancelCurrent()
+            (asked, held) = ([], ["one"])
+            let siri = Task { await self.a.answer("one", speak: false) }
+            await until("\(what): asked") { asked == ["one"] }
+            if what == "the agenda" { a.handleNotification(["action": "arrival_brief"]) } else { XCTAssertTrue(a.keepDraft(draft)) }
+            await pause()
+            XCTAssertNil(a.consentPrompt, "\(what) waits for the question")
+            held = []
+            _ = await siri.value
+            await until("\(what): its sheet") { a.consentPrompt != nil }
+        }
+    }
+
+    func testAQueuedSiriQuestionDoesNotLeaveHimThinking() async {
+        held = ["one"]
+        a.ask("one")
+        await until("asked") { asked == ["one"] }
+        let siri = Task { await self.a.answer("two", speak: false) }
+        await pause()
+        held = []
+        _ = await siri.value
+        await pause()
+        XCTAssertFalse(a.phase.tapStops, "\(a.phase)")
+    }
+
+    func testACallWhileATasksSheetIsUpEndsTheQuestions() async {
+        held = ["one"]
+        a.ask("one", speak: true)
+        a.ask("two", speak: true)
+        await until("asked") { asked == ["one"] }
+        let job = Task { await self.a.requestConsent(title: "Job read?", message: "Test") }
+        await until("sheet") { a.consentPrompt != nil }
+        a.cutShort()
+        await pause()
+        XCTAssertTrue(a.line.isIdle)
+        XCTAssertEqual(a.consentPrompt?.title, "Job read?")
+        a.resolveConsent(true, requestID: a.consentPrompt?.id)
+        let allowed = await job.value
+        XCTAssertTrue(allowed)
+        XCTAssertFalse(a.phase.tapStops, "\(a.phase)")
+        XCTAssertEqual(said, [])
+    }
+
+    func testWhatDidYouDoIsNotAboutAnOlderStop() async {
+        held = ["one"]
+        a.ask("one")
+        await until("asked") { asked == ["one"] }
+        a.cancelCurrent()
+        held = []
+        OfflineBrain.shared.offline = { true }
+        _ = await a.answer("flip a coin", speak: false)
+        OfflineBrain.shared.offline = { false }
+        _ = await a.answer("what did you do", speak: false)
+        XCTAssertEqual(asked, ["one", "what did you do"], "the old record is gone")
+    }
+
+    func testHeadphonesOutDoNotTurnTheMicrophoneBackOn() async {
+        // As after Talk with "always listen" off.
+        (a.voice.isRunning, a.voice.problem) = (true, "")
+        pullHeadphones()
+        await pause()
+        XCTAssertFalse(a.voice.isRunning)
+        XCTAssertEqual(a.voice.problem, "", "no new start was tried")
+        XCTAssertEqual(a.phase, .sleeping)
+    }
 }

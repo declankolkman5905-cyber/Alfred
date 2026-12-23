@@ -54,7 +54,7 @@ When Alfred looks at the screen by himself, with the setting "Looking at the scr
 A sheet shows exactly what will happen. You can tap, or say yes or no when he asks aloud.
 
 - A spoken yes counts only for your own request. It never deletes a memory, sends a web lookup that shows a sheet, starts research after private data was read, or replaces Face ID.
-- While a sheet is up only a clear answer counts. Other words, silence or his name never close it. "Stop" is a clear no.
+- While a sheet is up only a clear answer counts. Other words, silence or his name never close it. "Stop" is a clear no, and ends the waiting questions too.
 - A phone call, Siri or an alarm stops him asking aloud. The sheet stays for a tap.
 - If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".

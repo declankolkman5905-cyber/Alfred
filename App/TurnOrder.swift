@@ -5,11 +5,15 @@ import Foundation
 /// sheet is closed. Stop, Talk, a call, headphones pulled out or leaving Alfred end them all, and a new question never
 /// waits for one that was ended. Background tasks run beside this line; only what they want approved waits for it.
 @MainActor final class QuestionLine {
+    /// The question whose work this is.
+    @TaskLocal static var asking: Int?
+
     private var open: [(id: Int, task: Task<Void, Never>)] = []
     private var lastID = 0
     private var silentUpTo = 0
 
     var isIdle: Bool { open.isEmpty }
+    func holds(_ id: Int) -> Bool { open.contains { $0.id == id } }
 
     @discardableResult
     func add(_ work: @escaping @MainActor (Int) async -> Void) -> Task<Void, Never> {
@@ -17,7 +21,7 @@ import Foundation
         let id = lastID, before = open.last?.task
         let task = Task { @MainActor [weak self] in
             await before?.value
-            if !Task.isCancelled { await work(id) }
+            if !Task.isCancelled { await Self.$asking.withValue(id) { await work(id) } }
             self?.done(id)
         }
         open.append((id, task))

@@ -81,6 +81,8 @@ final class Assistant: ObservableObject {
     private var openedAt = Date.distantPast
     private var consentContinuation: CheckedContinuation<Bool, Never>?
     private var consentRequestID: UUID?
+    /// The question in the line that opened the sheet; nil for a task's, the agenda's or an action's.
+    private var sheetAsker: Int?
     private(set) var booted = false
     private var promptedOnce = false
     /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
@@ -149,10 +151,16 @@ final class Assistant: ObservableObject {
     func cutShort() {
         guard !pilotActive else { return }
         keepSpeakingAction()
-        guard consentPrompt == nil else { line.silence(); return }
+        let sheet = consentPrompt != nil
+        if sheet, let id = sheetAsker, line.holds(id) { line.silence(); return }
         guard !line.isIdle || voice.mode == .speaking || phase == .thinking else { return }
         turn += 1
         endQuestions("Cut short. Please ask me again, master.")
+        // A task's sheet stays for a tap, with its own phase; a question being asked aloud is voiceInterrupted()'s.
+        if sheet {
+            if voice.mode == .speaking && voiceAnswer == nil { voice.hush(); voice.resume() }
+            return
+        }
         if voice.mode == .speaking { voice.hush() }
         if voice.mode == .busy { voice.resume() }
         if voice.mode != .command { phase = settings.alwaysListen && voice.isRunning ? .listening : .sleeping }
@@ -261,11 +269,12 @@ final class Assistant: ObservableObject {
 
     private func heardCommand(_ text: String) {
         if pilotActive { heardDuringPilot(text); return }
+        // Ahead of a sheet's yes or no: "stop" ends the waiting questions too.
+        if stopNow(text) { greetNext = false; promptedOnce = false; return }
         if let ask = voiceAnswer { heardAnswer(text, ask); return }
         if let prompt = consentPrompt { heardOverSheet(text, prompt.id); return }
         if Self.isOnlyName(text) { heardNothing(); return }
         promptedOnce = false
-        if stopNow(text) { greetNext = false; return }
         addLog("you", text)
         let photo = takePendingPhoto()
         if takeGreeting() && line.isIdle {
@@ -560,7 +569,13 @@ final class Assistant: ObservableObject {
             addLog(settings.name, out.text)
             if let a = out.actions.first { perform(a) }
             spoken = Agent.speakable(out.text)
-            if speak && !pilotActive && line.speaks(id) { voice.speak(spoken) }
+            if speak && !pilotActive && line.speaks(id) {
+                let t = turn
+                voice.speak(spoken) { [weak self] in if self?.turn == t { self?.standDown() } }
+            } else if out.actions.isEmpty && line.isIdle && consentPrompt == nil && voice.mode != .speaking {
+                // A queued question left him thinking; and what waited for the line runs now.
+                if phase == .thinking { standDown() } else if phase == .listening || phase == .sleeping { runWaiting() }
+            }
         }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         return spoken
@@ -619,7 +634,9 @@ final class Assistant: ObservableObject {
         let out = await DoneActs.$current.withValue(acts) { await reply(to: text, image: image, appPrompt: appPrompt) }
         if working === acts { working = nil }
         guard Task.isCancelled else {
-            if out.service != nil { stopped = nil }
+            // Anything answered since the Stop is newer than it, with or without an AI service.
+            let t = Self.nameless(text)
+            if !Self.asksWhatWasDone(t) && !Self.meansStop(t, atWork: true) { stopped = nil }
             return out
         }
         if !acts.isEmpty {
@@ -716,7 +733,7 @@ final class Assistant: ObservableObject {
     @discardableResult
     func keepDraft(_ a: PendingAction) -> Bool {
         guard pendingAction == nil else { return false }
-        if (phase == .listening || phase == .sleeping) && voice.mode != .command {
+        if line.isIdle && (phase == .listening || phase == .sleeping) && voice.mode != .command {
             perform(a)
         } else {
             keep(a)
@@ -838,7 +855,8 @@ final class Assistant: ObservableObject {
         guard canAsk, !pilotOpen else { return false }
 
         let requestID = UUID()
-        let previousPhase = phase
+        let previousPhase = phase, t = turn
+        sheetAsker = QuestionLine.asking
         phase = promptPhase
         consentPrompt = ConsentPrompt(id: requestID, title: title, message: message, approveTitle: approveTitle, choice: choice)
 
@@ -866,7 +884,8 @@ final class Assistant: ObservableObject {
             consentRequestID = nil
             consentContinuation = nil
         }
-        if phase == promptPhase { phase = previousPhase }
+        // The question that was thinking may have been cut short under the sheet.
+        if phase == promptPhase { phase = previousPhase == .thinking && turn != t && line.isIdle ? (voice.isRunning && settings.alwaysListen ? .listening : .sleeping) : previousPhase }
         return approved
     }
 

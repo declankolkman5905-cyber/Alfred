@@ -608,6 +608,12 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             MainActor.assumeIsolated { Assistant.shared.cutShort() }
             if self.mode == .speaking { self.stopSpeaking() }   // the pilot's line, or a question about a sheet
             guard self.isRunning else { return }
+            // Without "always listen" nothing may hold the microphone on.
+            guard Settings.shared.alwaysListen else {
+                self.stop()
+                MainActor.assumeIsolated { Assistant.shared.voiceSettled() }
+                return
+            }
             // The microphone went with them; the iPhone's own needs a fresh engine.
             self.engine.stop()
             self.engine = AVAudioEngine()
