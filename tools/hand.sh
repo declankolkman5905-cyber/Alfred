@@ -21,6 +21,7 @@ try: found = json.load(open(sys.argv[1]))["result"]["devices"]
 except Exception: found = []
 ids = [d["hardwareProperties"]["udid"] for d in found
        if d.get("hardwareProperties", {}).get("deviceType") == "iPhone"
+       and d["hardwareProperties"].get("reality") != "simulated"   # Xcode lists its simulated iPhones too
        and d.get("connectionProperties", {}).get("tunnelState") != "unavailable"]
 print(ids[0] if len(ids) == 1 else "")
 PY
