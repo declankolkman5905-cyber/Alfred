@@ -23,6 +23,9 @@ enum WhoAnswers {
         var localRests = false
         /// The screen goes along with every request, which the local AI doesn't get.
         var screenAlways = false
+        /// "Second free AI when Gemini is used up" and its model (SecondAI).
+        var spareOn = false
+        var spareModel = ""
         /// Services with a saved key.
         var keys: Set<Provider> = []
         /// The owner's prices by price key.
@@ -57,6 +60,10 @@ enum WhoAnswers {
             stops = withFallbacks(ModelChoice.Stop(service: .anthropic, models: [model], kind: .hard), f)
         } else {
             stops = withFallbacks(home(kind, f), f)
+        }
+        // Right after Gemini; Agent.run asks it only when Gemini's limit is used up.
+        if fit != .more, noSpare(f) == nil, let i = stops.lastIndex(where: { $0.service == .gemini }) {
+            stops.insert(ModelChoice.Stop(service: .openrouter, models: [f.spareModel], kind: .spare), at: i + 1)
         }
         guard fit != .more, noLocal(f) == nil else { return stops }
         let local = ModelChoice.Stop(service: .custom, models: [f.localModel], kind: .local)
@@ -144,7 +151,20 @@ enum WhoAnswers {
         return f.localRests ? "the small local AI failed twice and rests for five minutes" : nil
     }
 
-    /// The three lines in Settings.
+    /// The same for the second free AI. Its model has to be a free one with a price of 0.
+    static func noSpare(_ f: Facts) -> String? {
+        if !f.spareOn { return "it is off" }
+        if f.home != .gemini { return "Gemini is not the service in Settings" }
+        if !f.others { return othersOff }
+        if !f.keys.contains(.openrouter) { return "OpenRouter has no key yet" }
+        if f.spareModel.isEmpty { return "no free model is chosen yet" }
+        if !SecondAI.isFreeName(f.spareModel) { return "its model is not a free one" }
+        guard let price = f.price(.openrouter, f.spareModel) else { return "its model has no price yet. Enter 0 under Spending" }
+        if price.inputMicrosPerMillion > 0 || price.outputMicrosPerMillion > 0 { return "its model has a price above 0" }
+        return f.full.contains(Spending.modelKey(.openrouter, f.spareModel)) ? "the spending limit is not set or has stopped all calls" : nil
+    }
+
+    /// The lines in Settings.
     static func lines(_ f: Facts) -> [String] {
         let home = f.home.short
         let trouble = f.home != .custom && !f.keys.contains(f.home) ? ", but it has no key yet"
@@ -152,11 +172,12 @@ enum WhoAnswers {
             : f.freeOnly && !f.homeModels.contains { m in f.price(f.home, m).map { SpendRules.paidRefusal(Spending.modelKey(f.home, m), $0) == nil } ?? false }
             ? ", but it charges and only free services are allowed" : ""
         let everyday = noLocal(f), hard = route(.hard, .more, f)[0]
+        let spare = !f.spareOn ? [] : ["When Gemini is used up: " + (noSpare(f).map { "nobody else, because \($0)." } ?? "OpenRouter, for plain questions.")]
         return [
             "Everyday talk: " + (everyday.map { "\(home), because \($0)." } ?? "the small local AI."),
             "Questions and tasks: \(home)\(trouble).",
             "Hard research: " + (hard.service == .anthropic ? "Claude." : "\(home), because \(noClaude(f) ?? "it is chosen above")."),
-        ]
+        ] + spare
     }
 
     // MARK: the owner's words

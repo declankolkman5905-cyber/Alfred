@@ -56,7 +56,7 @@ enum LLM {
         return WhoAnswers.Facts(home: s.provider, homeModels: s.modelList, others: s.useOtherServices, freeOnly: s.freeOnly,
                                 claudeOn: s.claudeForHard, localOn: s.localForEveryday, localModel: s.localModel.trimmingCharacters(in: .whitespaces),
                                 localAddress: address == nil, localKeyed: address == ServerAddress.keyNeedsHTTPS,
-                                localRests: LocalBrain.rests, screenAlways: s.screenMode == "always",
+                                localRests: LocalBrain.rests, screenAlways: s.screenMode == "always", spareOn: s.secondAI, spareModel: s.secondModel,
                                 keys: keys, prices: spend.prices, full: WhoAnswers.full(spend.prices, room: room))
     }
 
@@ -107,7 +107,7 @@ enum LLM {
 
     static func call(_ c: Conversation) async throws -> LLMReply {
         let s = settings, service = c.stop.service
-        let key = Keychain.get("key." + service.rawValue)
+        let key = SecondAI.assumedKey ?? Keychain.get("key." + service.rawValue)
         if key.isEmpty && service != .custom {
             throw JarvisError(message: "I don't have an API key yet. Open Alfred, go to Settings, and paste one in.", out: true)
         }
@@ -266,6 +266,10 @@ enum LLM {
         if p == .openrouter { headers["X-Title"] = "Alfred" }
         // Keyless servers on the owner's own network may use HTTP. Never transmit a bearer/API key over cleartext.
         if let problem = ServerAddress.problem(base, keyed: !key.isEmpty) { throw JarvisError(message: problem) }
+        // The last look before OpenRouter: the second free AI, and everything while only free services are allowed.
+        if p == .openrouter && (c.stop.kind == .spare || Settings.freeOnlyNow) && !SecondAI.isFreeName(model) {
+            throw JarvisError(message: SpendRules.chargesSentence, out: true)
+        }
         let ticket = try Spending.shared.begin(model: Spending.modelKey(p, model), inputTokens: try Spending.inputTokens(body, provider: p),
                                                outputCap: c.stop.kind == .local ? LocalBrain.outputCap : nil)
         body[p == .openai ? "max_completion_tokens" : "max_tokens"] = NSNumber(value: ticket.maxOutputTokens)
@@ -458,7 +462,8 @@ enum Agent {
             // The small local AI gets the owner's words only, so it is not asked when something goes along with them.
             let more = forced != nil || photoInView || !preface.isEmpty || !extraSystem.isEmpty || s.screenMode == "always" || (s.screenMode != "never" && ScreenGrab.wanted(request))
             switch LLM.plan(request, more: more) {
-            case .go(let stops): route = stops
+            // What the app asks by itself is not sent to the second free AI.
+            case .go(let stops): route = requestSession.appPrompt ? stops.filter { $0.kind != .spare } : stops
             case .say(let line): return AgentOutcome(text: line, actions: [])
             }
         }
@@ -542,6 +547,10 @@ enum Agent {
                 (sentPrivate, sentMemories) = (false, false)
                 return LocalBrain.conversation(request, stop: stop, earlier: useHistory && !locked ? MemoryStore.shared.sessionTurns() : [])
             }
+            if stop.kind == .spare {
+                (sentPrivate, sentMemories) = (false, false)
+                return SecondAI.conversation(request, stop: stop)
+            }
             let c = Conversation(system: await systemPrompt(
                 request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext && ModelChoice.getsMemories(stop.kind),
                 session: requestSession, mayLook: mayLook, stop: stop
@@ -602,12 +611,14 @@ enum Agent {
                     break
                 }
                 // The small local AI fails without a word.
-                if c.stop.kind != .local { failed.append((service: c.stop.service, why: why)); firstError = firstError ?? e }
+                if c.stop.kind != .local { failed.append((service: c.stop.service, why: c.stop.kind == .spare && e.gone ? SecondAI.gone : why)); firstError = firstError ?? e }
                 back = back ?? e.back
-                guard at + 1 < route.count else {
+                var next = at + 1
+                if next < route.count && route[next].kind == .spare && !(c.stop.service == .gemini && why == SecondAI.usedUp) { next += 1 }
+                guard next < route.count else {
                     throw failed.count <= 1 ? firstError ?? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + "." + (back.map { " " + $0 } ?? ""), out: true)
                 }
-                at += 1
+                at = next
                 c = await build()
                 continue
             }
