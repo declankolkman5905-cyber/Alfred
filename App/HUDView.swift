@@ -462,7 +462,13 @@ struct HUDView: View {
     @ViewBuilder private var controlsRowTwo: some View {
         ShareTile(presses: a.sharingSheet)
         Button { a.runBriefing() } label: { Label("Briefing", systemImage: "sun.max.fill") }
-        Button { pilotGoal = ""; pilotSharesFirst = false; showPilot = true } label: { Label("Pilot", systemImage: "scope") }
+        Button {
+            // A run started by voice that still waits is shown, not joined by a second one.
+            pilotAdopted = a.roamingPilot
+            pilotGoal = a.roamingPilot?.goal ?? ""
+            pilotSharesFirst = false
+            showPilot = true
+        } label: { Label("Pilot", systemImage: "scope") }
             .accessibilityHint("Opens the screen pilot")
     }
 

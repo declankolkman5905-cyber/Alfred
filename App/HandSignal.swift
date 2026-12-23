@@ -165,7 +165,7 @@ enum HandRules {
         "send", "resend", "publish", "submit", "purchas", "subscri", "unsubscri", "donat", "checkout", "transfer", "confirm",
         "delet", "remov", "eras", "trash", "discard", "reset", "password", "passcode", "passwort", "install", "uninstall",
         "resign", "repost", "retweet", "payment", "accept", "agree", "authori", "approv", "verif", "bank", "wallet", "upgrad",
-        "reserv", "withdraw", "deposit", "redeem", "unfollow",
+        "reserv", "withdraw", "deposit", "redeem", "unfollow", "enabl", "disabl", "activat", "deactivat",
     ]
     private static let whole: Set<String> = [
         "reply", "replies", "pay", "pays", "buy", "buys", "buying", "post", "posts", "order", "orders", "comment", "share", "tweet", "bid", "bet", "tip",
@@ -174,7 +174,7 @@ enum HandRules {
         "book", "booked", "booking", "bookings", "rent", "rents", "rental", "sell", "sells", "selling", "swap", "hire", "ticket", "tickets", "gift",
         "join", "membership", "thanks", "follow", "invite", "invites", "challenge", "message", "messages", "email", "chat", "upload",
     ]
-    private static let phrases = ["log in", "log out", "log off", "sign in", "sign out", "sign up", "sign off", "check out", "apple id", "give up", "turn off", "continue with"]
+    private static let phrases = ["log in", "log out", "log off", "sign in", "sign out", "sign up", "sign off", "check out", "apple id", "give up", "turn on", "turn off", "continue with"]
 
     /// Small letters without accents, cut at everything that is no letter or number, and inside "sendButton".
     /// Letters from another alphabet that only look like ours turn a word dangerous: see `lookAlike`.

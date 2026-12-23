@@ -197,7 +197,7 @@ final class HandTests: XCTestCase {
 
     func testBookingRentingSellingAndHiddenMarksAreDangerous() {
         for words in ["Complete booking", "Reserve now", "Rent movie", "Withdraw", "Sell", "Continue with Google", "De\u{00AD}lete", "P\u{200B}ay now",
-                      "Join", "Invite", "Get tickets", "Challenge a friend"] {
+                      "Join", "Invite", "Get tickets", "Challenge a friend", "Enable Notifications", "Turn On Location"] {
             XCTAssertTrue(HandRules.isDangerous(words), words)
         }
         for words in ["Bookmarks", "Play", "Next track", "Current location", "Search", "e4", "Shuffle"] { XCTAssertFalse(HandRules.isDangerous(words), words) }

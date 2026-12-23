@@ -91,7 +91,8 @@ An iPhone app can't tap in other apps. A UI test started from a Mac can, so the 
 3. In Alfred: Settings, "Let Alfred tap for me", then choose the apps.
 
 - It taps one spot at a time, only for Alfred, only on this iPhone. It cannot type or swipe.
-- It leaves the tap to you when something says send, pay, delete, sign in or the like, when it can't tell what is there, or when the screen has changed.
+- It leaves the tap to you when something says send, pay, delete, sign in or the like, when it can't tell what is there, or when the screen has changed. "Alfred, stop" still counts while he is looking.
+- Only a few apps are offered: chess, music, video, maps and the calculator. No browser, because a web page can be a shop or a bank.
 - While it runs, iOS shows that automation is running. Control-C on the Mac ends it. After restarting the iPhone, start it again.
 - It reads English words, so the iPhone and the apps must be in English.
 
