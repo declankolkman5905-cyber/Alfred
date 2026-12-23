@@ -1,4 +1,0 @@
-[submodule "ULTRON"]
-	path = ULTRON
-	url = https://github.com/declankolkman5905-cyber/jarvis-ultron.git
-	branch = feature/ultron-4.1-audit-installation
