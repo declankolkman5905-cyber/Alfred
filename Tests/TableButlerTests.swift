@@ -51,6 +51,9 @@ final class TableButlerTests: XCTestCase {
     }
 
     func testOnlyReasonablySizedHorizontalSurfacesAreConsidered() {
-        XCTAssertEqual(TableButlerRules.minimumSurfaceSide, 0.20)
+        XCTAssertTrue(TableButlerRules.acceptsHorizontalSurface(width: 0.20, depth: 0.20))
+        XCTAssertTrue(TableButlerRules.acceptsHorizontalSurface(width: 0.75, depth: 0.40))
+        XCTAssertFalse(TableButlerRules.acceptsHorizontalSurface(width: 0.19, depth: 0.60))
+        XCTAssertFalse(TableButlerRules.acceptsHorizontalSurface(width: 0.60, depth: 0.19))
     }
 }
