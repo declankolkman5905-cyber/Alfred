@@ -275,7 +275,7 @@ import XCTest
             XCTAssertEqual(run.lastWord(.stepCap), "I had to stop, master. Open me to see why.")
             XCTAssertEqual(a.log.count, before + 1)
             XCTAssertEqual(a.log.last?.text, "Stopped after \(PilotRun.stepLimit) steps without finishing.")
-            a.log.removeLast()
+            if a.log.count > before { a.log.removeLast() }
         }
     }
 
