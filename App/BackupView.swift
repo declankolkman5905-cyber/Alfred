@@ -246,9 +246,26 @@ struct BackupView: View {
                     }
                 Button("Cancel", role: .cancel) { model.close() }
             } footer: {
-                Text("Adding keeps your present settings. Replacing changes only the kinds of things listed above, and takes the settings too if there are any. What I may hear, see, send or spend always stays as it is on this iPhone, and the action log only gains lines.")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Adding keeps your present settings. Replacing changes only the kinds of things listed above, and takes the settings too if there are any. What I may hear, see, send or spend always stays as it is on this iPhone, and the action log only gains lines.")
+                    let old = Self.tooOld(c, days: Settings.shared.keepDays)
+                    if !old.isEmpty { Text(old) }
+                }
             }
         }
+    }
+
+    /// What "Keep conversations for" will remove again right after a restore; empty when nothing.
+    nonisolated static func tooOld(_ c: BackupContents, days: Int, now: Date = Date()) -> String {
+        let days = Forgetting.days(days)
+        guard days > 0 else { return "" }
+        let oldest = now.addingTimeInterval(-Double(days) * 86400)
+        let turns = (c.turns ?? []).filter { $0.date < oldest }.count
+        // A summary with no date is of unknown age, so it goes too (Forgetting.expired).
+        let summaries = (c.diary ?? []).filter { d in d.from.map { $0 < oldest } ?? true }.count
+        let gone = [(turns, "older exchange", "older exchanges"), (summaries, "older or undated summary", "older or undated summaries")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.0 == 1 ? $0.1 : $0.2)" }.joined(separator: " and ")
+        return gone.isEmpty ? "" : "You keep conversations for \(days == 365 ? "1 year" : "\(days) days"), so \(gone) in this file will not stay."
     }
 
     private func putBack(_ date: Date) -> some View {

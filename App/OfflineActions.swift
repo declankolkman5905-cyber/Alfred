@@ -96,6 +96,22 @@ import SwiftUI
         return nearer ?? (alone, text)
     }
 
+    /// Alfred's own timers, which no AI can see or stop: told and cancelled here with internet too. A name he has no timer
+    /// by, or "how long is left" with no timer running or named, may be about something else and goes on.
+    func ownTimer(_ text: String) async -> AgentOutcome? {
+        guard !awaitsAnswer else { return nil }
+        let (what, words) = intent(text)
+        let running = OfflineTimers.running()
+        switch what {
+        case .cancelTimer(let label, _):
+            if let label, !running.contains(where: { $0.label.lowercased() == label }) { return nil }
+        case .timeLeft:
+            guard !running.isEmpty || words.lowercased().contains("timer") else { return nil }
+        default: return nil
+        }
+        return await handle(text, problem: nil)
+    }
+
     func handle(_ text: String, problem: String?) async -> AgentOutcome {
         let (what, words) = intent(text)
         func say(_ line: String) -> AgentOutcome { AgentOutcome(text: line, actions: []) }
@@ -149,7 +165,7 @@ import SwiftUI
         let session = ToolSession()
         session.locked = DeviceLock.isLocked
         session.onPhone = true
-        if MemoryStore.shared.sessionTurns().last?.carriesOthersWords == true {
+        if MemoryStore.shared.followsOthersWords {
             session.followsOutside = true
             session.outsideInHistory = true
         }
@@ -263,10 +279,14 @@ import SwiftUI
         if chosen.count > 1 && !all { return "You have \(chosen.count) timers like that, master. Say “cancel all timers”, or name one." }
         guard Assistant.shared.canShowPrompt else { return "I need you to open Alfred to approve that, master." }
         let list = chosen.map { "\($0.label), ending \($0.end.formatted(date: .omitted, time: .shortened))" }.joined(separator: "\n")
+        let trips = Assistant.shared.backgroundCount
         let yes = await Assistant.shared.requestConsent(title: chosen.count == 1 ? "Cancel this timer?" : "Cancel these timers?",
                                                         message: list, approveTitle: "Cancel timer", phase: .approving, spokenYes: true)
-        ActionLogStore.shared.record(tool: "cancel_timer", outcome: yes ? .done : .declined, code: yes ? "ok" : "consent_denied")
-        guard yes else { return "The timer stays, master. You didn't approve it." }
+        var left = false
+        if !yes { left = await Assistant.shared.leftScreen(since: trips) }   // leaving Alfred is not a no
+        ActionLogStore.shared.record(tool: "cancel_timer", outcome: yes ? .done : left ? .waited : .declined,
+                                     code: yes ? "ok" : left ? "needs_approval" : "consent_denied")
+        guard yes else { return left ? "I need you to open Alfred to approve that, master." : "The timer stays, master. You didn't approve it." }
         for timer in chosen { await OfflineTimers.cancel(timer) }
         UndoStack.shared.keep(.stopped(chosen))
         return chosen.count == 1 ? "Timer cancelled, master." : "Timers cancelled, master."
@@ -280,6 +300,14 @@ import SwiftUI
         guard !keptTold, n > 0, !DeviceLock.isLocked else { return }
         keptTold = true
         Assistant.shared.tell("I kept \(n == 1 ? "a question" : "\(n) questions") for you, master. Ask from Memory when you wish.")
+    }
+}
+
+extension MemoryStore {
+    /// Whether the answer before this request counts as other people's words for the service that answers as a rule,
+    /// judged as the AI path does: a harmless answer of the small local AI in between neither counts nor ends it.
+    var followsOthersWords: Bool {
+        sessionTurns().last { $0.local != true || $0.carriesOthersWords }?.isOutside(for: Settings.shared.provider) == true
     }
 }
 

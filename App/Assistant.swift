@@ -609,7 +609,9 @@ final class Assistant: ObservableObject {
 
     private func localCommand(_ text: String) -> String? {
         let t = Self.nameless(text)
-        if let line = UsageToday.shared.answer(to: t) { return line }
+        // In a quiz, "how many questions are left" is about the quiz.
+        if !Tutor.shared.quizzing || t.range(of: "\\b(today|ai)\\b", options: .regularExpression) != nil,
+           let line = UsageToday.shared.answer(to: t) { return line }
         if let stopped, Self.asksWhatWasDone(t) { return stopped.said }
         if Self.stopsPilot(t), let p = pilot, p.waiting || p.running {
             dropOnSpokenWord(); p.stop()
@@ -681,6 +683,7 @@ final class Assistant: ObservableObject {
         if !appPrompt, let line = await UndoStack.shared.heard(Self.nameless(text)) { return AgentOutcome(text: line, actions: []) }
         if !appPrompt, let quick = UndoStack.shared.mode({ Tutor.shared.heard(Self.nameless(text)) }) { return AgentOutcome(text: quick, actions: []) }
         if !appPrompt, let done = await Routines.shared.heard(text) { return done }
+        if !appPrompt, image == nil, let own = await OfflineBrain.shared.ownTimer(text) { return own }
         do {
             await MemoryStore.shared.compact { history in
                 (try? await LLM.quick("Summarize these past exchanges between a user and their assistant in 2-4 sentences of useful long-term context (facts, plans, preferences, open items). Third person, no preamble.\n\n" + history)) ?? ""

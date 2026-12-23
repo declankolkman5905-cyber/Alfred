@@ -73,6 +73,7 @@ Locked:
 - Timers, alarms, new reminders and the flashlight work too while approval is "Only when it matters"; with "Every time" he refuses them until you unlock. A timer or alarm set then is Alfred's own notification, even if you have a helper Shortcut for it.
 - Everything else waits or is refused: saving or deleting memories and notes, calendar events, research, copying. A message, call, app, music or route waits until you open Alfred, and then a sheet asks you, with either setting.
 - The countdown on the Lock Screen says "Timer", not the name you gave it. When a timer or alarm rings, the notification does carry its name; iOS hides that while locked unless you set Show Previews to Always.
+- A routine leaves out the words you gave it to say, and says that the rest waits until you unlock.
 - What a locked iPhone was asked counts afterwards as other people's words.
 - iOS counts an iPhone as locked from about ten seconds after it locks. Without a passcode iOS never counts as locked. What you asked just before locking it is still answered.
 
@@ -103,7 +104,7 @@ Unlocked, in another person's hand or with another person speaking:
 The request itself, the recent turns of the conversation, what the tools read for it, any picture, what he should call you, and your listed helper Shortcuts (only their names when sharing is off). "Share saved memories and past chats with the AI" is on by default: they go to the service chosen for the request, whichever that is. When it is off, saved memories and older chats are not sent. He can still save a memory on the phone, and says he will not recall it by himself. Opening a message or an email never sends it: you press Send. On Gemini's free tier Google may use what is sent to improve its products, and people there may read it; a key with billing does not have this, but costs money.
 
 ## Without an AI
-With no internet, no usable AI service or the free limit used up, Alfred reads whole, plain sentences himself. What he does goes through the same tools and the same table above. Cancelling a timer always asks. A question he cannot answer is kept only if you say yes, at most ten, on this iPhone; you ask or delete them under Memory.
+With no internet, no usable AI service or the free limit used up, Alfred reads whole, plain sentences himself. What he does goes through the same tools and the same table above. Cancelling a timer always asks. Telling and cancelling his own timers is done this way with internet too, as no AI can see them. A question he cannot answer is kept only if you say yes, at most ten, on this iPhone; you ask or delete them under Memory.
 
 ## Routines
 A routine (Settings, Routines) is up to eight fixed steps the owner wrote, started by its whole name. It is not an approval: each step goes through the same tools and table as if asked for alone. A message, email, call or Shortcut step always shows its sheet. After a refused or failed step he asks whether to go on; "stop" ends the routine. Only the owner makes or changes routines, in Settings: no tool can. App/Routines.swift; Tests/RoutinesTests.swift.

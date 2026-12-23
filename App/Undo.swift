@@ -375,7 +375,7 @@ final class UndoStack: ObservableObject {
             memory.save()
             return removed.isEmpty ? "I've forgotten it again, master." : "I've put your memory back, master."
         case .note(let before, _, _):
-            if let before { try before.write(to: notesFile(), atomically: true, encoding: .utf8) }
+            if let before { try Protect.write(Data(before.utf8), to: notesFile()) }
             else { try FileManager.default.removeItem(at: notesFile()) }
             return "I've removed that note, master."
         case .tone(let before, _):
