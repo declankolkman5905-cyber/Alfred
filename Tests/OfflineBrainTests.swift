@@ -146,16 +146,44 @@ import XCTest
     func testNotUsedWhileTheAIWorks() async throws {
         let was = OfflineBrain.shared.offline
         OfflineBrain.shared.offline = { false }
-        let out = try await OfflineBrain.shared.turn("set a timer for 5 minutes", photo: false) { AgentOutcome(text: "From the AI.", actions: []) }
+        let out = try await OfflineBrain.shared.turn("who wrote hamlet", photo: false) { AgentOutcome(text: "From the AI.", actions: []) }
         XCTAssertEqual(out.text, "From the AI.")
         // A fault that isn't the AI being out of reach stays what it was.
         do {
-            _ = try await OfflineBrain.shared.turn("flip a coin", photo: false) { throw JarvisError(message: "Declined.") }
+            _ = try await OfflineBrain.shared.turn("tell me a story", photo: false) { throw JarvisError(message: "Declined.") }
             XCTFail("the error was swallowed")
         } catch { XCTAssertEqual((error as? JarvisError)?.message, "Declined.") }
-        let fallback = try await OfflineBrain.shared.turn("what is 2 plus 2", photo: false) { throw LLM.httpError(429, "", "Google") }
-        XCTAssertEqual(fallback.text, "That's 4, master.")
+        let fallback = try await OfflineBrain.shared.turn("don't set a timer", photo: false) { throw LLM.httpError(429, "", "Google") }
+        XCTAssertEqual(fallback.text, "Very good, master. I'll leave it.")
         OfflineBrain.shared.offline = was
+    }
+
+    func testEverydayThingsNeedNoAI() async throws {
+        let brain = OfflineBrain.shared, was = brain.offline, tutor = Tutor.shared, before = (tutor.tutoring, tutor.quizzing)
+        brain.offline = { false }
+        defer { brain.offline = was; tutor.put(tutoring: before.0, quizzing: before.1) }
+        tutor.end()
+        func ask(_ words: String, photo: Bool = false) async throws -> String {
+            try await brain.turn(words, photo: photo) { AgentOutcome(text: "From the AI.", actions: []) }.text
+        }
+        for (words, want) in [("what is 6 times 7", "That's 42, master."), ("what is 2 plus 2", "That's 4, master.")] {
+            let said = try await ask(words)
+            XCTAssertEqual(said, want)
+        }
+        let coin = try await ask("flip a coin")
+        XCTAssertTrue(["Heads, master.", "Tails, master."].contains(coin), coin)
+        for words in ["who wrote hamlet", "set a timer for 5 minutes and tell me a joke", "set a timer", "why is the sky blue"] {
+            let said = try await ask(words)
+            XCTAssertEqual(said, "From the AI.", words)
+        }
+        let pictured = try await ask("what is 6 times 7", photo: true)
+        XCTAssertEqual(pictured, "From the AI.", "the picture is part of the question")
+        tutor.put(tutoring: true, quizzing: false)
+        let taughtSum = try await ask("what is 6 times 7")
+        XCTAssertEqual(taughtSum, "From the AI.", "a pupil gets a hint, not the answer")
+        tutor.put(tutoring: false, quizzing: true)
+        let quizzed = try await ask("what is 6 times 7")
+        XCTAssertEqual(quizzed, "From the AI.", "nor in a quiz")
     }
 
     func testWithoutAKeyHeStillDoesSums() async {

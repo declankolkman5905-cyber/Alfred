@@ -45,10 +45,25 @@ import SwiftUI
         text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
     }
 
-    /// `ai` answers as ever while there is internet and a usable service.
+    private static let everydayTools: Set<String> = ["set_timer", "set_alarm", "create_reminder", "flashlight", "open_app"]
+
+    /// Everyday things he understands wholly: done on the iPhone first, at once and for nothing, with internet too.
+    /// Anything less clear, and everything while he teaches or quizzes, goes on to the AI.
+    func everyday(_ text: String) async -> AgentOutcome? {
+        guard !awaitsAnswer, !Tutor.shared.on else { return nil }
+        switch intent(text).0 {
+        case .say, .coin, .dice, .battery, .alarms, .cancelAlarm, .agenda, .reminders: break
+        case .tool(let name, _): guard Self.everydayTools.contains(name) else { return nil }
+        default: return nil
+        }
+        return await handle(text, problem: nil)
+    }
+
+    /// His own brain first, then `ai` while there is internet and a usable service.
     func turn(_ text: String, photo: Bool, ai: () async throws -> AgentOutcome) async throws -> AgentOutcome {
         var problem: String?
         if !offline() {
+            if !photo, let own = await everyday(text) { return own }
             do {
                 let out = try await ai()
                 try Task.checkCancellation()   // stopped: nobody hears this answer
