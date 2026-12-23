@@ -2,8 +2,10 @@
 from contextlib import asynccontextmanager
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import (
     Depends,
@@ -17,7 +19,7 @@ from fastapi import (
 )
 
 from alfred_brain.agent import AgentBudgetExceeded, AgentEngine
-from alfred_brain.auth import require_client
+from alfred_brain.auth import ClientRateLimiter, require_client
 from alfred_brain.config import Settings, get_settings
 from alfred_brain.memory import MemoryStore
 from alfred_brain.providers.base import ChatProvider, ProviderResult
@@ -26,11 +28,15 @@ from alfred_brain.providers.collaboration import CollaborationProvider
 from alfred_brain.providers.gemini import GeminiProvider
 from alfred_brain.providers.llama_cpp import LlamaCppProvider
 from alfred_brain.providers.ollama import OllamaProvider
+from alfred_brain.providers.openai import OpenAIProvider
 from alfred_brain.planner import build_task_plan
 from alfred_brain.routing import classify_task, resolve_available_tier
 from alfred_brain.schemas import (
+    USER_ID_PATTERN,
     ChatRequest,
     ChatResponse,
+    ConversationMessage,
+    ConversationSummary,
     MemoryCreateRequest,
     MemoryResponse,
     PersonaPreferences,
@@ -166,11 +172,19 @@ async def lifespan(app: FastAPI):
                     local=local_provider,
                     claude=claude_provider,
                 )
+        if settings.openai_enabled and settings.openai_api_key:
+            providers["openai"] = OpenAIProvider(
+                api_key=settings.openai_api_key.get_secret_value(),
+                model=settings.openai_model,
+                base_url=settings.openai_base_url,
+                timeout_seconds=settings.openai_timeout_seconds,
+            )
 
         app.state.settings = settings
         app.state.memory = memory
         app.state.providers = providers
         app.state.agent_engine = AgentEngine(max_tool_calls=settings.agent_max_tool_calls)
+        app.state.rate_limiter = ClientRateLimiter(settings.rate_limit_per_minute)
         yield
     finally:
         for provider_name, provider in providers.items():
@@ -193,9 +207,38 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="ALFRED Brain",
     description="Shared, authenticated intelligence API for ALFRED, Jarvis, and Alfred Ultron.",
-    version="0.5.0",
+    version="0.6.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    """Attach a server-generated request ID and log timing without message content."""
+    request_id = uuid4().hex
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.warning(
+            "request_id=%s method=%s path=%s failed (%s).",
+            request_id,
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        raise
+    duration_ms = (time.perf_counter() - started) * 1000.0
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        "request_id=%s method=%s path=%s status=%s duration_ms=%.1f",
+        request_id,
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    return response
 
 
 @app.get("/health")
@@ -233,7 +276,7 @@ async def create_memory(
 @app.get("/v1/memories", response_model=list[MemoryResponse])
 async def list_memories(
     request: Request,
-    user_id: str = Query(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:@/-]+$"),
+    user_id: str = Query(min_length=1, max_length=128, pattern=USER_ID_PATTERN),
     memory_scope: Literal["app", "shared"] = Query(default="app"),
     limit: int = Query(default=50, ge=0, le=100),
     client_app: str = Depends(require_client),
@@ -249,11 +292,71 @@ async def list_memories(
     return [MemoryResponse(**item) for item in items]
 
 
+@app.get("/v1/conversations", response_model=list[ConversationSummary])
+async def list_conversations(
+    request: Request,
+    user_id: str = Query(min_length=1, max_length=128, pattern=USER_ID_PATTERN),
+    memory_scope: Literal["app", "shared"] = Query(default="app"),
+    limit: int = Query(default=50, ge=0, le=100),
+    client_app: str = Depends(require_client),
+) -> list[ConversationSummary]:
+    """List this app's conversations for a user, newest first."""
+    memory: MemoryStore = request.app.state.memory
+    items = await memory.list_conversations(
+        client_app=client_app,
+        user_id=user_id,
+        memory_scope=memory_scope,
+        limit=limit,
+    )
+    return [ConversationSummary(**item) for item in items]
+
+
+@app.get(
+    "/v1/conversations/{conversation_id}/messages",
+    response_model=list[ConversationMessage],
+)
+async def conversation_messages(
+    request: Request,
+    conversation_id: str = ApiPath(min_length=1, max_length=128, pattern=USER_ID_PATTERN),
+    user_id: str = Query(min_length=1, max_length=128, pattern=USER_ID_PATTERN),
+    memory_scope: Literal["app", "shared"] = Query(default="app"),
+    limit: int = Query(default=200, ge=1, le=500),
+    client_app: str = Depends(require_client),
+) -> list[ConversationMessage]:
+    """Read the stored messages of one conversation, oldest first."""
+    memory: MemoryStore = request.app.state.memory
+    items = await memory.get_conversation_messages(
+        client_app=client_app,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        memory_scope=memory_scope,
+        limit=limit,
+    )
+    return [ConversationMessage(**item) for item in items]
+
+
+@app.delete("/v1/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(
+    request: Request,
+    conversation_id: str = ApiPath(min_length=1, max_length=128, pattern=USER_ID_PATTERN),
+    user_id: str = Query(min_length=1, max_length=128, pattern=USER_ID_PATTERN),
+    client_app: str = Depends(require_client),
+) -> Response:
+    """Delete the messages and working summary this app stored for one conversation."""
+    memory: MemoryStore = request.app.state.memory
+    await memory.delete_conversation(
+        client_app=client_app,
+        user_id=user_id,
+        conversation_id=conversation_id,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @app.delete("/v1/memories/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_memory(
     request: Request,
     memory_id: str = ApiPath(pattern=r"^[0-9a-f]{32}$"),
-    user_id: str = Query(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:@/-]+$"),
+    user_id: str = Query(min_length=1, max_length=128, pattern=USER_ID_PATTERN),
     client_app: str = Depends(require_client),
 ) -> Response:
     """Delete a saved memory only for the app and user that created it."""
@@ -275,6 +378,7 @@ def choose_provider(
     *,
     gemini_available: bool,
     claude_available: bool,
+    openai_available: bool = False,
 ) -> tuple[str, str]:
     """Select a route using only explicitly enabled and in-budget cloud providers."""
     requested = payload.provider
@@ -290,6 +394,7 @@ def choose_provider(
         local_available="local" in providers,
         gemini_available=gemini_available,
         claude_available=claude_available,
+        openai_available=openai_available,
     )
     return decision.tier.value, decision.reason
 
@@ -328,6 +433,9 @@ async def service_status(
             "anthropic_requests_used": usage["anthropic"],
             "anthropic_monthly_request_limit": settings.anthropic_monthly_request_limit,
             "claude_collaboration_enabled": settings.claude_collaboration_enabled,
+            "openai_enabled": settings.openai_enabled,
+            "openai_requests_used": usage["openai"],
+            "openai_monthly_request_limit": settings.openai_monthly_request_limit,
         },
     }
 
@@ -346,6 +454,7 @@ async def provider_usage(
         "cloud_providers_enabled": {
             "gemini": settings.gemini_enabled,
             "anthropic": settings.anthropic_enabled,
+            "openai": settings.openai_enabled,
         },
         "requests": {
             "gemini": {
@@ -355,6 +464,10 @@ async def provider_usage(
             "anthropic": {
                 "used": counts["anthropic"],
                 "limit": settings.anthropic_monthly_request_limit,
+            },
+            "openai": {
+                "used": counts["openai"],
+                "limit": settings.openai_monthly_request_limit,
             },
         },
         "note": (
@@ -386,6 +499,11 @@ async def chat(
         and "collaborative" in providers
         and usage["anthropic"] < settings.anthropic_monthly_request_limit
     )
+    openai_available = (
+        settings.openai_enabled
+        and "openai" in providers
+        and usage["openai"] < settings.openai_monthly_request_limit
+    )
 
     provider_name, route_reason = choose_provider(
         payload,
@@ -393,6 +511,7 @@ async def chat(
         providers,
         gemini_available=gemini_available,
         claude_available=claude_available,
+        openai_available=openai_available,
     )
     automatic_route = payload.provider in (None, "auto") and settings.default_provider == "auto"
     if automatic_route:
@@ -415,6 +534,17 @@ async def chat(
                 if provider_name == "gemini"
                 else "Anthropic monthly request budget is exhausted; using local inference "
                 "without claiming a Claude review."
+            )
+        elif (
+            task_tier.value == "openai"
+            and settings.openai_enabled
+            and usage["openai"] >= settings.openai_monthly_request_limit
+            and provider_name != "openai"
+        ):
+            route_reason = (
+                "OpenAI monthly request budget is exhausted; using local Ollama."
+                if provider_name == "local"
+                else f"OpenAI monthly request budget is exhausted; using {provider_name} instead."
             )
     provider = providers.get(provider_name)
     if provider is None:
@@ -455,6 +585,21 @@ async def chat(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="The Anthropic monthly request limit has been reached.",
                 )
+    elif provider_name == "openai":
+        reserved = await memory.reserve_provider_call(
+            provider="openai",
+            monthly_limit=settings.openai_monthly_request_limit,
+        )
+        if not reserved:
+            if automatic_route and "local" in providers:
+                provider_name = "local"
+                provider = providers["local"]
+                route_reason = "OpenAI monthly request budget is exhausted; using local Ollama."
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="The OpenAI monthly request limit has been reached.",
+                )
 
     history = await memory.get_context(
         client_app=client_app,
@@ -493,7 +638,7 @@ async def chat(
     )
 
     async def reserve_additional_provider_call() -> None:
-        """Count every additional Gemini/Anthropic round trip before it is sent."""
+        """Count every additional Gemini/Anthropic/OpenAI round trip before it is sent."""
         if provider_name == "gemini":
             reserved = await memory.reserve_provider_call(
                 provider="gemini",
@@ -508,6 +653,13 @@ async def chat(
             )
             if not reserved:
                 raise AgentBudgetExceeded("The Anthropic monthly request limit has been reached.")
+        elif provider_name == "openai":
+            reserved = await memory.reserve_provider_call(
+                provider="openai",
+                monthly_limit=settings.openai_monthly_request_limit,
+            )
+            if not reserved:
+                raise AgentBudgetExceeded("The OpenAI monthly request limit has been reached.")
 
     try:
         generated = await request.app.state.agent_engine.generate_reply(

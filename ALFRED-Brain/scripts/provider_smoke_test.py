@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 
+import httpx
 from anthropic import AsyncAnthropic
 from google import genai
 
@@ -80,9 +81,52 @@ async def check_claude() -> bool:
             await client.close()
 
 
+async def check_openai() -> bool | None:
+    """Optional check: skipped when OPENAI_API_KEY is not configured."""
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    model = os.environ.get("OPENAI_MODEL", "gpt-5.4-mini").strip()
+    base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
+    if not api_key:
+        print("OpenAI: SKIP (OPENAI_API_KEY is not set)")
+        return None
+
+    client = None
+    try:
+        client = httpx.AsyncClient(timeout=45.0)
+        response = await client.post(
+            f"{base_url.rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": "Reply with OK."}],
+                "max_completion_tokens": 16,
+            },
+        )
+        response.raise_for_status()
+        payload = response.json()
+        message = payload["choices"][0]["message"]
+        if not str(message.get("content", "")).strip():
+            raise RuntimeError("Empty OpenAI response")
+        print(f"OpenAI: PASS (model {model})")
+        return True
+    except Exception as exc:
+        print(f"OpenAI: FAIL ({type(exc).__name__}; details suppressed)")
+        return False
+    finally:
+        if client is not None:
+            await client.aclose()
+
+
 async def main() -> int:
-    results = await asyncio.gather(check_gemini(), check_claude())
-    return 0 if all(results) else 1
+    gemini_result, claude_result, openai_result = await asyncio.gather(
+        check_gemini(),
+        check_claude(),
+        check_openai(),
+    )
+    required = [gemini_result, claude_result]
+    if openai_result is not None:
+        required.append(openai_result)
+    return 0 if all(required) else 1
 
 
 if __name__ == "__main__":
