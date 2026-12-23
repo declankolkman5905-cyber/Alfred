@@ -49,14 +49,14 @@ enum FocusShieldCommand: Equatable {
     /// Accept a leading wake word without stripping punctuation or case from a note's payload.
     static func parse(_ raw: String) -> FocusShieldCommand? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wakePattern = #"^(?:(?:hey|okay|ok)\\s+)?(?:alfred|jarvis|ultron)\\b[,\\s]*(.*)$"#
+        let wakePattern = #"^(?:(?:hey|okay|ok)\s+)?(?:alfred|jarvis|ultron)\b[,\s]*(.*)$"#
         if let regex = try? NSRegularExpression(pattern: wakePattern, options: [.caseInsensitive]),
            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
            let payload = Range(match.range(at: 1), in: text) {
             text = String(text[payload]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        let notePattern = #"^note this for later:\\s*(.+)$"#
+        let notePattern = #"^note this for later:\s*(.+)$"#
         if let regex = try? NSRegularExpression(pattern: notePattern, options: [.caseInsensitive]),
            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
            let payload = Range(match.range(at: 1), in: text) {
@@ -84,7 +84,7 @@ enum FocusShieldCommand: Equatable {
             let suffix = command.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
             guard suffix.hasPrefix("for ") else { continue }
             let durationText = String(suffix.dropFirst(4))
-            let durationPattern = #"^([0-9]+)\\s+(minutes?|mins?|hours?|hrs?)$"#
+            let durationPattern = #"^([0-9]+)\s+(minutes?|mins?|hours?|hrs?)$"#
             guard let regex = try? NSRegularExpression(pattern: durationPattern),
                   let match = regex.firstMatch(in: durationText, range: NSRange(durationText.startIndex..., in: durationText)),
                   let amountRange = Range(match.range(at: 1), in: durationText),
