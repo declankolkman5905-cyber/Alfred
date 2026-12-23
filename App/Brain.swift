@@ -536,6 +536,8 @@ enum Agent {
         var final = ""
         /// Set once, after a service said the request was too long.
         var halved: Int?
+        /// The size of the fixed rules in the last prompt built.
+        var rules = 0
 
         func build() async -> Conversation {
             let imageNote = said == nil ? imageNote : imageNote + ". The app tells the user that before your answer; don't repeat it"
@@ -545,7 +547,7 @@ enum Agent {
             let stop = route[at]
             specs = offered()
             env.allowedTools = Set(specs.map { $0.name })
-            let budget = halved ?? ContextBudget.budget(service: stop.service, models: stop.models, local: stop.kind == .local, small: s.smallBudget)
+            var budget = halved ?? ContextBudget.budget(service: stop.service, models: stop.models, local: stop.kind == .local, small: s.smallBudget)
             if stop.kind == .local {
                 (sentPrivate, sentMemories) = (false, false)
                 return LocalBrain.conversation(request, stop: stop, earlier: useHistory && !locked ? MemoryStore.shared.sessionTurns() : [])
@@ -560,13 +562,24 @@ enum Agent {
             // summaries, memories and older exchanges.
             let question = ContextBudget.tokens(preface + request)
             var lastSize = 0
+            // An exchange another service answered goes quoted, which is longer.
+            func price(_ t: Turn) -> Int {
+                t.answeredBy == stop.service ? ContextBudget.cost(t) : ContextBudget.tokens(ModelChoice.quoted(t.u, t.a, by: t.answeredBy))
+            }
+            // Room for tool results, of what the rules leave.
+            func held() -> Int { specs.isEmpty ? 0 : max(0, min(3_000, (budget - rules) / 4)) }
             if let t = recent.last, goes(t, last: true) {
                 recent[recent.count - 1] = ContextBudget.fit(t, room: max(300, budget / 4))
-                lastSize = ContextBudget.cost(recent[recent.count - 1])
+                lastSize = price(recent[recent.count - 1])
             }
             let system = await systemPrompt(
                 request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext && ModelChoice.getsMemories(stop.kind),
-                session: requestSession, mayLook: mayLook, stop: stop, room: budget - question - lastSize
+                session: requestSession, mayLook: mayLook, stop: stop, room: { fixed in
+                    rules = fixed
+                    // The own server's small budget is for what comes on top of the rules, which alone nearly fill it.
+                    if halved == nil && stop.service == .custom { budget += fixed }
+                    return budget - fixed - question - lastSize - held()
+                }
             )
             let c = Conversation(system: system, tools: specs, stop: stop)
             c.budget = budget
@@ -575,9 +588,9 @@ enum Agent {
             let space = max(budget - ContextBudget.tokens(system) - 100, budget / 2)
             let task = ContextBudget.cut(request, tokens: space - min(ContextBudget.tokens(preface), space / 2))
             let before = ContextBudget.cut(preface, tokens: space - ContextBudget.tokens(task))
-            let older = budget - ContextBudget.tokens(system) - ContextBudget.tokens(before + task) - (specs.isEmpty ? 0 : min(3_000, budget / 4))
+            let older = budget - ContextBudget.tokens(system) - ContextBudget.tokens(before + task) - held()
             let lastTurn = recent.last
-            recent = ContextBudget.newest(recent, room: older) { goes($0, last: $0 == lastTurn) ? ContextBudget.cost($0) : 0 }
+            recent = ContextBudget.newest(recent, room: older) { goes($0, last: $0 == lastTurn) ? price($0) : 0 }
             // What another service answered is quoted in the next user line, or held back when it was private.
             var lead = ""
             (sentPrivate, sentMemories) = (false, false)
@@ -627,7 +640,9 @@ enum Agent {
                 // Too long: once more with half as much, the same service. What was done stays done.
                 if e.tooLong && halved == nil {
                     let size = ContextBudget.tokens(c.system) + ContextBudget.size(c.msgs)
-                    halved = min(c.budget, size) / 2
+                    // Only what can give way is halved; a question of ordinary length stays whole, with room for memories.
+                    let asked = ContextBudget.tokens(preface + request)
+                    halved = rules + max((min(c.budget, size) - rules) / 2, asked <= ContextBudget.small ? (asked + 200) * 4 / 3 : 0)
                     let (actions, wasPrivate, hadMemories) = (env.actions, sentPrivate, sentMemories)
                     let n = await build()
                     n.msgs += c.msgs.dropFirst(c.asked + 1).map { ContextBudget.shortened($0, tokens: max(100, n.budget / 8)) }
@@ -702,7 +717,7 @@ enum Agent {
     }
 
     static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession, mayLook: Bool = true,
-                             stop: ModelChoice.Stop = LLM.homeStop, room: Int = .max) async -> String {
+                             stop: ModelChoice.Stop = LLM.homeStop, room: (_ rules: Int) -> Int = { _ in .max }) async -> String {
         let s = Settings.shared
         let now = Date()
         let df = DateFormatter(); df.dateStyle = .full; df.timeStyle = .short
@@ -756,7 +771,7 @@ enum Agent {
         """
         }
         // Summaries before memories, in what the rules leave free.
-        var left = room - ContextBudget.tokens(text("", ""))
+        var left = room(ContextBudget.tokens(text("", "")))
         let summaries = ContextBudget.summaries(earlier, room: left)
         left -= ContextBudget.tokens(summaries)
         return text(ContextBudget.memories(facts, for: request, room: left), summaries)

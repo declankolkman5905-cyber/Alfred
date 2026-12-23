@@ -23,7 +23,7 @@ struct WhoAnswersSection: View {
                     .accessibilityLabel("Model of the small local AI")
             }
             if s.localForEveryday || s.providerRaw == Provider.custom.rawValue {
-                Stepper("Your own AI reads up to \(s.smallBudget) tokens", value: $s.smallBudget, in: 500...32_000, step: 500)
+                Stepper("Talk and memories for your own AI: about \(s.smallBudget) tokens, besides Alfred's rules and tools", value: $s.smallBudget, in: 500...32_000, step: 500)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Toggle("Use Claude for hard research", isOn: $s.claudeForHard)

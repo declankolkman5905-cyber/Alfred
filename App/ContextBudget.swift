@@ -6,7 +6,7 @@ enum ContextBudget {
     static let careful = 16_000
     /// No question needs more, and every token costs time.
     static let most = 16_000
-    /// For the owner's own server and the small local AI, unless set.
+    /// For the owner's own server (on top of the rules) and the small local AI, unless set.
     static let small = 2_000
     static let contexts: [(prefix: String, tokens: Int)] = [("gemini-", 1_000_000), ("gpt-5", 400_000), ("claude-", 200_000)]
     static let missing = "[Cut for length: the rest is missing and you have not seen it.]"
@@ -43,7 +43,10 @@ enum ContextBudget {
         if text.count <= characters && tokens(text) <= most { return text }
         // The end of an outside block stays, so that what follows is not read as part of it.
         var body = text[...], tail = ""
-        if let r = text.range(of: "\n</untrusted>", options: .backwards) { (body, tail) = (text[..<r.lowerBound], String(text[r.lowerBound...])) }
+        // Only in a block the app wrapped itself: outside text may hold the same words.
+        if text.hasPrefix("<untrusted source="), let r = text.range(of: "\n</untrusted>", options: .backwards), text[r.lowerBound...].count <= 300 {
+            (body, tail) = (text[..<r.lowerBound], String(text[r.lowerBound...]))
+        }
         let mark = "\n" + missing
         var room = max(0, most - tokens(tail + mark)) * 3, left = max(0, characters - tail.count - mark.count)
         var end = body.startIndex, taken = 0
@@ -89,6 +92,7 @@ enum ContextBudget {
 
     /// All memories when they fit; otherwise those that fit the question best, newer before older, in their own order.
     static func memories(_ facts: [String], for question: String, room: Int) -> String {
+        if facts.isEmpty { return "" }
         let all = facts.map { "- " + $0 }
         let whole = all.joined(separator: "\n")
         if tokens(whole) <= room { return whole }
@@ -127,7 +131,7 @@ enum ContextBudget {
 
     /// Whether a service refused a request for its size. `text`: the error body, in small letters.
     static func tooLong(_ status: Int, _ text: String) -> Bool {
-        status == 413 || (status == 400 && ["context_length_exceeded", "maximum context length", "context length exceeded", "context window",
+        status == 413 || (status == 400 && ["context_length_exceeded", "maximum context length", "context length exceeded", "context window", "context size", "exceed_context_size",
                                             "prompt is too long", "request_too_large", "request too large", "input token count", "too many tokens"]
             .contains { text.contains($0) })
     }

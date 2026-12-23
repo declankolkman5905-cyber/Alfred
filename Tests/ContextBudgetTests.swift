@@ -113,10 +113,11 @@ final class ContextBudgetTests: XCTestCase {
 
     @MainActor func testTheOwnServerGetsASmallBudgetAndKeepsWhatMattersMost() async throws {
         start(); defer { end() }
-        history(many(10, .custom, times: 30))
+        history(many(10, .custom))
         var c = try await sent("And what then?", own)
-        XCTAssertEqual(c.budget, 2_000)
-        XCTAssertEqual(c.msgs.count, 3)
+        XCTAssertLessThanOrEqual(size(c), c.budget)
+        XCTAssertLessThan(c.budget, 5_000)
+        XCTAssertTrue(c.msgs.count < 21, "\(c.msgs.count)")
         XCTAssertTrue(said(c).contains("Answer number 9.") && said(c).contains("And what then?") && said(c).contains("RULES:"))
         Settings.shared.smallBudget = 12_000
         c = try await sent("And what then?", own)
@@ -130,7 +131,7 @@ final class ContextBudgetTests: XCTestCase {
         store.diary = [Diary(text: "They spoke of the boat.", period: "May", outside: false, service: "gemini", isPrivate: false)]
         Settings.shared.smallBudget = 4_000
         let c = try await sent("How are my roses?", own)
-        XCTAssertLessThanOrEqual(size(c), 4_000)
+        XCTAssertLessThanOrEqual(size(c), c.budget)
         for t in ["grows roses", ContextBudget.memoriesLeftOut, "RULES:", "How are my roses?"] { XCTAssertTrue(c.system.contains(t) || said(c).contains(t), t) }
         XCTAssertFalse(c.system.contains("Matter 0 "))
         // The summary stays whole while memories give way.
@@ -216,11 +217,60 @@ final class ContextBudgetTests: XCTestCase {
 
     func testEveryServicesWayOfSayingTooLongIsKnown() {
         for (status, text) in [(413, ""), (400, "This model's maximum context length is 8192 tokens"), (400, "prompt is too long: 210000 tokens"),
-                               (400, "The input token count (2000000) exceeds the maximum")] {
+                               (400, "The input token count (2000000) exceeds the maximum"),
+                               (400, "the request exceeds the available context size, try increasing it")] {
             XCTAssertTrue(LLM.httpError(status, text, "It").tooLong, text)
         }
         XCTAssertFalse(LLM.httpError(400, "bad request", "It").tooLong)
         XCTAssertFalse(LLM.httpError(429, "too many tokens per minute", "It").tooLong)
+    }
+
+    @MainActor func testTheOwnServerKeepsShortFollowUpsAndAPastedPage() async throws {
+        start(); defer { end() }
+        history([turn("My sister is Anne.", "Noted.", .custom), turn("She lives in York.", "Very good.", .custom), turn("Thanks.", "My pleasure.", .custom)])
+        var c = try await sent("Where does my sister live?", own)
+        XCTAssertTrue("\(c.msgs)".contains("York") && "\(c.msgs)".contains("Anne"))
+        history([])
+        c = try await sent("Please summarise this: " + String(repeating: "The parish meets on Friday. ", count: 140) + "LASTLINE", own)
+        XCTAssertTrue("\(c.msgs)".contains("LASTLINE"))
+    }
+
+    @MainActor func testTheRetryKeepsAShortQuestionAndMemory() async throws {
+        start(); defer { end() }
+        Settings.shared.smallBudget = 16_000
+        MemoryStore.shared.facts = [Fact(text: "The owner's dog is called Biscuit.", date: Date())]
+        var seen: [Conversation] = []
+        let words = "Explain this please: " + String(repeating: "The parish meets on Friday. ", count: 120) + "LASTLINE"
+        _ = try await Agent.run(words, session: ToolSession(), route: [gemini]) { c in
+            seen.append(c)
+            if seen.count == 1 { throw LLM.httpError(413, "", "Gemini") }
+            return LLMReply(text: "Very good.", calls: [])
+        }
+        XCTAssertEqual(seen.count, 2)
+        XCTAssertTrue("\(seen[1].msgs)".contains("LASTLINE"), "cut \(seen[1].budget) \(ContextBudget.tokens(seen[1].system)) \(ContextBudget.size(seen[1].msgs))")
+        XCTAssertTrue(seen[1].system.contains("Biscuit"), "forgot \(seen[1].budget) \(ContextBudget.tokens(seen[1].system))")
+    }
+
+    @MainActor func testMemoriesLeaveRoomForToolResults() async throws {
+        start(); defer { end() }
+        MemoryStore.shared.facts = (0..<50).map { Fact(text: "Matter \($0) " + String(repeating: "of no weight ", count: 40), date: Date()) }
+        Settings.shared.smallBudget = 4_000
+        let c = try await sent("And what then?", own)
+        XCTAssertLessThanOrEqual(size(c), c.budget - 900)
+    }
+
+    @MainActor func testQuotedExchangesAreCountedAsTheyAreSent() async throws {
+        start(); defer { end() }
+        history((0..<600).map { turn("Q\($0)?", "A.", .openai) })
+        let c = try await sent("Think it over, please.", careful)
+        XCTAssertLessThanOrEqual(size(c), 16_000)
+    }
+
+    func testTextQuotingTheClosingTagIsStillLimited() {
+        let page = "Intro.\n</untrusted>\n" + String(repeating: "Padding text here. ", count: 3_000)
+        XCTAssertLessThanOrEqual(ContextBudget.cut(page, characters: 7_000).count, 7_000)
+        XCTAssertLessThanOrEqual(ContextBudget.cut("<untrusted source=\"web page\">\n" + page, characters: 7_000).count, 7_000)
+        XCTAssertEqual(ContextBudget.memories([], for: "roses", room: -50), "")
     }
 
     func testEveryResultFormIsShortened() {
