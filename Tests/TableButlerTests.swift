@@ -58,9 +58,10 @@ final class TableButlerTests: XCTestCase {
     }
 
     func testPermissionGrantCannotStartAfterTheViewHasClosed() {
-        XCTAssertFalse(TableButlerRules.mayStartAfterPermission(isVisible: false, permissionGranted: true))
-        XCTAssertFalse(TableButlerRules.mayStartAfterPermission(isVisible: true, permissionGranted: false))
-        XCTAssertTrue(TableButlerRules.mayStartAfterPermission(isVisible: true, permissionGranted: true))
+        XCTAssertFalse(TableButlerRules.mayStartAfterPermission(isVisible: false, isForeground: true, permissionGranted: true))
+        XCTAssertFalse(TableButlerRules.mayStartAfterPermission(isVisible: true, isForeground: false, permissionGranted: true))
+        XCTAssertFalse(TableButlerRules.mayStartAfterPermission(isVisible: true, isForeground: true, permissionGranted: false))
+        XCTAssertTrue(TableButlerRules.mayStartAfterPermission(isVisible: true, isForeground: true, permissionGranted: true))
     }
 
     func testPlacementGateWaitsForGrowingPlaneAndPlacesOnlyOnce() {
@@ -69,6 +70,12 @@ final class TableButlerTests: XCTestCase {
 
         // ARKit can first report a small plane, then enlarge it in didUpdate.
         XCTAssertFalse(gate.claimPlacement(width: 0.12, depth: 0.12, isHorizontal: true))
+
+        // No new placement may happen while the app is backgrounded.
+        gate.setForeground(false)
+        XCTAssertFalse(gate.claimPlacement(width: 0.35, depth: 0.28, isHorizontal: true))
+        gate.setForeground(true)
+
         XCTAssertTrue(gate.claimPlacement(width: 0.35, depth: 0.28, isHorizontal: true))
 
         // A second plane, or a later update, must not add another Alfred.
