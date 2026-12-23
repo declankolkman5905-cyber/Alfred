@@ -139,6 +139,191 @@ import XCTest
         }
     }
 
+    // MARK: "Alfred, pilot"
+
+    func testTheWordPilot() {
+        for (words, want) in [("Alfred, pilot", ""), ("pilot this please", ""), ("start the pilot", ""), ("Take over here.", ""), ("tap for me", ""),
+                              ("Pilot and play the next song", "play the next song"), ("pilot my screen to find a cafe", "find a cafe")] {
+            XCTAssertEqual(PilotWords.goal(Assistant.nameless(words)), want, words)
+        }
+        for words in ["the pilot light is out", "stop the pilot", "who was the pilot", "pilot season", "what does a pilot earn", "take over the world and win"] {
+            XCTAssertNil(PilotWords.goal(Assistant.nameless(words)), words)
+        }
+        XCTAssertTrue(PilotWords.opening(allowed: true, helper: true).contains("Say stop"))
+        for (allowed, helper) in [(false, false), (false, true), (true, false)] { XCTAssertTrue(PilotWords.opening(allowed: allowed, helper: helper).contains("you tap")) }
+    }
+
+    func testPilotAloneAsksWhatToDoAndThenBegins() async {
+        await away {
+            await spokenTurn()
+            a.voice.onCommand?("Alfred, pilot")
+            await until("asked") { asked.last == "What shall I do here, master?" }
+            XCTAssertNil(a.roamingPilot)
+            a.voice.speechSynthesizer(AVSpeechSynthesizer(), didFinish: lines.last!)
+            await until("listening") { a.phase == .listening }
+            a.voice.onCommand?("play the next song")
+            await until("begun") { a.roamingPilot != nil }
+            XCTAssertEqual(a.roamingPilot?.goal, "play the next song")
+            XCTAssertNil(a.consentPrompt, "the command was the yes")
+        }
+    }
+
+    func testNeverMindBeginsNothing() async {
+        await away {
+            await spokenTurn()
+            a.voice.onCommand?("pilot")
+            await until("asked") { asked.last == "What shall I do here, master?" }
+            a.voice.speechSynthesizer(AVSpeechSynthesizer(), didFinish: lines.last!)
+            await until("listening") { a.phase == .listening }
+            a.voice.onCommand?("never mind")
+            await until("answered") { asked.last == "Very good, master." }
+            XCTAssertNil(a.roamingPilot)
+        }
+    }
+
+    func testPilotBeginsNothingWithoutTheScreenOrOnALockedPhone() async {
+        await away(.ended) {
+            await spokenTurn()
+            a.voice.onCommand?("pilot and play the next song")
+            await until("told") { asked.last?.hasPrefix("I can't see your screen yet") == true }
+            XCTAssertNil(a.roamingPilot)
+        }
+        a.cancelCurrent()   // his first line is over
+        await away {
+            await spokenTurn()
+            DeviceLock.$assumed.withValue(true) { a.pilotByWord("play the next song") }
+            await until("told") { asked.last == DeviceLock.line }
+            XCTAssertNil(a.roamingPilot)
+        }
+    }
+
+    func testWhoWantsToBeAskedEveryTimeStillIs() async {
+        await away {
+            Settings.shared.approvalMode = "always"
+            await spokenTurn()
+            a.voice.onCommand?("pilot and play the next song")
+            await until("asked") { a.consentPrompt != nil }
+            XCTAssertNil(a.roamingPilot)
+            a.voice.onCommand?("no")
+            await until("answered") { asked.last == "Very good, master. I'll leave it." }
+            XCTAssertNil(a.roamingPilot)
+        }
+        a.cancelCurrent()
+        await away {
+            await spokenTurn()
+            a.voice.onCommand?("pilot and play the next song")
+            await until("asked again") { a.consentPrompt != nil }
+            a.voice.onCommand?("yes")
+            await until("begun") { a.roamingPilot != nil }
+        }
+    }
+
+    func testStopBeforeHeBeginsWins() async {
+        await away {
+            await spokenTurn()
+            a.voice.onCommand?("pilot and play the next song")
+            a.voice.onCommand?("stop")
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertNil(a.roamingPilot)
+        }
+    }
+
+    func testPilotSaidInAlfredGetsTheSharingGoingWithoutABlockingPage() async {
+        AppAway.assumed = false
+        for (state, opens) in [(ShareState.ended, 1), (.live(still: 0), 0)] {
+            let before = a.sharingSheet
+            await SharedScreen.$assumed.withValue(state) {
+                await spokenTurn()
+                a.voice.onCommand?("pilot")
+                await until("told") { asked.last?.contains("pilot there") == true }
+            }
+            XCTAssertEqual(a.sharingSheet, before + opens)
+            XCTAssertNil(a.pilotRequest, "an open page would refuse the word in the other app")
+            a.stopSharing()
+            a.cancelCurrent()
+        }
+        await SharedScreen.$assumed.withValue(.ended) {
+            await spokenTurn()
+            a.voice.onCommand?("pilot and play the next song")
+            await until("told") { asked.last?.hasPrefix("Start the sharing") == true }
+        }
+        XCTAssertEqual(a.pilotRequest, PilotRequest(goal: "play the next song", sharesFirst: true))
+        a.pilotRequest = nil
+    }
+
+    // MARK: "Alfred", said while looking at him
+
+    private func called(_ name: String = "alfred") {
+        a.voice.wakeWord = name
+        a.voice.onWake?()
+    }
+
+    func testHisNameOpensTheSharingSheetAndPoursTeaWithoutABriefing() async {
+        let s = Settings.shared, was = (s.teaGreeting, s.shareOnName)
+        defer { (s.teaGreeting, s.shareOnName) = was; a.stopSharing() }
+        (s.teaGreeting, s.shareOnName) = (true, true)
+        AppAway.assumed = false
+        await SharedScreen.$assumed.withValue(.ended) {
+            await spokenTurn()
+            let before = a.sharingSheet
+            called()
+            a.voice.onSilence?()
+            await until("tea") { asked.last == "Master, how about some tea?" }
+            XCTAssertEqual(a.sharingSheet, before + 1)
+            a.voice.speechSynthesizer(AVSpeechSynthesizer(), didFinish: lines.last!)
+            await until("listening") { a.phase == .listening }
+            XCTAssertEqual(asked.last, "Master, how about some tea?", "no briefing")
+            XCTAssertNil(a.consentPrompt)
+        }
+    }
+
+    func testARequestAfterHisNameIsAnsweredBeforeTheSheetOpens() async {
+        let s = Settings.shared, was = (s.teaGreeting, s.shareOnName)
+        defer { (s.teaGreeting, s.shareOnName) = was; a.stopSharing() }
+        (s.teaGreeting, s.shareOnName) = (true, true)
+        AppAway.assumed = false
+        await SharedScreen.$assumed.withValue(.ended) {
+            await spokenTurn()
+            let before = a.sharingSheet, spoken = lines.count
+            called()
+            a.voice.onCommand?("what time is it")
+            XCTAssertEqual(a.sharingSheet, before)
+            var ended = spoken
+            for _ in 0..<500 where a.sharingSheet == before {
+                if lines.count > ended {
+                    ended = lines.count
+                    a.voice.utteranceEnded(lines.last!)   // at once: the assumed share does not reach another queue
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertEqual(a.sharingSheet, before + 1)
+            XCTAssertGreaterThan(ended, spoken, "the answer came first")
+            XCTAssertFalse(asked.dropFirst(spoken).contains("Master, how about some tea?"), "tea is for the name alone")
+        }
+    }
+
+    func testHisNameLeavesTheSheetClosed() async {
+        let s = Settings.shared, was = (s.teaGreeting, s.shareOnName)
+        defer { (s.teaGreeting, s.shareOnName) = was }
+        s.teaGreeting = true
+        for (why, state, away, on, name, locked) in [("switched off", ShareState.ended, false, false, "alfred", false), ("in another app", .ended, true, true, "alfred", false),
+                                                     ("already sharing", .live(still: 0), false, true, "alfred", false), ("another name", .ended, false, true, "jarvis", false),
+                                                     ("locked", .ended, false, true, "alfred", true)] {
+            AppAway.assumed = away
+            s.shareOnName = on
+            let before = a.sharingSheet
+            await SharedScreen.$assumed.withValue(state) {
+                await spokenTurn()
+                DeviceLock.$assumed.withValue(locked) {
+                    called(name)
+                    a.voice.onSilence?()
+                }
+            }
+            XCTAssertEqual(a.sharingSheet, before, why)
+            a.cancelCurrent()
+        }
+    }
+
     func testWithSharingOffTodaysMessageComesBack() async {
         await away(.ended) {
             await spokenTurn()

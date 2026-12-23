@@ -144,6 +144,8 @@ final class Settings: ObservableObject {
     @Published var alwaysListen: Bool { didSet { Self.d.set(alwaysListen, forKey: "alwaysListen") } }
     @Published var followUp: Bool { didSet { Self.d.set(followUp, forKey: "followUp") } }
     /// Saying "Alfred" first plays the tea greeting, then the day's agenda.
+    /// "Alfred" said while looking at him opens iOS's sharing sheet; the owner still taps Start.
+    @Published var shareOnName: Bool { didSet { Self.d.set(shareOnName, forKey: "shareOnName") } }
     @Published var teaGreeting: Bool { didSet { Self.d.set(teaGreeting, forKey: "teaGreeting") } }
     /// Whether saved memories and summaries of past chats are sent to the AI. The current conversation always is.
     @Published var shareContextWithAI: Bool { didSet { Self.d.set(shareContextWithAI, forKey: "shareContextWithAI") } }
@@ -201,6 +203,7 @@ final class Settings: ObservableObject {
         blandVoice = d.string(forKey: "blandVoice") ?? CloudProvider.bland.defaultVoice
         alwaysListen = d.object(forKey: "alwaysListen") as? Bool ?? true
         followUp = d.object(forKey: "followUp") as? Bool ?? true
+        shareOnName = d.object(forKey: "shareOnName") as? Bool ?? true
         teaGreeting = d.object(forKey: "teaGreeting") as? Bool ?? true
         shareContextWithAI = d.object(forKey: "shareContextWithAI") as? Bool ?? true
         keepDays = Forgetting.days(d.integer(forKey: "keepDays"))

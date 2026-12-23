@@ -15,7 +15,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     @Published var problem = ""
     private(set) var mode: Mode = .off
     /// The wake word (as listed in Settings) that started the current turn; nil for push-to-talk and follow-ups.
-    private(set) var wakeWord: String?
+    var wakeWord: String?
 
     var onWake: (() -> Void)?
     var onCommand: ((String) -> Void)?
@@ -581,7 +581,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         DispatchQueue.main.async { self.utteranceEnded(utterance) }
     }
     /// Only the utterance being spoken now may end the turn; a late callback from an earlier one is ignored.
-    private func utteranceEnded(_ u: AVSpeechUtterance) {
+    func utteranceEnded(_ u: AVSpeechUtterance) {
         guard u === current else { return }
         current = nil
         afterSpeech()
@@ -744,7 +744,8 @@ struct VoiceSettingsSection: View {
                     if on { Assistant.shared.voice.start() } else { Assistant.shared.voice.stop(); Assistant.shared.voiceSettled() }
                 }
             Toggle("Keep listening after questions", isOn: $s.followUp)
-            Toggle("Tea greeting when I say Alfred", isOn: $s.teaGreeting)
+            Toggle("Tea greeting when I only say Alfred", isOn: $s.teaGreeting)
+            Toggle("Share my screen when I say Alfred", isOn: $s.shareOnName)
             Picker("Voice engine", selection: $s.voiceEngine) {
                 Text("iPhone voice").tag("system")
                 Text("Personal Voice").tag("personal")

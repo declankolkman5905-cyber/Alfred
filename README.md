@@ -13,7 +13,7 @@ Alfred is a butler you talk to on your own iPhone (iOS 17 or newer). You speak o
 - Messages, emails and calls are prepared for you; you tap Send or confirm.
 - **First start:** a short guide through the key and permissions.
 - **Self-check** and **problem note** (Settings): what works and what needs you. The note is only sent if you send it.
-- **Outside the app** (Settings, off at first): he stands in a small window over other apps and on the Lock Screen with a Stop button. While he guides you on your shared screen, the window shows his hand on the spot.
+- **Outside the app** (Settings, off at first): he stands in a small window over other apps and on the Lock Screen with a Stop button. While he guides you on your shared screen, the window shows his hand on the spot. Say "Alfred, pilot" in the other app and he asks what to do, or "Alfred, pilot and play the next song" and he begins. "Alfred" alone, said while you look at him, opens the iPhone's sharing sheet and pours the tea; you tap Start yourself, and a switch in the voice settings turns this off.
 - **Tapping for you** (optional, off at first): with a helper started from your Mac he taps in the apps you choose. See [Let him tap](#let-him-tap-optional).
 - **Backup** (Settings): one file locked with your password (at least 8 characters). Keys are never in it.
 - **Change or delete** reminders and events, and finish reminders. Changes and deletions need a tap.

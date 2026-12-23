@@ -13,7 +13,7 @@ struct AgendaReminder: Equatable {
 
 enum AgendaBrief {
     /// The owner's tea greeting, said when "Alfred" wakes the assistant. Defined only here.
-    static let teaGreeting = "Master, how about some tea? We can go over the brief of the day."
+    static let teaGreeting = "Master, how about some tea?"
     static let emptyDay = "Your day is clear, master."
     static let noAccess = "I can't see your calendar yet, master. Please allow access in Settings."
 

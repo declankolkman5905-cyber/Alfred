@@ -106,7 +106,7 @@ final class Assistant: ObservableObject {
     /// "Alfred" woke us and the tea greeting is due before the next spoken turn.
     private var greetNext = false
     /// Bumped whenever a turn is cancelled or replaced, so a finished greeting doesn't resume a stale one.
-    private var turn = 0
+    private(set) var turn = 0
     /// The phone action of the reply being spoken now; `finish` handles it when the speech ends.
     var speakingAction: PendingAction?
     /// Whether any action has waited since launch: if none has, a tapped "action waiting" is from before iOS closed the app.
@@ -133,6 +133,7 @@ final class Assistant: ObservableObject {
         voice.onWake = { [weak self] in
             guard let self = self, self.consentPrompt == nil else { return }   // an open sheet keeps its phase
             // Never greet over speech (phase is still .speaking then) or during a pilot run.
+            self.shareNext = !self.pilotActive && self.voice.wakeWord == "alfred"
             self.greetNext = self.settings.teaGreeting && !self.pilotActive && self.phase != .speaking && self.voice.wakeWord == "alfred"
             self.phase = .heard
         }
@@ -310,6 +311,7 @@ final class Assistant: ObservableObject {
             }
         }
         guard line.isIdle else { phase = .thinking; return }
+        shareAtName()   // after a request, never before it: an approval could not be shown under iOS's sheet
         phase = !pilotActive && voice.isRunning && (settings.alwaysListen || voice.mode == .command) ? .listening : .sleeping
     }
 
@@ -325,6 +327,7 @@ final class Assistant: ObservableObject {
         endQuestions("Stopped.")
         endedUnderSheet = false
         promptedOnce = true
+        goalAsked = nil
         let go = { [weak self] in
             guard let self = self, self.turn == t else { return }
             self.phase = .listening
@@ -350,18 +353,50 @@ final class Assistant: ObservableObject {
     private func heardCommand(_ text: String) {
         if pilotActive { heardDuringPilot(text); return }
         // Ahead of a sheet's yes or no: "stop" ends the waiting questions too.
-        if stopNow(text) { greetNext = false; promptedOnce = false; return }
+        if stopNow(text) { greetNext = false; promptedOnce = false; goalAsked = nil; shareNext = false; return }
         if let ask = voiceAnswer { heardAnswer(text, ask); return }
         if let prompt = consentPrompt { heardOverSheet(text, prompt.id); return }
         if Self.isOnlyName(text) { heardNothing(); return }
         promptedOnce = false
         addLog("you", text)
+        let words = Self.nameless(text), asked = goalAsked
+        goalAsked = nil
+        if words.contains("shar") || words.contains("screen") { shareNext = false }   // the request itself sees to it
+        if let asked, Date().timeIntervalSince(asked) < 30 {
+            if PilotWords.declines(words) { return answer("Very good, master.") }
+            (greetNext, shareNext) = (false, false)
+            return pilotByWord(PilotWords.goal(words) ?? words)
+        }
+        if let goal = PilotWords.goal(words) {
+            (greetNext, shareNext) = (false, false)
+            return pilotByWord(goal)
+        }
         let photo = takePendingPhoto()
-        if takeGreeting() && line.isIdle {
-            // The command comes right after the tea line; the agenda is skipped.
-            speakTea { [weak self] in self?.run(text, speak: true, image: photo) }
-        } else {
-            run(text, speak: true, image: photo)
+        greetNext = false   // the tea line belongs to the name alone
+        run(text, speak: true, image: photo)
+    }
+
+    /// When he asked what to pilot: the next words are the answer. A new "Alfred" starts afresh.
+    private var goalAsked: Date?
+    func askForGoal() {
+        let t = turn
+        phase = .speaking
+        voice.speak("What shall I do here, master?") { [weak self] in
+            guard let self, self.turn == t else { return }
+            self.goalAsked = Date()
+            self.phase = .listening
+            self.voice.listenForCommand()
+        }
+    }
+
+    /// One line in reply to a spoken command, then he waits for his name again.
+    func answer(_ line: String) {
+        let t = turn
+        addLog(settings.name, line)
+        phase = .speaking
+        voice.speak(line) { [weak self] in
+            guard let self, self.turn == t else { return }
+            self.standDown()
         }
     }
 
@@ -375,6 +410,18 @@ final class Assistant: ObservableObject {
         }
         phase = .sleeping
         voice.resume()
+    }
+
+    /// Set by "Alfred" until the sheet had its chance.
+    private var shareNext = false
+
+    /// Opens iOS's sharing sheet once per "Alfred". No app may start the sharing itself, or open the sheet from behind another app.
+    private func shareAtName() {
+        guard shareNext, consentPrompt == nil else { return }
+        shareNext = false
+        let state = SharedScreen.state
+        guard settings.shareOnName, !AppAway.isAway, !DeviceLock.isLocked, !pilotActive, !pilotOpen, !state.isRunning, !state.isImpossible else { return }
+        shareScreen()
     }
 
     /// True once per "Alfred" wake, when the greeting is still allowed.
@@ -399,7 +446,7 @@ final class Assistant: ObservableObject {
     /// The owner's "always ask" setting; anything else is "smart".
     private var alwaysAsks: Bool { settings.approvalMode != "smart" }
 
-    /// Today's agenda, at the wake word or an arrival notification. Both are the owner's own word or tap, so
+    /// Today's agenda, at an arrival notification. That is the owner's own tap, so
     /// smart mode reads it at once, but never on a locked iPhone. It is composed on-device either way.
     private func giveAgenda() {
         guard consentContinuation == nil, consentPrompt == nil, line.isIdle else { agendaPending = true; return }
@@ -482,7 +529,7 @@ final class Assistant: ObservableObject {
             while Date().timeIntervalSince(start) < 45 {
                 if Task.isCancelled { return }
                 if SharedScreen.isLive {
-                    self?.tell("I can see your screen, master. Go to the app you mean, then say my name and “look at my screen”. For help step by step, ask me for the pilot here first.")
+                    self?.tell("I can see your screen, master. Go to the app you mean, then say my name and “look at my screen”. For help step by step, say “pilot” there.")
                     return
                 }
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -521,7 +568,11 @@ final class Assistant: ObservableObject {
         if let prompt = consentPrompt { heardOverSheet("", prompt.id); return }
         if takeGreeting() && line.isIdle {
             promptedOnce = true  // a second silence ends the turn instead of asking again
-            speakTea { [weak self] in self?.giveAgenda() }
+            shareAtName()
+            speakTea { [weak self] in
+                self?.phase = .listening
+                self?.voice.listenForCommand(timeout: 8)
+            }
             return
         }
         if promptedOnce {
