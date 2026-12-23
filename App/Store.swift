@@ -7,7 +7,7 @@ func onMain(_ body: () -> Void) {
 }
 
 enum Provider: String, CaseIterable, Identifiable {
-    case gemini, openai, anthropic, openrouter, custom
+    case gemini, openai, anthropic, openrouter, groq, custom
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -15,6 +15,7 @@ enum Provider: String, CaseIterable, Identifiable {
         case .openai: return "OpenAI"
         case .anthropic: return "Anthropic Claude"
         case .openrouter: return "OpenRouter"
+        case .groq: return "Groq"
         case .custom: return "Other (OpenAI-compatible)"
         }
     }
@@ -25,6 +26,7 @@ enum Provider: String, CaseIterable, Identifiable {
         case .openai: return ["gpt-5.4-mini"]
         case .anthropic: return ["claude-haiku-5-5", "claude-sonnet-5-6"]
         case .openrouter: return ["openrouter/auto"]
+        case .groq: return ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
         case .custom: return []
         }
     }
@@ -34,13 +36,14 @@ enum Provider: String, CaseIterable, Identifiable {
         case .gemini: return models + ["gemini-3.1-pro-preview"]
         case .openai: return models + ["gpt-5.4", "gpt-5.5"]
         case .anthropic: return models + ["claude-opus-5-6", "claude-fable-5-2"]
-        case .openrouter, .custom: return models
+        case .openrouter, .groq, .custom: return models
         }
     }
     var baseURL: String {
         switch self {
         case .openai: return "https://api.openai.com/v1"
         case .openrouter: return "https://openrouter.ai/api/v1"
+        case .groq: return "https://api.groq.com/openai/v1"
         default: return ""
         }
     }
@@ -50,6 +53,7 @@ enum Provider: String, CaseIterable, Identifiable {
         case .openai: return "platform.openai.com/api-keys (needs billing)"
         case .anthropic: return "Claude Console → API keys (needs billing)"
         case .openrouter: return "openrouter.ai/keys"
+        case .groq: return "Free key: console.groq.com/keys. Groq helps when Gemini is used up, and with second opinions."
         case .custom: return "Any server with /v1/chat/completions (e.g. Ollama on your Wi-Fi)"
         }
     }

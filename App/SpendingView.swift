@@ -205,9 +205,9 @@ struct SpendingSection: View {
 
     // MARK: loading
 
-    /// The services with a key, for their price rows. The second free AI is not in the usual order.
+    /// The services with a key, for their price rows. The second free AIs are not in the usual order.
     nonisolated static func brains(hasKey: (Provider) -> Bool) -> Set<Provider> {
-        Set((ModelChoice.order + [.openrouter]).filter(hasKey))
+        Set((ModelChoice.order + [.openrouter, .groq]).filter(hasKey))
     }
 
     /// Checks which voices have a saved key, off the main thread, without reading any key.

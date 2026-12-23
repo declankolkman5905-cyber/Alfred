@@ -264,7 +264,7 @@ enum LLM {
             }
             body["tool_choice"] = "auto"
         }
-        if p == .openai && (model.hasPrefix("gpt-5") || model.hasPrefix("o")) && !c.plain { body["reasoning_effort"] = ModelChoice.effort(c.stop.kind) == "low" ? "low" : "medium" }
+        if (p == .groq || p == .openai && (model.hasPrefix("gpt-5") || model.hasPrefix("o"))) && !c.plain { body["reasoning_effort"] = ModelChoice.effort(c.stop.kind) == "low" ? "low" : "medium" }
         var headers: [String: String] = [:]
         if !key.isEmpty { headers["Authorization"] = "Bearer " + key }
         if p == .openrouter { headers["X-Title"] = "Alfred" }
@@ -275,7 +275,7 @@ enum LLM {
             throw JarvisError(message: SpendRules.chargesSentence, out: true)
         }
         let ticket = try Spending.shared.begin(model: Spending.modelKey(p, model), inputTokens: try Spending.inputTokens(body, provider: p),
-                                               outputCap: c.stop.kind == .local ? LocalBrain.outputCap : nil)
+                                               outputCap: c.stop.kind == .local ? LocalBrain.outputCap : p == .groq ? SecondAI.groqOutputCap : nil)
         body[p == .openai ? "max_completion_tokens" : "max_tokens"] = NSNumber(value: ticket.maxOutputTokens)
         if Task.isCancelled { Spending.shared.abandon(ticket); throw CancellationError() }
         let status: Int, data: Data

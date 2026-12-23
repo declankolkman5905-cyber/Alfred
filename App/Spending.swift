@@ -53,7 +53,7 @@ final class Spending: @unchecked Sendable {
         case .anthropic: rule = .anthropic
         case .gemini: rule = .gemini
         case .openai: rule = .openai
-        case .openrouter, .custom: rule = .largest
+        case .openrouter, .groq, .custom: rule = .largest
         }
         return try SpendEstimate.inputTokens(body, rule: rule)
     }

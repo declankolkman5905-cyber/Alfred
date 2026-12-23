@@ -63,7 +63,10 @@ enum WhoAnswers {
         }
         // Right after Gemini; Agent.run asks it only when Gemini's limit is used up.
         if fit != .more, noSpare(f) == nil, let i = stops.lastIndex(where: { $0.service == .gemini }) {
-            stops.insert(ModelChoice.Stop(service: .openrouter, models: [f.spareModel], kind: .spare), at: i + 1)
+            let service = SecondAI.service(of: f.spareModel)
+            // Each of Groq's models has a daily limit of its own. Only those that cost nothing.
+            let more = service == .groq ? Provider.groq.models.filter { $0 != f.spareModel && f.price(.groq, $0) == ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0) } : []
+            stops.insert(ModelChoice.Stop(service: service, models: [f.spareModel] + more, kind: .spare), at: i + 1)
         }
         guard fit != .more, noLocal(f) == nil else { return stops }
         let local = ModelChoice.Stop(service: .custom, models: [f.localModel], kind: .local)
@@ -156,12 +159,13 @@ enum WhoAnswers {
         if !f.spareOn { return "it is off" }
         if f.home != .gemini { return "Gemini is not the service in Settings" }
         if !f.others { return othersOff }
-        if !f.keys.contains(.openrouter) { return "OpenRouter has no key yet" }
         if f.spareModel.isEmpty { return "no free model is chosen yet" }
-        if !SecondAI.isFreeName(f.spareModel) { return "its model is not a free one" }
-        guard let price = f.price(.openrouter, f.spareModel) else { return "its model has no price yet. Enter 0 under Spending" }
+        let service = SecondAI.service(of: f.spareModel)
+        if !f.keys.contains(service) { return "\(service.short) has no key yet" }
+        if service != .groq && !SecondAI.isFreeName(f.spareModel) { return "its model is not a free one" }
+        guard let price = f.price(service, f.spareModel) else { return "its model has no price yet. Enter 0 under Spending" }
         if price.inputMicrosPerMillion > 0 || price.outputMicrosPerMillion > 0 { return "its model has a price above 0" }
-        return f.full.contains(Spending.modelKey(.openrouter, f.spareModel)) ? "the spending limit is not set or has stopped all calls" : nil
+        return f.full.contains(Spending.modelKey(service, f.spareModel)) ? "the spending limit is not set or has stopped all calls" : nil
     }
 
     /// The lines in Settings.
@@ -172,7 +176,7 @@ enum WhoAnswers {
             : f.freeOnly && !f.homeModels.contains { m in f.price(f.home, m).map { SpendRules.paidRefusal(Spending.modelKey(f.home, m), $0) == nil } ?? false }
             ? ", but it charges and only free services are allowed" : ""
         let everyday = noLocal(f), hard = route(.hard, .more, f)[0]
-        let spare = !f.spareOn ? [] : ["When Gemini is used up: " + (noSpare(f).map { "nobody else, because \($0)." } ?? "OpenRouter, for plain questions.")]
+        let spare = !f.spareOn ? [] : ["When Gemini is used up: " + (noSpare(f).map { "nobody else, because \($0)." } ?? "\(SecondAI.service(of: f.spareModel).short), for plain questions.")]
         return [
             "Everyday talk: " + (everyday.map { "\(home), because \($0)." } ?? "the small local AI."),
             "Questions and tasks: \(home)\(trouble).",

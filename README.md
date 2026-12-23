@@ -34,7 +34,7 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 
 In tutor mode, in a quiz or with a picture, these questions go to the AI too, so his own brain doesn't give the answer away.
 
-Two more can help, both off by default: a small AI on your own computer for small talk and simple facts, and a second free AI (OpenRouter ":free") for plain questions when Gemini's limit is used up.
+Two more can help, both off by default: a small AI on your own computer for small talk and simple facts, and a second free AI (Groq, or an OpenRouter ":free" model) for plain questions when Gemini's limit is used up. With a free Groq key, "Get a second opinion" works without paying too. Saving that key switches Groq on.
 
 ## Which iPhones and iOS versions
 
@@ -102,6 +102,8 @@ While he waits for his name, speech recognition is off until there is sound, and
 ## The key you need
 
 One free Google Gemini key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). The guide asks for it. On the free tier Google may use what you send, and people there may read it. A key with billing switched on can cost money, and Alfred cannot tell.
+
+Optional: a free Groq key from [console.groq.com/keys](https://console.groq.com/keys), under Settings, AI brain. Groq gets a plain question only when Gemini is used up. For a second opinion it also gets your last question and answer, unless they were private.
 
 ## Build it
 

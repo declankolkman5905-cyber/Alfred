@@ -7,6 +7,7 @@ final class SecondAITests: XCTestCase {
     private typealias Stop = ModelChoice.Stop
     private let zero = ModelPrice(inputMicrosPerMillion: 0, outputMicrosPerMillion: 0)
     private let free = "meta-llama/llama-3.3-70b-instruct:free"
+    private let groq = Provider.groq.models
     private var was: (Bool, String, Bool, String)!
 
     override func setUp() {
@@ -23,6 +24,7 @@ final class SecondAITests: XCTestCase {
     }
     private func forgetPrices() {
         for m in [free, "a/big:free", "openrouter/auto"] { _ = try? Spending.shared.setPrice(Spending.modelKey(.openrouter, m), nil) }
+        for m in groq { _ = try? Spending.shared.setPrice(Spending.modelKey(.groq, m), nil) }
     }
 
     private func facts(_ change: (inout WhoAnswers.Facts) -> Void = { _ in }) -> WhoAnswers.Facts {
@@ -199,5 +201,79 @@ final class SecondAITests: XCTestCase {
             do { _ = try await SecondAI.$assumedKey.withValue("test-key") { try await LLM.call(c) }; XCTFail("sent") }
             catch { XCTAssertEqual((error as? JarvisError)?.message, SpendRules.chargesSentence, "\(freeOnly) \(kind)") }
         }
+    }
+
+    // MARK: Groq
+
+    private func groqFacts(_ change: (inout WhoAnswers.Facts) -> Void = { _ in }) -> WhoAnswers.Facts {
+        facts { f in
+            f.spareModel = self.groq[0]
+            f.keys = [.gemini, .groq]
+            for m in self.groq { f.prices["groq:" + m] = self.zero }
+            change(&f)
+        }
+    }
+
+    func testGroqStepsInWithEveryModelThatCostsNothing() {
+        guard case .go(let stops) = ModelChoice.plan("What is a quark?", names: ["alfred"], facts: groqFacts(), last: nil) else { return XCTFail("no route") }
+        XCTAssertEqual(stops.last, Stop(service: .groq, models: groq, kind: .spare))
+        let dear = groqFacts { $0.prices["groq:" + self.groq[1]] = ModelPrice(inputMicrosPerMillion: 1, outputMicrosPerMillion: 0) }
+        guard case .go(let fewer) = ModelChoice.plan("What is a quark?", names: ["alfred"], facts: dear, last: nil) else { return XCTFail("no route") }
+        XCTAssertEqual(fewer.last, Stop(service: .groq, models: [groq[0]], kind: .spare))
+        XCTAssertFalse(kinds("What's on my calendar?", groqFacts()).contains(.spare))
+        XCTAssertEqual(WhoAnswers.lines(groqFacts()).last, "When Gemini is used up: Groq, for plain questions.")
+        // An OpenRouter key alone must not let a Groq name out: OpenRouter charges for it.
+        let none = groqFacts { $0.keys = [.gemini, .openrouter] }
+        XCTAssertFalse(kinds("What is a quark?", none).contains(.spare))
+        XCTAssertEqual(WhoAnswers.noSpare(none), "Groq has no key yet")
+    }
+
+    func testGroqNeverTakesOverWithTheTools() {
+        for w in ["What's on my calendar?", "Remind me to call Mum", "Think hard about my budget"] {
+            guard case .go(let stops) = ModelChoice.plan(w, names: ["alfred"], facts: groqFacts(), last: nil) else { return XCTFail(w) }
+            XCTAssertFalse(stops.contains { $0.service == .groq }, w)
+        }
+    }
+
+    func testASecondOpinionIsFreeWithAGroqKey() {
+        func plan(_ f: WhoAnswers.Facts, more: Bool = false, isPrivate: Bool = false) -> ModelChoice.Plan {
+            ModelChoice.plan("Get a second opinion", names: ["alfred"], facts: f, more: more, last: (service: .gemini, isPrivate: isPrivate))
+        }
+        XCTAssertEqual(plan(groqFacts { $0.spareOn = false }), .go([Stop(service: .groq, models: [groq[0]], kind: .opinion)]))
+        for (i, p) in [plan(groqFacts { $0.keys = [.gemini] }), plan(groqFacts { $0.others = false }), plan(groqFacts { $0.prices["groq:" + self.groq[0]] = nil }),
+                       plan(groqFacts(), more: true), plan(groqFacts(), isPrivate: true)].enumerated() {
+            guard case .say = p else { XCTFail("\(i)"); continue }
+        }
+    }
+
+    func testTheGroqKeyIsEnoughToBeginAndNeverReplacesAChosenModel() async {
+        let s = Settings.shared
+        let first = await SecondAI.open(groq: true) { (500, "") }
+        XCTAssertEqual(first.models, groq)
+        XCTAssertEqual(first.note, "")
+        XCTAssertEqual(s.secondModel, groq[0])
+        let gone = await SecondAI.open(groq: false) { (500, "") }
+        XCTAssertTrue(gone.note.contains("Groq has no key yet"), gone.note)
+        XCTAssertEqual(s.secondModel, groq[0])
+
+        (s.secondModel, s.secondAI) = ("", false)
+        forgetPrices()
+        let live = { self.groqFacts { $0.spareOn = s.secondAI; $0.spareModel = s.secondModel } }
+        XCTAssertTrue(SecondAI.groqKeySaved(live).contains("Groq now answers plain questions"))
+        XCTAssertTrue(s.secondAI)
+        XCTAssertEqual(s.secondModel, groq[0])
+
+        (s.secondModel, s.secondAI) = (free, false)
+        XCTAssertTrue(SecondAI.groqKeySaved(live).contains("To let it step in for Gemini"))
+        XCTAssertEqual(s.secondModel, free)
+        XCTAssertFalse(s.secondAI, "switched off by the owner stays off")
+    }
+
+    func testGroqsPricesHaveRowsAndItsFreeLimitIsKept() {
+        XCTAssertTrue(SpendingSection.brains { $0 == .groq }.contains(.groq))
+        let rows = ModelChoice.priced(home: .gemini, homeModels: ["g"], keys: [.groq], spare: groq[0]).filter { $0.0 == .groq }.map(\.1)
+        XCTAssertEqual(rows, groq)
+        let budget = ContextBudget.budget(service: .groq, models: groq, local: false, small: 0)
+        XCTAssertLessThan(budget + Int(SecondAI.groqOutputCap), 8_000)
     }
 }

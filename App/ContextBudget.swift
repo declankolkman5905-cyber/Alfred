@@ -18,6 +18,7 @@ enum ContextBudget {
     /// The tools' descriptions are not part of it.
     static func budget(service: Provider, models: [String], local: Bool, small: Int) -> Int {
         if local || service == .custom { return min(max(small, 500), 100_000) }
+        if service == .groq { return SecondAI.groqBudget }
         return min(most, (models.map(context).min() ?? careful) / 2)
     }
 

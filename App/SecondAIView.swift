@@ -6,21 +6,23 @@ struct SecondAIView: View {
     @State private var models: [String]?
     @State private var note = ""
 
+    private static func label(_ model: String) -> String { SecondAI.service(of: model) == .groq ? "Groq: " + model : model }
+
     var body: some View {
         Form {
             Section {
                 Toggle("Second free AI when Gemini is used up", isOn: $s.secondAI)
             } footer: {
-                Text("\(SecondAI.privacy) It only gets plain questions, never your memories, screen, reminders, calendar or contacts. It needs your own OpenRouter key, under AI brain.")
+                Text("\(SecondAI.privacy) It only gets plain questions, never your memories, screen, reminders, calendar or contacts. It needs your own free Groq key or OpenRouter key, under AI brain. Groq is usually the faster one.")
             }
             Section("Free model") {
-                if !s.secondModel.isEmpty { Text("Chosen: \(s.secondModel)").fixedSize(horizontal: false, vertical: true) }
+                if !s.secondModel.isEmpty { Text("Chosen: \(Self.label(s.secondModel))").fixedSize(horizontal: false, vertical: true) }
                 if !note.isEmpty { Text(note).fixedSize(horizontal: false, vertical: true) }
                 if let models {
                     ForEach(models, id: \.self) { m in
                         Button { note = SecondAI.choose(m) ?? "" } label: {
                             HStack {
-                                Text(m).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                                Text(Self.label(m)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 if m == s.secondModel { Image(systemName: "checkmark").accessibilityHidden(true) }
                             }

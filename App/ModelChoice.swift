@@ -8,6 +8,7 @@ extension Provider {
         case .openai: return "ChatGPT"
         case .anthropic: return "Claude"
         case .openrouter: return "OpenRouter"
+        case .groq: return "Groq"
         case .custom: return "your own server"
         }
     }
@@ -55,7 +56,8 @@ enum ModelChoice {
     }
 
     /// Services that may join the one in Settings: Gemini first, as it has a free tier. OpenRouter and a server of
-    /// the owner's own answer only when chosen in Settings.
+    /// the owner's own answer only when chosen in Settings. Groq's free limit is too small for all the tools: it is the
+    /// second free AI, and gives second opinions.
     static let order: [Provider] = [.gemini, .anthropic, .openai]
     /// All that an opinion may use.
     static let webOnly: Set<String> = ["web_search", "get_news", "read_webpage"]
@@ -151,8 +153,10 @@ enum ModelChoice {
                 return .say("My last answer drew on your private information, so I haven't passed it to another company.")
             }
             let asked = last?.service ?? home
-            guard let other = p ?? ([home] + order).first(where: { $0 != asked && ($0 == home || ready($0)) }) else {
-                return .say(freeOnly ? "I have no other free AI service to ask. Which ones I may use is in Settings, under Spending."
+            // Its models can't see pictures.
+            let groq = others && !more && facts.usable(.groq, Provider.groq.models[0])
+            guard let other = p ?? ([home] + order + [.groq]).first(where: { $0 != asked && ($0 == home || ($0 == .groq ? groq : ready($0))) }) else {
+                return .say(freeOnly ? "I have no other free AI service to ask. A free Groq key gives me one: Settings, under AI brain."
                     : "I have no other AI service to ask. Its key and price go in Settings, under AI brain and Spending.")
             }
             return .go([stop(other, .opinion)])
@@ -168,7 +172,8 @@ enum ModelChoice {
         for p in order where keys.contains(p) {
             if let m = p.hardModel, !all.contains(where: { $0 == (p, m) }) { all.append((p, m)) }
         }
-        if keys.contains(.openrouter) && !spare.isEmpty && !all.contains(where: { $0 == (.openrouter, spare) }) { all.append((.openrouter, spare)) }
+        for (p, m) in Provider.groq.models.map({ (Provider.groq, $0) }) + [(SecondAI.service(of: spare), spare)]
+            where keys.contains(p) && !m.isEmpty && !all.contains(where: { $0 == (p, m) }) { all.append((p, m)) }
         if home != .custom && !local.isEmpty { all.append((.custom, local)) }
         return all
     }
