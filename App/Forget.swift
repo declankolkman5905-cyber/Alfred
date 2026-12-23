@@ -128,10 +128,14 @@ struct Forgettable {
         let a = Assistant.shared
         guard a.canShowPrompt else { return "I need you to open Alfred to approve that, master." }
         // Never by a spoken yes: what goes must be seen.
+        let trips = a.backgroundCount
         let yes = await a.requestConsent(title: title, message: "\(plan.listed)\n\n\(copies) Notes and reports are not touched.",
                                          approveTitle: "Forget", phase: .approving)
-        ActionLogStore.shared.record(tool: "forget", outcome: yes ? .done : .declined, code: yes ? "ok" : "consent_denied")
-        guard yes else { return "I have kept it, master." }
+        var left = false
+        if !yes { left = await a.leftScreen(since: trips) }   // leaving Alfred is not a no
+        ActionLogStore.shared.record(tool: "forget", outcome: yes ? .done : left ? .waited : .declined,
+                                     code: yes ? "ok" : left ? "needs_approval" : "consent_denied")
+        guard yes else { return left ? "I need you to open Alfred to approve that, master." : "I have kept it, master." }
         return delete(plan) ? "Forgotten, master." : locked
     }
 

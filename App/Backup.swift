@@ -41,6 +41,8 @@ struct BackupSettings: Codable, Equatable {
     var showNoveltyVoices, teaGreeting: Bool
     var briefingHour, briefingMinute: Int
     var helpers: [Helper]
+    /// The personality sliders; files from before they were saved have none.
+    var levels: [Int]?
 
     init(_ s: Settings) {
         (name, wakeWords, callMe, personality, manner) = (s.name, s.wakeWords, s.callMe, s.personality, s.manner.rawValue)
@@ -50,10 +52,13 @@ struct BackupSettings: Codable, Equatable {
         (showNoveltyVoices, teaGreeting) = (s.showNoveltyVoices, s.teaGreeting)
         (briefingHour, briefingMinute) = (min(max(s.briefingHour, 0), 23), min(max(s.briefingMinute, 0), 59))
         helpers = s.helpers
+        levels = s.levels.stored
     }
 
     func apply(to s: Settings) {
         (s.name, s.wakeWords, s.callMe, s.personality, s.mannerRaw) = (name, wakeWords, callMe, personality, Manner.from(manner).rawValue)
+        // Without sliders in the file the manner's name sets them, so that the two agree.
+        if let levels, levels.count == 3 { s.levels = Personality.load(levels, manner: manner) } else { s.choose(Manner.from(manner)) }
         (s.voiceID, s.openAIVoice, s.geminiVoice, s.elevenLabsVoice, s.blandVoice) = (voiceID, openAIVoice, geminiVoice, elevenLabsVoice, blandVoice)
         (s.units, s.newsTopics, s.language) = (units, newsTopics, language)
         s.speechRate = speechRate

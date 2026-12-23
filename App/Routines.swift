@@ -269,10 +269,12 @@ struct StepKind {
     /// Only the whole name as a sentence, or "run my … routine". Routines that are off are not heard.
     func match(_ text: String) -> Routine? {
         let said = Assistant.nameless(text)
+        // Speech recognition may write "Good night" as one word.
+        func joined(_ s: String) -> String { s.filter { $0 != " " } }
         return list.first { r in
             guard r.on, clash(r) == nil else { return false }
             let name = NSRegularExpression.escapedPattern(for: Self.key(r.name))
-            return said == Assistant.nameless(r.name)
+            return joined(said) == joined(Assistant.nameless(r.name))
                 || said.range(of: "^(?:(?:can|could|will|would) you )?(?:run|start) (?:my |the )?\(name)(?: routine)?$", options: .regularExpression) != nil
         }
     }
@@ -352,11 +354,11 @@ struct StepKind {
                 if !on { stop() }
             }
         }
+        // His own words may be private, and anyone can be asking a locked iPhone.
+        let hidden = DeviceLock.isLocked && !ended && parts.contains { $0.words }
         // Stopped means nothing more happens: what was prepared is not opened, or called ready.
-        if ended {
-            if let at = readyAt { parts.remove(at: at) }
-            parts.removeAll { $0.words }
-        }
+        if ended, let at = readyAt { parts.remove(at: at) }
+        if ended || DeviceLock.isLocked { parts.removeAll { $0.words } }
         let lastFact = parts.lastIndex { !$0.words }
         var said: [String] = [], facts: [String] = []
         for (at, part) in parts.enumerated() {
@@ -367,6 +369,7 @@ struct StepKind {
             said.append(all.prefix(1).uppercased() + all.dropFirst() + (at == lastFact ? ", master." : "."))
             facts = []
         }
+        if hidden { said.append("The rest waits until you unlock your iPhone.") }
         if ended { said += [blocked, "I've stopped there."].compactMap { $0 } }
         return AgentOutcome(text: said.isEmpty ? "Very good, master." : said.joined(separator: " "), actions: ended ? [] : opens.map { [$0] } ?? [])
     }
@@ -375,7 +378,8 @@ struct StepKind {
         let a = step.args
         // A Clock helper shortcut makes a timer or alarm open another app too.
         let helper = ["set_timer": "timer", "set_alarm": "alarm"][step.tool]
-        let queues = kind.opens || Settings.shared.helpers.contains { h in helper.map(h.name.lowercased().contains) ?? false }
+        // Locked, Tools leaves the helper alone and sets Alfred's own notification.
+        let queues = kind.opens || !DeviceLock.isLocked && Settings.shared.helpers.contains { h in helper.map(h.name.lowercased().contains) ?? false }
         if queues && opens != nil { return .failed("I can open only one thing in a routine") }
         if step.tool == "get_weather" && offline() { return .failed("I need the internet for the weather") }
         // What he would have said to ask for this one thing, from the owner's own fixed values.
@@ -390,7 +394,7 @@ struct StepKind {
         let session = ToolSession()
         session.locked = DeviceLock.isLocked
         session.onPhone = true
-        if MemoryStore.shared.sessionTurns().last?.carriesOthersWords == true {
+        if MemoryStore.shared.followsOthersWords {
             session.followsOutside = true
             session.outsideInHistory = true
         }
