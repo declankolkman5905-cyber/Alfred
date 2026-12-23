@@ -37,7 +37,7 @@ final class FocusShieldTests: XCTestCase {
         let digest = state.standDown(now: start.addingTimeInterval(30))
         XCTAssertEqual(
             digest,
-            "Focus Shield is down, master. I held 2 non-urgent updates. 1: The laundry timer has finished. 2: Your parcel was delivered.."
+            "Focus Shield is down, master. I held 2 non-urgent updates. 1: The laundry timer has finished; 2: Your parcel was delivered."
         )
         XCTAssertFalse(state.isActive(now: start.addingTimeInterval(31)))
         XCTAssertNil(state.standDown(now: start))
@@ -51,7 +51,7 @@ final class FocusShieldTests: XCTestCase {
         XCTAssertTrue(state.isActive(now: start.addingTimeInterval(119)))
         XCTAssertEqual(
             state.expire(now: start.addingTimeInterval(120)),
-            "Focus Shield is down, master. I held 1 non-urgent updates. 1: A routine update.."
+            "Focus Shield is down, master. I held 1 non-urgent update. 1: A routine update."
         )
         XCTAssertFalse(state.isActive(now: start.addingTimeInterval(121)))
     }
@@ -89,7 +89,7 @@ final class FocusShieldTests: XCTestCase {
 
         controller.appBecameActive(now: start.addingTimeInterval(60))
 
-        XCTAssertEqual(received, "Focus Shield is down, master. I held 1 non-urgent updates. 1: A held item..")
+        XCTAssertEqual(received, "Focus Shield is down, master. I held 1 non-urgent update. 1: A held item.")
         XCTAssertFalse(controller.isActive)
     }
 }
