@@ -379,6 +379,9 @@ enum Tools {
                                  choice: ConsentChoice? = nil) async -> Bool {
         env.askedWhileBusy = false
         env.failureCode = nil // the screen sheet is asked outside `run`: an earlier tool's code must not pass for this answer
+        // A background task waits its turn, or what the owner is saying would land on its sheet.
+        while env.session.background, Assistant.shared.taskMustWait, !Task.isCancelled { try? await Task.sleep(nanoseconds: 50_000_000) }
+        guard !Task.isCancelled else { return false }
         // Main actor, so nothing gets in between this check and the prompt.
         guard !env.session.locked, Assistant.shared.canShowPrompt else {
             env.askedWhileBusy = !env.session.locked && UIApplication.shared.applicationState != .background // Face ID makes it .inactive
