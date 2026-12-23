@@ -1,0 +1,69 @@
+# Local secrets and machine-specific configuration. Never commit these.
+.env
+.env.*
+!.env.example
+iphone.yml
+*.p8
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.pem
+*.key
+credentials.json
+service-account*.json
+secrets.*
+secrets/
+.local/
+.local-secrets/
+
+# Swift / Xcode generated files.
+DerivedData/
+build/
+.build/
+*.xcarchive/
+*.ipa
+*.dSYM/
+*.dSYM.zip
+*.xccheckout
+*.xcuserstate
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.app/
+
+# Python generated files and local environments.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+dist/
+*.egg-info/
+
+# Rust generated files.
+target/
+
+# Local databases, dumps, logs and backups.
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+*.log
+*.backup
+*.bak
+
+# macOS / editor noise.
+.DS_Store
+.AppleDouble
+.LSOverride
+.vscode/
+.idea/
+*.swp
+*.swo
