@@ -22,7 +22,12 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-helium"
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-sonnet-5-6"
-    default_provider: Literal["auto", "local", "gemini", "claude"] = "auto"
+    openai_api_key: SecretStr | None = None
+    openai_model: str = "gpt-5.4-mini"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_timeout_seconds: float = Field(default=60.0, ge=1.0, le=600.0)
+    openai_enabled: bool = False
+    default_provider: Literal["auto", "local", "gemini", "claude", "openai"] = "auto"
     gemini_enabled: bool = False
     anthropic_enabled: bool = False
     local_provider_backend: Literal["ollama", "llama_cpp"] = "ollama"
@@ -42,10 +47,12 @@ class Settings(BaseSettings):
     max_context_memories: int = Field(default=12, ge=0, le=50)
     max_output_tokens: int = Field(default=1200, ge=1, le=8192)
     agent_max_tool_calls: int = Field(default=2, ge=0, le=3)
+    rate_limit_per_minute: int = Field(default=120, ge=0, le=100000)
     gemini_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
     anthropic_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
+    openai_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
 
-    @field_validator("gemini_api_key", "anthropic_api_key", mode="before")
+    @field_validator("gemini_api_key", "anthropic_api_key", "openai_api_key", mode="before")
     @classmethod
     def empty_provider_key_is_unset(cls, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():
@@ -113,10 +120,15 @@ class Settings(BaseSettings):
             raise ValueError("GEMINI_API_KEY is required when GEMINI_ENABLED=true.")
         if self.anthropic_enabled and not self.anthropic_api_key:
             raise ValueError("ANTHROPIC_API_KEY is required when ANTHROPIC_ENABLED=true.")
+        if self.openai_enabled and not self.openai_api_key:
+            raise ValueError("OPENAI_API_KEY is required when OPENAI_ENABLED=true.")
         if self.default_provider == "gemini" and not self.gemini_enabled:
             raise ValueError("GEMINI_ENABLED=true is required when DEFAULT_PROVIDER=gemini.")
         if self.default_provider == "claude" and not self.anthropic_enabled:
             raise ValueError("ANTHROPIC_ENABLED=true is required when DEFAULT_PROVIDER=claude.")
+        if self.default_provider == "openai" and not self.openai_enabled:
+            raise ValueError("OPENAI_ENABLED=true is required when DEFAULT_PROVIDER=openai.")
+        self._validate_openai_base_url()
         if self.claude_collaboration_enabled and not self.anthropic_enabled:
             raise ValueError(
                 "ANTHROPIC_ENABLED=true is required when CLAUDE_COLLABORATION_ENABLED=true."
@@ -128,6 +140,27 @@ class Settings(BaseSettings):
         if self.anthropic_enabled and self.anthropic_monthly_request_limit == 0:
             raise ValueError(
                 "ANTHROPIC_MONTHLY_REQUEST_LIMIT must be above zero when Anthropic is enabled."
+            )
+        if self.openai_enabled and self.openai_monthly_request_limit == 0:
+            raise ValueError(
+                "OPENAI_MONTHLY_REQUEST_LIMIT must be above zero when OpenAI is enabled."
+            )
+
+    def _validate_openai_base_url(self) -> None:
+        """Allow only HTTPS, or plain HTTP for a loopback test or proxy endpoint."""
+        parsed = urlparse(self.openai_base_url)
+        hostname = parsed.hostname
+        if not hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("OPENAI_BASE_URL must be a plain API base URL without credentials.")
+        if parsed.scheme == "https":
+            return
+        try:
+            is_loopback = hostname == "localhost" or ipaddress.ip_address(hostname).is_loopback
+        except ValueError:
+            is_loopback = False
+        if parsed.scheme != "http" or not is_loopback:
+            raise ValueError(
+                "OPENAI_BASE_URL must use https, or http only for localhost or a loopback IP."
             )
 
 

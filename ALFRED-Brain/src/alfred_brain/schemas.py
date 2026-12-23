@@ -1,11 +1,19 @@
 """Validated request and response contracts."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 USER_ID_PATTERN = r"^[A-Za-z0-9._:@/-]+$"
-ProviderChoice = Literal["auto", "local", "gemini", "claude", "collaborative"]
+ProviderChoice = Literal[
+    "auto",
+    "local",
+    "gemini",
+    "claude",
+    "openai",
+    "chatgpt",
+    "collaborative",
+]
 
 
 class PersonaPreferences(BaseModel):
@@ -31,6 +39,14 @@ class ChatRequest(BaseModel):
     provider: ProviderChoice | None = None
     persona: PersonaPreferences = Field(default_factory=PersonaPreferences)
 
+    @field_validator("provider", mode="before")
+    @classmethod
+    def normalize_provider_alias(cls, value: object) -> object:
+        """Accept chatgpt as a friendly alias for the OpenAI provider."""
+        if isinstance(value, str) and value.strip().lower() == "chatgpt":
+            return "openai"
+        return value
+
 
 class ChatResponse(BaseModel):
     conversation_id: str
@@ -53,4 +69,17 @@ class MemoryResponse(BaseModel):
     id: str
     content: str
     memory_scope: Literal["app", "shared"]
+    created_at: str
+
+
+class ConversationSummary(BaseModel):
+    conversation_id: str
+    turn_count: int
+    last_message_at: str
+
+
+class ConversationMessage(BaseModel):
+    id: int
+    role: Literal["user", "assistant"]
+    content: str
     created_at: str
