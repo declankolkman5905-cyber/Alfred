@@ -54,7 +54,7 @@ import SwiftUI
         let (what, words) = intent(text)
         switch what {
         case .leave(let about, let way, let remind): return await leave(about, way, remind, env(words))
-        case .say, .coin, .dice, .battery, .alarms, .cancelAlarm, .agenda, .reminders: break
+        case .say, .coin, .dice, .battery, .alarms, .cancelAlarm, .agenda, .evening, .reminders: break
         case .tool(let name, _): guard Self.everydayTools.contains(name) else { return nil }
         default: return nil
         }
@@ -180,6 +180,7 @@ import SwiftUI
             let battery = Self.unwrap(line).components(separatedBy: ", thermal")[0]
             return say(battery + ", master.")
         case .agenda(let tomorrow): return say(await agenda(tomorrow, env(words)))
+        case .evening: return say(await evening(env(words)))
         case .leave(let about, let way, let remind):
             return await leave(about, way, remind, env(words)) ?? say("I see no “\(about ?? "")” with a place in the next day, master. Put the place in Calendar and I can work it out.")
         case .reminders(let all):
@@ -248,6 +249,14 @@ import SwiftUI
         guard list.hasPrefix("- ") else { return list }
         let later = list.components(separatedBy: "\n").filter { !$0.hasPrefix("- \(today)") }
         return later.isEmpty ? "I see nothing new starting tomorrow, master." : later.joined(separator: "\n")
+    }
+
+    /// A locked iPhone hears only the calendar's refusal: what was done today is private too.
+    private func evening(_ env: ToolEnv) async -> String {
+        let log = DeviceLock.isLocked ? nil : await ActionLogStore.shared.snapshot()
+        let tomorrow = await agenda(true, env)
+        guard let log, !DeviceLock.isLocked else { return tomorrow }
+        return EveningReport.today(log) + "\n" + (env.failureCode == nil && tomorrow.hasPrefix("- ") ? "Tomorrow:\n" : "") + tomorrow
     }
 
     private func agenda(_ tomorrow: Bool, _ env: ToolEnv) async -> String {

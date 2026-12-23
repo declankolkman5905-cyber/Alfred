@@ -21,7 +21,7 @@ enum Words {
     }
 
     /// Things no other screen would tell him he can say.
-    static let sayings = ["Teach me about fractions", "Quiz me on the planets", "When do I have to leave?", "Remind me when I have to leave", "Get a second opinion",
+    static let sayings = ["Teach me about fractions", "Quiz me on the planets", "When do I have to leave?", "Remind me when I have to leave", "Give me my evening report", "Get a second opinion",
                           "Undo that", "Make a problem note"]
 }
 

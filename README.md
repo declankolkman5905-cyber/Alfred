@@ -18,6 +18,7 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 | "Play Sly and the Family Stone" | Opens Spotify or Apple Music at the results; you tap play. On a locked iPhone he tells you the sentence for Siri instead: "Hey Siri, play Sly and the Family Stone on Spotify" |
 | Just keep talking | After an answer from the AI he listens for four more seconds, so your next question needs no "Alfred". Not while music plays, and you can switch it off |
 | "When do I have to leave?", "Remind me when I have to leave for the dentist on foot" | Finds your next appointment with a place, asks Apple Maps for the travel time and adds ten minutes. No AI is asked; Apple Maps gets the place and where you are |
+| "Give me my evening report", "What did you do today?" | Counts what he did for you today from his own log, then reads what starts tomorrow from your calendar. No AI is asked. On a locked iPhone he reads neither. |
 | "Undo that" | Takes back one of the last five things that can be undone |
 | "Stop" | Stops. While he is talking, use the Stop button or tap his picture |
 

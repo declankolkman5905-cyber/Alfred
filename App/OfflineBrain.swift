@@ -7,6 +7,7 @@ enum OfflineIntent: Equatable {
     case contact(Reach, name: String, body: String)
     case agenda(tomorrow: Bool)
     case leave(for: String?, by: LeaveTime.Way, remind: Bool)
+    case evening
     case reminders(all: Bool)
     case cancelTimer(label: String?, all: Bool)
     case alarms(tomorrow: Bool)
@@ -172,7 +173,7 @@ private struct Parse {
             return m[2].isEmpty ? .ask("What shall it say, master?", stem: "text \(name) saying") : .contact(.text, name: name, body: m[2])
         }
         let t = RX.replace("(?:,? (?:please|master|alfred|jarvis|for me|thanks|thank you|right now|now))+$", head, with: "")
-        return leave(t) ?? timer(t) ?? alarm(t) ?? reminder(t) ?? phone(t) ?? diary(t) ?? phoneItself(t) ?? clockAndDates(t) ?? chance(t)
+        return leave(t) ?? evening(t) ?? timer(t) ?? alarm(t) ?? reminder(t) ?? phone(t) ?? diary(t) ?? phoneItself(t) ?? clockAndDates(t) ?? chance(t)
             ?? Sums.answer(t).map(OfflineIntent.say) ?? .unknown
     }
 
@@ -397,6 +398,9 @@ private struct Parse {
         guard let m = ask ?? remind, !OfflineParser.isDay(m[1]) else { return nil }
         let way = m[2].lowercased()
         return .leave(for: m[1].isEmpty ? nil : m[1], by: way.isEmpty || way == "by car" ? .car : way.hasPrefix("by") ? .transit : .foot, remind: ask == nil)
+    }
+    private func evening(_ t: String) -> OfflineIntent? {
+        match("(?:(?:give me|read(?: me)?|tell me|show me|let me have) )?(?:my |the |an )?evening report|sum up my day|what (?:did you do|have you done)(?: for me)? today", t) == nil ? nil : .evening
     }
     private func diary(_ t: String) -> OfflineIntent? {
         let whats = "(?:what(?:'s| is| do i have)|read(?: me)?|tell me|show me)"
