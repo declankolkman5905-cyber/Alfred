@@ -602,6 +602,10 @@ final class Assistant: ObservableObject {
 
     /// A sentence of the app's own: always shown, and spoken unless something else is going on.
     func tell(_ line: String, priority: FocusShieldPriority = .normal) {
+        if !pilotActive, focusShield.hold(line, priority: priority) {
+            addLog("system", "Focus Shield held a non-urgent update.")
+            return
+        }
         addLog(settings.name, line)
         guard !pilotActive, !pilotOpen, consentPrompt == nil, voice.mode != .command, phase == .listening || phase == .sleeping else { return }
         phase = .speaking
