@@ -122,6 +122,8 @@ final class Settings: ObservableObject {
     /// "smart": ask only when it matters. "always" (or anything else): ask before every read and action.
     @Published var approvalMode: String { didSet { Self.d.set(approvalMode, forKey: "approvalMode") } }
     @Published var screenMode: String { didSet { Self.d.set(screenMode, forKey: "screenMode") } }
+    /// A small window with the butler stays over other apps. Off until the owner turns it on.
+    @Published var floatButler: Bool { didSet { Self.d.set(floatButler, forKey: "floatButler") } }
     @Published var units: String { didSet { Self.d.set(units, forKey: "units") } }
     @Published var homeCity: String { didSet { Self.d.set(homeCity, forKey: "homeCity") } }
     @Published var newsTopics: String { didSet { Self.d.set(newsTopics, forKey: "newsTopics") } }
@@ -163,6 +165,7 @@ final class Settings: ObservableObject {
         shareContextWithAI = d.object(forKey: "shareContextWithAI") as? Bool ?? true
         approvalMode = d.string(forKey: "approvalMode") ?? "smart"
         screenMode = d.string(forKey: "screenMode") ?? "auto"
+        floatButler = d.object(forKey: "floatButler") as? Bool ?? false
         units = d.string(forKey: "units") ?? "auto"
         homeCity = d.string(forKey: "homeCity") ?? ""
         newsTopics = d.string(forKey: "newsTopics") ?? ""
