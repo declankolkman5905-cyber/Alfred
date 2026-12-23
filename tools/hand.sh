@@ -1,7 +1,8 @@
 #!/bin/sh
 # Starts Alfred's hand, the helper that taps for him, on an iPhone connected to this Mac. It runs until Control-C.
 # usage: sh tools/hand.sh [DEVICE_ID]     In the folder with Jarvis.xcodeproj, signing on, Alfred already installed.
-# Each start makes a new secret key and gives it to Alfred and to the helper; it is never shown or stored here.
+# Each start makes a new secret key and gives it to Alfred and to the helper; it is never shown. Xcode writes it into its test
+# report, so that report lies in a temporary folder and is deleted at the end.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 [ -d Jarvis.xcodeproj ] || { echo "Jarvis.xcodeproj is missing in $(pwd)"; exit 2; }
@@ -38,5 +39,6 @@ DEVICECTL_CHILD_ALFRED_HAND_KEY=$KEY xcrun devicectl device process launch --ter
   || { echo "Alfred could not be started. Is he installed, and is the iPhone unlocked?"; exit 5; }
 echo "Alfred has the new key. The helper starts now; the iPhone may ask for its passcode once."
 echo "It works while this window is open. Control-C ends it."
-TEST_RUNNER_ALFRED_HAND_KEY=$KEY caffeinate -i xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$DEVICE" 2>&1 \
+TEST_RUNNER_ALFRED_HAND_KEY=$KEY caffeinate -i xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$DEVICE" \
+  -derivedDataPath "$W/dd" -resultBundlePath "$W/result.xcresult" 2>&1 \
   | grep --line-buffered -E "ALFRED HAND READY|error:|TEST EXECUTE"

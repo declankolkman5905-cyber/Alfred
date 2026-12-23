@@ -71,6 +71,9 @@ final class LockButlerTests: XCTestCase {
         defer { a.pilot = before }
         a.pilot = pilot
         XCTAssertNotEqual(LockButler.shared.doing(), .needsYou)
+        pilot.needsOwner = true
+        XCTAssertEqual(LockButler.shared.doing(), .needsYou, "he is still in another app")
+        pilot.needsOwner = false
         pilot.confirmation = .init(summary: "Send it", reasons: ["It contacts someone"])
         XCTAssertEqual(LockButler.shared.doing(), .needsYou)
     }

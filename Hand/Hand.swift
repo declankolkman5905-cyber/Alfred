@@ -9,6 +9,7 @@ import XCTest
 final class Hand: XCTestCase {
     private var once = HandSignal.Once()
     private var busy = false
+    private var ready: HandSignal.Ready?
     private let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
     @MainActor func testServe() throws {
@@ -44,19 +45,23 @@ final class Hand: XCTestCase {
     @MainActor private func reply(to message: Data, key: SymmetricKey) -> Data? {
         guard let ask = HandSignal.open(HandSignal.Ask.self, from: message, part: "ask", key: key), once.admits(ask) else { return nil }
         var answer = HandSignal.Answer(id: ask.id)
-        if ask.kind == .tap {
-            // A tap spins the run loop, so a second ask can arrive in the middle of it.
+        if ask.kind != .hello {
+            // Looking and tapping spin the run loop, so a second ask can arrive in the middle of it.
             if busy { answer.refusal = .busy } else {
                 busy = true
                 defer { busy = false }
-                answer.refusal = tap(ask)
-                answer.tapped = answer.refusal == nil
+                if ask.kind == .look { answer.refusal = look(ask) } else {
+                    answer.refusal = tap(ask)
+                    answer.tapped = answer.refusal == nil
+                }
             }
         }
         return try? HandSignal.seal(answer, part: "answer|" + ask.id, key: key)
     }
 
-    @MainActor private func tap(_ ask: HandSignal.Ask) -> HandRules.Refusal? {
+    /// Everything slow and every rule. nil: Alfred may now ask for the tap.
+    @MainActor private func look(_ ask: HandSignal.Ask) -> HandRules.Refusal? {
+        ready = nil
         guard (0...1).contains(ask.x), (0...1).contains(ask.y) else { return .failed }
         let front = HandApp.all.filter { ask.apps.contains($0.id) && XCUIApplication(bundleIdentifier: $0.id).state == .runningForeground }
         guard front.count == 1, let app = front.first else { return .notYourApp }
@@ -67,8 +72,15 @@ final class Hand: XCTestCase {
         guard tree.frame.height > tree.frame.width else { return .turned }
         let spot = CGPoint(x: ask.x * size.width, y: ask.y * size.height)
         if let refusal = HandRules.refusal(says: ask.says, things: things(at: spot, in: tree), drawn: app.drawn) { return refusal }
-        // Too late is no: Alfred has given up on this one.
-        guard Date().timeIntervalSince1970 - ask.time <= HandSignal.lifetime else { return .failed }
+        ready = .init(id: ask.id, app: app.id, x: ask.x, y: ask.y, time: Date().timeIntervalSince1970)
+        return nil
+    }
+
+    @MainActor private func tap(_ ask: HandSignal.Ask) -> HandRules.Refusal? {
+        guard let found = ready, found.allows(ask), XCUIApplication(bundleIdentifier: found.app).state == .runningForeground else { ready = nil; return .failed }
+        ready = nil
+        let size = screen.frame.size
+        let spot = CGPoint(x: ask.x * size.width, y: ask.y * size.height)
         screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.x, dy: spot.y)).tap()
         return nil
     }

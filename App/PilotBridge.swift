@@ -25,6 +25,8 @@ final class PilotController: ObservableObject {
     @Published private(set) var running = false { didSet { FloatingLink.changed() } }
     @Published private(set) var outcome: String?
     @Published var confirmation: Confirmation? { didSet { LockButler.shared.refresh() } }
+    /// A step needs the owner, who is still in another app.
+    var needsOwner = false { didSet { LockButler.shared.refresh() } }
 
     /// How long Jarvis waits for the owner to come back before treating the step as declined.
     static let awayLimit: TimeInterval = 120
@@ -226,11 +228,21 @@ final class PilotController: ObservableObject {
 
     /// The first tap is announced; after each one the app gets a moment to show what it did.
     private func afterTap() async {
+        let tapped = Date(), flags = stopFlag
         if !saidAllowMe {
             saidAllowMe = true
             await speak("Allow me, master.")
         }
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        await Self.waitForPicture(after: tapped.addingTimeInterval(0.7), limit: 4, isStopped: { flags.isStopped }) { try? Self.readFrame().capturedAt }
+    }
+
+    /// A picture from before the tap would make the model tap the same button again.
+    static func waitForPicture(after: Date, limit: TimeInterval, isStopped: () -> Bool, taken: () -> Date?) async {
+        let deadline = Date().addingTimeInterval(limit)
+        while !isStopped(), !Task.isCancelled, Date() < deadline {
+            if let taken = taken(), taken > after { return }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
     }
 
     private func dropSeen() {
@@ -405,6 +417,8 @@ final class PilotController: ObservableObject {
     /// Returns false on stop, or when the owner hasn't come back within two minutes.
     private func waitForOwner() async -> Bool {
         if UIApplication.shared.applicationState == .active { return !stopFlag.isStopped }
+        needsOwner = true
+        defer { needsOwner = false }
         await Notify.schedule(title: "\(Settings.shared.name): tap to continue",
                               body: "The screen pilot needs you in Alfred.",
                               at: Date().addingTimeInterval(1), id: Self.notificationID)

@@ -10,6 +10,13 @@ if ask.kind == .tap, arguments.count > 5, let x = Double(arguments[2]), let y = 
 }
 let started = Date()
 do {
-    let answer = try await HandCall.send(ask, key: key)
+    var answer: HandSignal.Answer
+    if ask.kind == .tap {
+        var look = ask
+        look.kind = .look; look.id = UUID().uuidString
+        answer = try await HandCall.send(look, key: key)
+        ask.look = look.id; ask.time = Date().timeIntervalSince1970
+        if answer.refusal == nil { answer = try await HandCall.send(ask, key: key) }
+    } else { answer = try await HandCall.send(ask, key: key) }
     print(answer.tapped ? "tapped" : answer.refusal.map { "refused: \($0.rawValue)" } ?? "hello", String(format: "%.2f s", Date().timeIntervalSince(started)))
 } catch { print("no answer: \(error)"); exit(1) }

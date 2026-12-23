@@ -361,7 +361,7 @@ struct HUDView: View {
             }
         }
         // What waited for the pilot to close is presented once its sheet is gone.
-        .sheet(isPresented: $showPilot, onDismiss: { a.pilotOpen = false; a.runWaiting() }) { PilotView(initialGoal: pilotGoal, sharesFirst: pilotSharesFirst, existing: pilotAdopted) }
+        .sheet(isPresented: $showPilot, onDismiss: { a.pilotOpen = false; pilotAdopted = nil; a.runWaiting() }) { PilotView(initialGoal: pilotGoal, sharesFirst: pilotSharesFirst, existing: pilotAdopted) }
         .onAppear { openPilotRequest() }
         .onChange(of: a.pilotRequest) { _, _ in openPilotRequest() }
         .onChange(of: showPilot) { _, open in a.pilotOpen = open }

@@ -475,6 +475,8 @@ enum Tools {
                                              approveTitle: "Open pilot", phase: .approving, spokenYes: true, aloudOnly: true),
               !Task.isCancelled else { return consentDenied(env, "started the screen pilot") }
         guard assistant.startRoaming(goal: heard) else { return env.fail("pilot_open", "The pilot is already open.") }
+        // The owner came back and tapped yes: the run gets its sheet at once.
+        if !AppAway.isAway { assistant.pilotRequest = PilotRequest(goal: heard, adopted: assistant.roamingPilot) }
         env.sideEffectCount += 1
         return "The pilot is starting on the shared screen. Tell the user in one short sentence that it will guide them there."
     }

@@ -653,6 +653,7 @@ final class Assistant: ObservableObject {
     func pilotEnded() {
         guard pilotActive else { return }
         pilotActive = false
+        roamingPilot = nil   // over: coming back must not open its sheet again
         voice.endKeepAlive()
         if voice.mode == .busy { voice.resume() }   // a microphone that ran all along waits for the name again
         phase = voice.isRunning && settings.alwaysListen ? .listening : .sleeping

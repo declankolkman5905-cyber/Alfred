@@ -145,4 +145,71 @@ final class HandTests: XCTestCase {
         XCTAssertTrue(PilotController.prompt(goal: "x", history: [], taps: true).contains("tapped for the owner"))
         XCTAssertFalse(PilotController.prompt(goal: "x", history: []).contains("tapped for the owner"))
     }
+
+    // MARK: first the look, then the tap
+
+    @MainActor private func outcome(refusal: HandRules.Refusal? = nil, stopAfterLook: Bool = false, movesAfterLook: Bool = false) async -> (HandLink.Outcome, [HandSignal.Ask]) {
+        let link = HandLink()
+        var asks: [HandSignal.Ask] = []
+        link.send = { ask, _ in
+            asks.append(ask)
+            return HandSignal.Answer(id: ask.id, tapped: ask.kind == .tap, refusal: refusal)
+        }
+        let out = await link.lookAndTap(CGPoint(x: 0.2, y: 0.3), says: "Tap Play", apps: ["a"], key: SymmetricKey(size: .bits256),
+                                        isStopped: { stopAfterLook && !asks.isEmpty }, unchanged: { !(movesAfterLook && !asks.isEmpty) })
+        return (out, asks)
+    }
+
+    @MainActor func testStopOrAChangedScreenAfterTheLookPreventsTheTap() async {
+        let (done, asks) = await outcome()
+        XCTAssertEqual(done, .tapped)
+        XCTAssertEqual(asks.map(\.kind), [.look, .tap])
+        XCTAssertEqual(asks.last?.look, asks.first?.id)
+        XCTAssertNotEqual(asks.last?.id, asks.first?.id)
+        for (out, asks) in [await outcome(stopAfterLook: true), await outcome(movesAfterLook: true)] {
+            XCTAssertEqual(out, .yours(line: nil))
+            XCTAssertEqual(asks.map(\.kind), [.look])
+        }
+        let (refused, looks) = await outcome(refusal: .danger)
+        XCTAssertEqual(refused, .yours(line: HandRules.Refusal.danger.line))
+        XCTAssertEqual(looks.map(\.kind), [.look])
+    }
+
+    func testALookIsGoodForItsOwnSpotAndNotForLong() {
+        let ready = HandSignal.Ready(id: "1", app: "a", x: 0.2, y: 0.3, time: 100)
+        func tap(_ change: (inout HandSignal.Ask) -> Void = { _ in }, now: Double = 101) -> Bool {
+            var ask = HandSignal.Ask(kind: .tap, apps: ["a"], x: 0.2, y: 0.3, look: "1")
+            change(&ask)
+            return ready.allows(ask, now: now)
+        }
+        XCTAssertTrue(tap())
+        XCTAssertFalse(tap(now: 102.1))
+        XCTAssertFalse(tap(now: 99))
+        XCTAssertFalse(tap { $0.look = nil })
+        XCTAssertFalse(tap { $0.look = "2" })
+        XCTAssertFalse(tap { $0.x = 0.21 })
+        XCTAssertFalse(tap { $0.y = 0.31 })
+        XCTAssertFalse(tap { $0.apps = ["b"] })
+        XCTAssertFalse(tap { $0.kind = .look })
+    }
+
+    // MARK: what the first review found
+
+    func testBookingRentingSellingAndHiddenMarksAreDangerous() {
+        for words in ["Complete booking", "Reserve now", "Rent movie", "Withdraw", "Sell", "Continue with Google", "De\u{00AD}lete", "P\u{200B}ay now",
+                      "Join", "Invite", "Get tickets", "Challenge a friend"] {
+            XCTAssertTrue(HandRules.isDangerous(words), words)
+        }
+        for words in ["Bookmarks", "Play", "Next track", "Current location", "Search", "e4", "Shuffle"] { XCTAssertFalse(HandRules.isDangerous(words), words) }
+    }
+
+    func testANamelessPictureInANamedRowIsLeftToTheOwner() {
+        XCTAssertEqual(refusal([.init(kind: .button, label: "My playlist"), .init(kind: .text)]), .unknown)
+        XCTAssertNil(refusal([.init(kind: .button, label: "My playlist"), .init(kind: .text, label: "Daily mix")]))
+        XCTAssertNil(refusal([.init(kind: .text)], drawn: true), "a square of a chess board has no name")
+    }
+
+    func testNoBrowserIsOffered() {
+        XCTAssertFalse(HandApp.all.contains { ["safari", "chrome", "firefox", "browser", "edge"].contains(where: $0.id.lowercased().contains) })
+    }
 }

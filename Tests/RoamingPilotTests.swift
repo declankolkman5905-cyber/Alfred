@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import XCTest
 @testable import Jarvis
 
@@ -203,5 +204,47 @@ import XCTest
         XCTAssertFalse(a.mayBegin(run))
         XCTAssertTrue(a.mayBegin(PilotController()))
         a.voice.hush()
+    }
+
+    // MARK: what the first review found
+
+    func testAClosedRunDoesNotOpenItsSheetAgain() {
+        a.startRoaming(goal: "chess")
+        a.pilotRequest = nil
+        a.pilotBegan()
+        a.pilotEnded()
+        XCTAssertNil(a.roamingPilot)
+        XCTAssertNil(a.pilotRequest)
+    }
+
+    func testAYesTappedBackInAlfredOpensTheRunsSheet() async {
+        await away {
+            let box = await question()
+            var shown: PilotController?
+            let watch = a.$pilotRequest.sink { if let run = $0?.adopted { shown = run } }
+            AppAway.assumed = false
+            a.resolveConsent(true)
+            await until("answered") { box.out != nil }
+            XCTAssertNotNil(shown)
+            XCTAssertTrue(shown === a.pilot)
+            watch.cancel()
+            a.pilotRequest = nil
+        }
+    }
+
+    func testHeWaitsForAPictureFromAfterTheTap() async {
+        let tap = Date()
+        var looks = 0
+        await PilotController.waitForPicture(after: tap, limit: 3, isStopped: { false }) {
+            looks += 1
+            return looks < 3 ? tap.addingTimeInterval(-1) : tap.addingTimeInterval(1)
+        }
+        XCTAssertEqual(looks, 3)
+        looks = 0
+        await PilotController.waitForPicture(after: tap, limit: 3, isStopped: { looks > 0 }) { looks += 1; return nil }
+        XCTAssertEqual(looks, 1, "stop ends the waiting")
+        let started = Date()
+        await PilotController.waitForPicture(after: tap, limit: 0.3, isStopped: { false }) { nil }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
     }
 }

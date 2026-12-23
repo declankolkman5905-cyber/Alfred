@@ -54,10 +54,20 @@ final class HandLink: ObservableObject {
         // The owner sees his hand on the spot first, and can still say stop.
         try? await Task.sleep(nanoseconds: 700_000_000)
         guard !isStopped(), !DeviceLock.isLocked, unchanged() else { return .yours(line: nil) }
-        let ask = HandSignal.Ask(kind: .tap, apps: s.handApps, x: spot.x, y: spot.y, says: String(says.prefix(300)))
+        return await lookAndTap(spot, says: says, apps: s.handApps, key: key, isStopped: isStopped, unchanged: unchanged)
+    }
+
+    func lookAndTap(_ spot: CGPoint, says: String, apps: [String], key: SymmetricKey, isStopped: () -> Bool, unchanged: () -> Bool) async -> Outcome {
+        let look = HandSignal.Ask(kind: .look, apps: apps, x: spot.x, y: spot.y, says: String(says.prefix(300)))
         do {
-            let answer = try await send(ask, key)
+            let found = try await send(look, key)
             answers = true
+            if let refusal = found.refusal { return .yours(line: refusal.line) }
+            // Looking takes a moment. Whoever says stop meanwhile, or a screen that moved on, still counts.
+            guard !isStopped(), !DeviceLock.isLocked, unchanged() else { return .yours(line: nil) }
+            var tap = look
+            (tap.kind, tap.id, tap.time, tap.look) = (.tap, UUID().uuidString, Date().timeIntervalSince1970, look.id)
+            let answer = try await send(tap, key)
             return answer.tapped ? .tapped : .yours(line: (answer.refusal ?? .failed).line)
         } catch {
             answers = false

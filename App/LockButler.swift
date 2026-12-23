@@ -14,7 +14,7 @@ final class LockButler {
     var wanted: () -> Bool = { Settings.shared.floatButler }
     var doing: () -> ButlerDoing = {
         let a = Assistant.shared
-        return LockButler.kind(a.phase, pilot: a.pilotActive, asking: a.consentPrompt != nil || a.pilot?.confirmation != nil)
+        return LockButler.kind(a.phase, pilot: a.pilotActive, asking: a.consentPrompt != nil || a.pilot?.confirmation != nil || a.pilot?.needsOwner == true)
     }
 
     // MARK: decisions
