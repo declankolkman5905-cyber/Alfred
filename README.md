@@ -2,9 +2,48 @@
 
 <img src="App/Butler/butler-tray.png" alt="Alfred, a butler holding a tray" width="120" align="right">
 
-Alfred is a butler you talk to on your own iPhone (iOS 17 or newer). You speak or type, he answers and does things, and he calls you "master". Inside the code the app is named Jarvis.
+Alfred is a butler you talk to on your own iPhone. You speak or type, he answers and does things, and he calls you "master". Inside the code the app is named Jarvis.
 
 **Not yet tried on a real iPhone:** treat everything below as untested there.
+
+## What you can say
+
+| You say | He does |
+| --- | --- |
+| "Alfred" | Pours the tea and opens the iPhone's sharing sheet. You tap Start yourself |
+| "Alfred" and a question | Answers at once, no tea |
+| "Alfred, set a timer for 5 minutes" | Sets it himself, without an AI |
+| "Alfred, pilot" | Asks what to do, then guides you on your shared screen, and taps if you set that up |
+| "Alfred, pilot and play the next song" | Begins right away |
+| "Undo that" | Takes back one of the last five things that can be undone |
+| "Stop" | Stops. While he is talking, use the Stop button or tap his picture |
+
+"Jarvis" and "Ultron" work as names too.
+
+## Who answers
+
+| Question | Who answers | Cost |
+| --- | --- | --- |
+| **Everyday:** sums, units, time and dates, timers, alarms, reminders, your day, battery, flashlight, opening an app, coin, dice | His own brain on the iPhone, at once, with or without internet. It needs a whole, plain English sentence; anything less clear goes to Gemini | Free |
+| **Moderate:** other questions and tasks | Gemini, unless you choose another service in Settings. If it fails, another service you set up may answer, and Alfred says so | Free with a free key |
+| **Hard:** "think hard" and the like | Claude, only if you switch it on, add its key and price, allow paid services and leave room under your spending limit. Until then your chosen service, with more time to think | Claude charges for every question |
+
+"Only free services" is on by default. While it is on, Claude, ChatGPT and the Bland voice are never called.
+
+In tutor mode, in a quiz or with a picture, these questions go to the AI too, so his own brain doesn't give the answer away.
+
+Two more can help, both off by default: a small AI on your own computer for small talk and simple facts, and a second free AI (OpenRouter ":free") for plain questions when Gemini's limit is used up.
+
+## Which iPhones and iOS versions
+
+| iOS | Does he work? | Tested? |
+| --- | --- | --- |
+| 27 | Yes | iOS 27.3, on a simulated iPhone 14 Plus and iPhone 18 Pro |
+| 18 and 26 | Built for them | Not tested |
+| 17 | Built for it, without the "Talk to Alfred" button, which needs iOS 18 | Not tested |
+| 16 and older | **Not compatible.** The app uses parts that Apple added in iOS 17 | No |
+
+iOS 17 runs on the iPhone XS, XR and newer. Not for iPad, Mac or Apple Watch.
 
 ## What he does
 
@@ -19,24 +58,13 @@ Alfred is a butler you talk to on your own iPhone (iOS 17 or newer). You speak o
 - **Change or delete** reminders and events, and finish reminders. Changes and deletions need a tap.
 - **"Undo that":** the last five things that can be undone, for 30 minutes. Sent messages and calls can't.
 - **Routines:** up to eight steps you write under Settings, started by name. Each step still asks what it would ask alone.
-- **Without internet**, or when no AI service can answer: whole, plain English sentences for timers, alarms, reminders, your day, calls, texts, sums, units, coin and dice.
+- **Without internet**, or when no AI service can answer, his own brain carries on with the everyday things, calls and texts.
 - **Homework:** "tutor mode" or "quiz me on ...".
 - **"How many questions have I used today?"** counts what was sent from this app.
 - **Wit:** sliders for sarcasm, chaos and rudeness (0 to 5), or say "be nicer". They change tone only.
 - **Deleting:** "what do you remember about me", "forget today's conversation", keep chats for 7 days, 30 days, a year or until you delete them, or erase everything.
 - **Long chats** are cut by size before they go to an AI, so very old parts may be left out.
 - **Stopping:** say "stop", press Stop or tap his picture. While he is talking the microphone is closed, so use the button or the picture.
-
-## Who answers
-
-| What | Who |
-| --- | --- |
-| Questions and tasks | Gemini, unless you choose another service in Settings. If it fails, another service you set up may answer, and Alfred says so |
-| Small talk and simple facts | Optional small AI on your own computer (off by default) |
-| Plain questions when Gemini's limit is used up | Optional second free AI, OpenRouter ":free" (off by default) |
-| "Think hard" and the like | Claude, only if you switch it on, add its key and price, allow paid services and leave room under your spending limit. Otherwise your chosen service |
-
-"Only free services" is on by default. While it is on, Claude, ChatGPT and the Bland voice are never called.
 
 ## What he never does
 
@@ -52,6 +80,20 @@ While he waits for his name, speech recognition is off until there is sound, and
 **Kept on the iPhone:** memories, chats, notes, reports, routines and the action log. Keys are kept in the iPhone's Keychain. Private files use iOS file protection; some can be read while locked after the first unlock. Notes, reports, chats and memories also show in the Files app.
 
 **Leaves:** your question, recent turns, what Alfred looked up for it, pictures, what to call you and your Shortcut names go to the AI service. Saved memories and older chats go too unless you switch sharing off. Searches, web pages, news and weather (with your location, if you allow it) go to web services. A cloud voice gets the words it speaks. Speech is turned into text on the iPhone where it can be; where it can't, always-listening pauses, and Talk may send audio to Apple.
+
+## What does not work
+
+- iOS 16 and older: not compatible.
+- With a free Apple ID the app runs for 7 days, then you install it again from a computer.
+- It is not proved that a free Apple ID may use the App Group that screen sharing needs.
+- iOS limits what runs in the background: routines can't start by themselves (you tap a notification), and listening can be interrupted by calls, Siri or iOS itself.
+- The microphone and speech recognition need your permission, and always-listening needs speech recognition on the iPhone.
+- The floating window, the Lock Screen butler and the tapping helper were tried in simulators only, not yet on an iPhone.
+- He appears outside the app only after you have opened him once; iOS ends the Lock Screen butler after 8 hours.
+- No app may start screen sharing by itself: you tap Start each time.
+- The tapping helper has to be started from a Mac, and again after each restart of the iPhone.
+- His own brain and the tapping helper understand English only.
+- How well he hears his name from across a room is not known yet.
 
 ## The key you need
 
@@ -121,13 +163,3 @@ The skipped test needs a microphone.
 | `ALFRED-Brain/` | ChatGPT's Python brain server, before in the repository ALFRED-. For reading only: it is not part of the iPhone app |
 | `docs/` | When Alfred asks before acting |
 | `tools/` | `hand.sh` starts the tapping helper. `icon.swift` draws the app icon. The GitHub build runs it (step "Make icon" in `.github/workflows/build.yml`); a build made as above has no icon until you do the same |
-
-## Known limits
-
-- With a free Apple ID the app runs for 7 days, then you install it again.
-- It is not proved that a free Apple ID may use the App Group that screen sharing needs.
-- iOS limits what runs in the background: routines can't start by themselves (you tap a notification), and listening can be interrupted by calls, Siri or iOS itself.
-- The microphone and speech recognition need your permission, and always-listening needs speech recognition on the iPhone.
-- The floating window, the Lock Screen butler and the tapping helper were tried in simulators only, not yet on an iPhone.
-- He appears outside the app only after you have opened him once; iOS ends the Lock Screen butler after 8 hours.
-- iPhone only.
