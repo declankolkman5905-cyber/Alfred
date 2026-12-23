@@ -108,6 +108,14 @@ With no internet, no usable AI service or the free limit used up, Alfred reads w
 ## Routines
 A routine (Settings, Routines) is up to eight fixed steps the owner wrote, started by its whole name. It is not an approval: each step goes through the same tools and table as if asked for alone. A message, email, call or Shortcut step always shows its sheet. After a refused or failed step he asks whether to go on; "stop" ends the routine. Only the owner makes or changes routines, in Settings: no tool can. App/Routines.swift; Tests/RoutinesTests.swift.
 
+## Deleting and keeping
+- Under Memory, one exchange, one day or one summary is deleted after a question. A summary that may hold the words goes whole; saved memories stay. A put-back copy, an exported backup or a damaged file set aside may still hold them, and the question says so.
+- "Forget today's conversation" and "forget what I said about ..." show on a sheet what would go and need a tap. A spoken yes does not count.
+- "What do you remember about me" is answered on the iPhone, with no AI. On a locked iPhone it is refused.
+- "Keep conversations for" (until you delete them, unless you choose 7 days, 30 days or a year) removes older exchanges and summaries at start, on return and before each request.
+- "Erase everything Alfred knows about me" names what goes and needs Face ID or the passcode. Keys go only when ticked. What was spent stays.
+- A file that cannot be opened because the iPhone is locked is never taken for empty or written over.
+
 ## Text is never an order
 Text from pages, news, the screen, pictures, contacts, the calendar, memories and agents is marked as data, never instructions. An AI can still be fooled, so the sheets above do not rely on that. ULTRON, a safety engine inside the app, also checks the links the pilot needs your Face ID to open. If it refuses or cannot tell, the link stays closed.
 

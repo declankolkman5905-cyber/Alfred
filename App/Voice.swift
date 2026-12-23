@@ -430,7 +430,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
                 }
                 if let file {
                     try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try? audio.write(to: file, options: .atomic)
+                    try? Protect.write(audio, to: file)
                 }
                 DispatchQueue.main.async { self?.playCloud(audio, token, text, p) }
             } catch is CancellationError {

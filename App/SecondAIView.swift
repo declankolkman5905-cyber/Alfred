@@ -33,6 +33,7 @@ struct SecondAIView: View {
                 }
             }
         }
+        .eveningPage()
         .navigationTitle("Second free AI")
         .task {
             let found = await SecondAI.open()

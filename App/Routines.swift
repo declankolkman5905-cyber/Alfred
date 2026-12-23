@@ -520,6 +520,7 @@ struct RoutinesView: View {
                      : "Say a routine's name, or “run my … routine”. Every step still asks you as it would by itself.")
             }
         }
+        .eveningPage()
         .navigationTitle("Routines")
         .onAppear { if routines.unreadable { routines.load() } }
     }
@@ -584,6 +585,7 @@ struct RoutineEditor: View {
                 Text(problem)
             }
         }
+        .eveningPage()
         .navigationTitle(draft.name.isEmpty ? "New routine" : draft.name)
         .toolbar { EditButton() }
     }

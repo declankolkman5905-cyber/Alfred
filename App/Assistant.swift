@@ -76,6 +76,7 @@ final class Assistant: ObservableObject {
     /// What the request at work has done, and the same for the last one that was stopped.
     private var working: DoneActs?
     private var stopped: DoneActs?
+    func forgetWhatWasDone() { stopped = nil }
     /// Times Stop was pressed or said: an action on its way to opening checks it.
     private var stops = 0
     private var openedAt = Date.distantPast
@@ -105,6 +106,9 @@ final class Assistant: ObservableObject {
     init() {
         Backup.finishInterrupted()   // before anything reads the files
         _ = MemoryStore.shared   // marks older text with today's service before another can be chosen
+        Protect.apply()
+        OfflineTimers.prune()
+        Task { Forgetting.expire() }   // later: deleting reaches Assistant.shared, which is still being made here
         voice.onWake = { [weak self] in
             guard let self = self, self.consentPrompt == nil else { return }   // an open sheet keeps its phase
             // Never greet over speech (phase is still .speaking then) or during a pilot run.
@@ -127,6 +131,7 @@ final class Assistant: ObservableObject {
     }
 
     func appBecameActive() {
+        Forgetting.expire()
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
         // Do not restart listening or begin a briefing while something is waiting for, or asking, the owner.
         if !runWaiting() && consentPrompt == nil && phase != .approving {
@@ -667,6 +672,8 @@ final class Assistant: ObservableObject {
     }
 
     private func reply(to text: String, image: ImageInput?, appPrompt: Bool) async -> AgentOutcome {
+        Forgetting.expire()
+        if !appPrompt, let line = await Forgetting.heard(Self.nameless(text)) { return AgentOutcome(text: line, actions: []) }
         if let kept = OfflineBrain.shared.answerOffer(text) { return AgentOutcome(text: kept, actions: []) }
         if let quick = localCommand(text) { return AgentOutcome(text: quick, actions: []) }
         // Needs no AI service and opens nothing.

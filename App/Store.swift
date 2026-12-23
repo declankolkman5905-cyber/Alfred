@@ -142,6 +142,8 @@ final class Settings: ObservableObject {
     @Published var teaGreeting: Bool { didSet { Self.d.set(teaGreeting, forKey: "teaGreeting") } }
     /// Whether saved memories and summaries of past chats are sent to the AI. The current conversation always is.
     @Published var shareContextWithAI: Bool { didSet { Self.d.set(shareContextWithAI, forKey: "shareContextWithAI") } }
+    /// How many days conversations are kept; 0: until the owner deletes them.
+    @Published var keepDays: Int { didSet { Self.d.set(keepDays, forKey: "keepDays") } }
     /// "smart": ask only when it matters. "always" (or anything else): ask before every read and action.
     @Published var approvalMode: String { didSet { Self.d.set(approvalMode, forKey: "approvalMode") } }
     @Published var screenMode: String { didSet { Self.d.set(screenMode, forKey: "screenMode") } }
@@ -193,6 +195,7 @@ final class Settings: ObservableObject {
         followUp = d.object(forKey: "followUp") as? Bool ?? true
         teaGreeting = d.object(forKey: "teaGreeting") as? Bool ?? true
         shareContextWithAI = d.object(forKey: "shareContextWithAI") as? Bool ?? true
+        keepDays = Forgetting.days(d.integer(forKey: "keepDays"))
         approvalMode = d.string(forKey: "approvalMode") ?? "smart"
         screenMode = d.string(forKey: "screenMode") ?? "auto"
         units = d.string(forKey: "units") ?? "auto"
@@ -295,13 +298,25 @@ enum Files {
         return u
     }
     static func read<T: Decodable>(_ name: String, as type: T.Type) -> T? {
-        guard let data = try? Data(contentsOf: root.appendingPathComponent(name)) else { return nil }
+        load(name, as: type).value
+    }
+    /// Replaced only by tests.
+    static var reader: (URL) throws -> Data = { try Data(contentsOf: $0) }
+    /// `unread`: the file is there but can't be opened (the iPhone is locked). That is not empty, and it isn't written over.
+    /// A damaged one is set aside, so it isn't written over either.
+    static func load<T: Decodable>(_ name: String, as type: T.Type) -> (value: T?, unread: Bool) {
+        let url = root.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else { return (nil, false) }
+        guard let data = try? reader(url) else { return (nil, true) }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return try? dec.decode(type, from: data)
+        if let value = try? dec.decode(type, from: data) { return (value, false) }
+        let aside = url.deletingPathExtension().appendingPathExtension("damaged." + url.pathExtension)
+        try? FileManager.default.removeItem(at: aside)
+        return (nil, (try? FileManager.default.moveItem(at: url, to: aside)) == nil)
     }
     static func write<T: Encodable>(_ name: String, _ value: T) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
-        if let data = try? enc.encode(value) { try? data.write(to: root.appendingPathComponent(name), options: .atomic) }
+        if let data = try? enc.encode(value) { try? Protect.write(data, to: root.appendingPathComponent(name)) }
     }
     static func text(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
 }
@@ -340,6 +355,9 @@ struct Diary: Codable, Identifiable, Hashable, ServiceBound {
     var carriesOthersWords: Bool { outside != false }
     var service: String? = nil
     var isPrivate: Bool? = nil
+    /// The first and last exchange summed up. Older summaries have neither.
+    var from: Date? = nil
+    var to: Date? = nil
 }
 struct Turn: Codable, Hashable, ServiceBound {
     var u: String; var a: String; var date: Date
@@ -364,15 +382,26 @@ final class MemoryStore: ObservableObject {
     @Published var facts: [Fact] = []
     @Published var diary: [Diary] = []
     private(set) var turns: [Turn] = []
+    private(set) var memoryUnread = false, historyUnread = false
     // File name kept as-is so notes you already saved aren't lost.
     private var notesURL: URL { Files.root.appendingPathComponent("Jarvis Notes.md") }
 
     init() { reload() }
     /// Also after a restore has changed the files.
     func reload() {
-        let m = Files.read("memory.json", as: MemoryFile.self)
-        facts = m?.facts ?? []; diary = m?.diary ?? []
-        turns = Files.read("history.json", as: [Turn].self) ?? []
+        let m = Files.load("memory.json", as: MemoryFile.self)
+        memoryUnread = m.unread
+        if !m.unread { facts = m.value?.facts ?? []; diary = m.value?.diary ?? [] }
+        let h = Files.load("history.json", as: [Turn].self)
+        if h.unread {
+            if !historyUnread { turns = [] }   // they are in the file; only what is said from now on is held
+            historyUnread = true
+        } else {
+            let held = historyUnread ? turns : []   // said while the file couldn't be opened
+            turns = (h.value ?? []) + held
+            historyUnread = false
+            if !held.isEmpty { saveHistory() }
+        }
         markOldText()
     }
     /// Text from before there were several services belongs to the one in use now. Written down once, so choosing
@@ -381,20 +410,38 @@ final class MemoryStore: ObservableObject {
         let now = Settings.shared.provider.rawValue
         if turns.contains(where: { $0.service == nil }) {
             for i in turns.indices where turns[i].service == nil { turns[i].service = now }
-            Files.write("history.json", turns)
+            saveHistory()
         }
         if diary.contains(where: { $0.service == nil }) {
             for i in diary.indices where diary[i].service == nil { diary[i].service = now }
             save()
         }
     }
-    func save() { Files.write("memory.json", MemoryFile(facts: facts, diary: diary)) }
+    func save() { if !memoryUnread { Files.write("memory.json", MemoryFile(facts: facts, diary: diary)) } }
+    private func saveHistory() { if !historyUnread { Files.write("history.json", turns) } }
+    /// Tries again to open what couldn't be opened.
+    func refresh() { if memoryUnread || historyUnread { reload() } }
+    /// Takes out exactly this; false, and nothing changed, while a file can't be opened.
+    func remove(_ gone: Forgettable) -> Bool {
+        refresh()
+        guard !memoryUnread, !historyUnread else { return false }
+        objectWillChange.send()
+        turns.removeAll { gone.turns.contains($0) }
+        let ids = Set(gone.diary.map(\.id)), factIDs = Set(gone.facts.map(\.id))
+        diary.removeAll { ids.contains($0.id) }
+        facts.removeAll { factIDs.contains($0.id) }
+        save()
+        saveHistory()
+        return true
+    }
 
     func remember(_ raw: String) -> String {
         let fact = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !fact.isEmpty else { return "Nothing to save." }
         var result = "Saved to long-term memory."
         onMain {
+            refresh()
+            if memoryUnread { result = "I can't open my memory while the iPhone is locked, master."; return }
             if let i = facts.indices.max(by: { min(TextTools.overlap(fact, facts[$0].text), TextTools.overlap(facts[$0].text, fact)) < min(TextTools.overlap(fact, facts[$1].text), TextTools.overlap(facts[$1].text, fact)) }),
                min(TextTools.overlap(fact, facts[i].text), TextTools.overlap(facts[i].text, fact)) >= 0.8 {
                 result = "Updated an older memory about the same thing."   // its text isn't repeated: this service may not get memories
@@ -435,13 +482,17 @@ final class MemoryStore: ObservableObject {
     func notes() -> String { Files.text(notesURL) }
     func saveNote(_ text: String) -> String {
         let line = "- \(Date().formatted(date: .abbreviated, time: .shortened)): \(text.replacingOccurrences(of: "\n", with: " "))\n"
-        try? (notes() + line).write(to: notesURL, atomically: true, encoding: .utf8)
+        // Notes that can't be opened are not empty: writing now would lose them.
+        if FileManager.default.fileExists(atPath: notesURL.path), (try? Files.reader(notesURL)) == nil { return Forgetting.locked }
+        do { try Protect.write(Data((notes() + line).utf8), to: notesURL) }
+        catch { return "I couldn't save that note, master. Please unlock your iPhone and ask me again." }
         return "Saved to your notes (Files app › Alfred › Jarvis Notes)."
     }
     func addTurn(_ u: String, _ a: String, outside: Bool, service: Provider? = nil, isPrivate: Bool? = nil, memories: Bool? = nil, local: Bool? = nil) {
+        refresh()   // first: it reads the file again, which would drop what isn't saved yet
         turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside, service: service?.rawValue,
                           isPrivate: isPrivate, local: local, memories: memories))
-        Files.write("history.json", turns)
+        saveHistory()
     }
     func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {
         // Walk back from now until the first long silence: anything before it is a past conversation.
@@ -474,7 +525,8 @@ final class MemoryStore: ObservableObject {
     private var waitUntil = 0
     /// Called occasionally: folds old turns into a short diary summary (session summaries).
     func compact(summarize: (String) async -> String) async {
-        guard turns.count > max(40, waitUntil) else { return }
+        refresh()
+        guard !memoryUnread, !historyUnread, turns.count > max(40, waitUntil) else { return }
         let old = Array(turns.prefix(25))
         // The service in Settings writes the summary; it doesn't get what was private to another one.
         let home = Settings.shared.provider, told = old.filter { $0.mayGo(to: home) }
@@ -492,13 +544,13 @@ final class MemoryStore: ObservableObject {
         let period = "\(old[0].date.formatted(date: .abbreviated, time: .omitted)) – \(old[old.count - 1].date.formatted(date: .abbreviated, time: .omitted))"
         onMain {
             diary.append(Diary(text: String(sum.prefix(900)), period: period, outside: outside, service: owner.rawValue,
-                               isPrivate: kept.contains { $0.staysPrivate }))
+                               isPrivate: kept.contains { $0.staysPrivate }, from: old.map(\.date).min(), to: old.map(\.date).max()))
             if diary.count > Self.maxDiary { diary.removeFirst(diary.count - Self.maxDiary) }
             save()
         }
         turns.removeFirst(old.count)
-        Files.write("history.json", turns)
+        saveHistory()
     }
     func clearAll() { onMain { facts = []; diary = []; save(); MainActor.assumeIsolated { UndoStack.shared.forgetMemories() } } }
-    func clearHistory() { turns = []; Files.write("history.json", turns) }
+    func clearHistory() { turns = []; saveHistory() }
 }

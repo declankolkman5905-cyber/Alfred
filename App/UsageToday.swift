@@ -56,6 +56,12 @@ final class UsageToday: @unchecked Sendable {
         self.local = local
     }
 
+    func erase() {
+        lock.lock(); defer { lock.unlock() }
+        (state, held) = (State(), [])
+        try? FileManager.default.removeItem(at: file)
+    }
+
     // MARK: the day
 
     /// Gemini's day ends at midnight in California, winter and summer; the others' at midnight here.
