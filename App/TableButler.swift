@@ -100,8 +100,9 @@ enum TableButlerRules {
         width >= minimumSurfaceSide && depth >= minimumSurfaceSide
     }
 
-    static func mayStartAfterPermission(isVisible: Bool, permissionGranted: Bool) -> Bool {
-        isVisible && permissionGranted
+    static func mayStartAfterPermission(isVisible: Bool, isForeground: Bool,
+                                        permissionGranted: Bool) -> Bool {
+        isVisible && isForeground && permissionGranted
     }
 }
 
@@ -279,12 +280,14 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self, self.isVisible, self.isForeground else { return }
-                    guard TableButlerRules.mayStartAfterPermission(isVisible: self.isVisible,
-                                                                  permissionGranted: granted) else {
+                    guard let self, self.isVisible else { return }
+                    guard granted else {
                         self.status = .cameraDenied
                         return
                     }
+                    guard TableButlerRules.mayStartAfterPermission(isVisible: self.isVisible,
+                                                                  isForeground: self.isForeground,
+                                                                  permissionGranted: granted) else { return }
                     self.runTrackingSession(reset: true)
                 }
             }
@@ -315,12 +318,24 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         guard isVisible else { return }
         isForeground = true
         placementGate.setForeground(true)
-        guard TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video)) == .authorized else { return }
-        if status == .interrupted {
-            runTrackingSession(reset: false)
-        } else if status == .requestingCamera {
-            // The owner may have granted camera access while the permission alert was in front.
-            runTrackingSession(reset: true)
+
+        switch TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video)) {
+        case .authorized:
+            switch status {
+            case .interrupted:
+                runTrackingSession(reset: false)
+            case .requestingCamera, .cameraDenied, .cameraRestricted, .idle:
+                // Permission may have changed while Settings or the system prompt was in front.
+                runTrackingSession(reset: true)
+            case .lookingForTable, .placed, .unsupported, .failed:
+                break
+            }
+        case .denied:
+            status = .cameraDenied
+        case .restricted:
+            status = .cameraRestricted
+        case .notDetermined:
+            break
         }
     }
 
