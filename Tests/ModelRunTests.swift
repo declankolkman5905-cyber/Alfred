@@ -338,7 +338,7 @@ final class ModelRunTests: XCTestCase {
                 XCTAssertEqual(ConsentPolicy.decide(tool, OriginFacts(screenMentioned: true, clipboardMentioned: true, locked: true), mode: mode), .ask, tool)
             }
         }
-        for tool in ["get_weather", "set_timer", "create_reminder", "play_music", "stop_sharing"] {
+        for tool in ["get_weather", "set_timer", "set_alarm", "create_reminder", "flashlight", "stop_sharing"] {
             XCTAssertEqual(ConsentPolicy.decide(tool, OriginFacts(locked: true), mode: "smart"), .run, tool)
         }
         let env = ToolEnv(userText: "What's on?")

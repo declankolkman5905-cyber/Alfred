@@ -144,7 +144,7 @@ final class Assistant: ObservableObject {
 
     /// Whether a new prompt could be shown right now.
     private var canAsk: Bool {
-        UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil && !problemNoteOpen
+        !DeviceLock.isLocked && UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil && !problemNoteOpen
     }
 
     /// Whether `requestConsent` would show its sheet now.
@@ -412,8 +412,9 @@ final class Assistant: ObservableObject {
     }
 
     /// Hands over the picked photo once, through the same downscale as the screen path, and forgets it.
+    /// On a locked iPhone it stays where it is: anyone could be asking what is in it.
     private func takePendingPhoto() -> ImageInput? {
-        guard let photo = pendingPhoto else { return nil }
+        guard !DeviceLock.isLocked, let photo = pendingPhoto else { return nil }
         pendingPhoto = nil
         return photo.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) }
     }
@@ -629,18 +630,22 @@ final class Assistant: ObservableObject {
         actionKept = true
         ActionLogStore.shared.record(tool: a.tool, outcome: .waited, code: "needs_approval")
         guard UIApplication.shared.applicationState != .active else { return }
-        let name = settings.name
+        let note = waitingNote(a)
         Task {
-            // Never put recipients, message bodies, call details, or destinations in notification payloads.
             await Notify.schedule(
-                title: "\(name): action waiting",
-                body: a.preapproved ? Self.opensLater : "Open Alfred to review a prepared action. Nothing has been sent or run.",
+                title: note.title,
+                body: note.body,
                 at: Date().addingTimeInterval(1),
                 info: ["action": "review_pending"],
                 id: Self.waitingNotificationID
             )
             if pendingAction == nil { Self.clearWaitingNotification() }   // opened or dropped before this was scheduled
         }
+    }
+
+    /// Never names recipients, message bodies, call details or destinations: it stands on the Lock Screen.
+    func waitingNote(_ a: PendingAction) -> (title: String, body: String) {
+        ("\(settings.name): action waiting", a.preapproved ? Self.opensLater : "Open Alfred to review a prepared action. Nothing has been sent or run.")
     }
 
     private static let waitingNotificationID = "action-waiting"
@@ -667,7 +672,7 @@ final class Assistant: ObservableObject {
     /// A preapproved (owner-direct, reversible) action needs no sheet. Every other one needs an in-app
     /// approval, and outside or unmarked origins also device-owner authentication.
     private func open(_ a: PendingAction) {
-        guard UIApplication.shared.applicationState == .active, !pilotActive, consentContinuation == nil,
+        guard !DeviceLock.isLocked, UIApplication.shared.applicationState == .active, !pilotActive, consentContinuation == nil,
               consentPrompt == nil, a.preapproved || !pilotOpen else { hold(a); return }
         phase = .preparing
         if a.preapproved { openAndLog(a); return }
@@ -951,6 +956,8 @@ final class Assistant: ObservableObject {
     }
 
     func runBriefing() {
+        // Not marked as given, so the owner still gets it.
+        guard !DeviceLock.isLocked else { tell(DeviceLock.line); return }
         UserDefaults.standard.set(todayKey, forKey: "lastBriefing")
         let topics = settings.newsTopics.isEmpty ? "the top stories" : settings.newsTopics
         addLog("you", "Morning briefing")

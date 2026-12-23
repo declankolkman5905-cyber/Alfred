@@ -660,7 +660,7 @@ enum Agent {
         let df = DateFormatter(); df.dateStyle = .full; df.timeStyle = .short
         let iso = DateFormatter(); iso.dateFormat = "yyyy-MM-dd'T'HH:mm"
         let others = s.wakeList.filter { $0 != s.name.lowercased() }
-        let helpers = includePrivateContext
+        let helpers = session.locked ? "(not told: the iPhone is locked)" : includePrivateContext
             ? s.helpers.map { "- \"\($0.name)\": \($0.about)" }.joined(separator: "\n")
             : s.helpers.map { "- \"\($0.name)\"" }.joined(separator: "\n")
         let memory = includePrivateContext ? MemoryStore.shared.forPrompt(request) : ""

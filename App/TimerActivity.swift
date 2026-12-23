@@ -1,4 +1,9 @@
 import Foundation
+
+enum TimerWords {
+    /// Instead of the owner's label wherever a locked iPhone can show or say it.
+    static let lockScreen = "Timer"
+}
 #if !targetEnvironment(macCatalyst)
 import ActivityKit
 
