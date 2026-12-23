@@ -1,128 +1,247 @@
 import Foundation
 import Combine
 
-/// Urgent lines bypass Focus Shield. Ordinary assistant chatter is queued for the owner's return.
+/// User-initiated replies and urgent alerts pass through; only proactive chatter is queued.
 enum FocusShieldPriority: Equatable {
     case normal
     case urgent
     case interactive
 }
 
-enum FocusShieldCommand: Equatable {
-    case engage(minutes: Int?)
-    case standDown
+enum FocusShieldItemKind: Equatable {
+    case chatter
+    case note
+}
 
-    /// Receives Assistant.nameless(_:) output, so wake words, punctuation and "master" are already removed.
-    static func parse(_ words: String) -> FocusShieldCommand? {
-        let text = words.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if ["stand down", "stand down focus shield", "disable focus shield"].contains(text) {
-            return .standDown
-        }
+struct FocusShieldItem: Identifiable, Equatable {
+    let id: UUID
+    let createdAt: Date
+    let kind: FocusShieldItemKind
+    let text: String
 
-        let pattern = #"^lock down (?:the )?lab(?: for ([0-9]{1,3}) (minutes?|mins?|hours?|hrs?))?$"#
-        guard let expression = try? NSRegularExpression(pattern: pattern),
-              let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else {
-            return nil
-        }
-
-        guard match.range(at: 1).location != NSNotFound,
-              let amountRange = Range(match.range(at: 1), in: text),
-              let unitRange = Range(match.range(at: 2), in: text),
-              let amount = Int(text[amountRange]) else {
-            return .engage(minutes: nil)
-        }
-
-        let unit = String(text[unitRange])
-        let minutes = unit.hasPrefix("hour") || unit.hasPrefix("hr") ? amount * 60 : amount
-        guard (1...240).contains(minutes) else { return nil }
-        return .engage(minutes: minutes)
+    init(id: UUID = UUID(), createdAt: Date, kind: FocusShieldItemKind, text: String) {
+        self.id = id
+        self.createdAt = createdAt
+        self.kind = kind
+        self.text = text
     }
 }
 
-/// Pure state and digest rules. The clock is injected by callers so expiry can be tested deterministically.
+enum FocusShieldEnqueueResult: Equatable {
+    case queued
+    case inactive
+    case full
+    case dropped
+}
+
+enum FocusShieldStartResult: Equatable {
+    case started
+    case alreadyActive(remainingMinutes: Int)
+}
+
+enum FocusShieldCommand: Equatable {
+    case engage(minutes: Int?)
+    case status
+    case note(String)
+    case standDown
+    case badDuration
+
+    /// Accept a leading wake word without stripping punctuation or case from a note's payload.
+    static func parse(_ raw: String) -> FocusShieldCommand? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wakePattern = #"^(?:(?:hey|okay|ok)\\s+)?(?:alfred|jarvis|ultron)\\b[,\\s]*(.*)$"#
+        if let regex = try? NSRegularExpression(pattern: wakePattern, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let payload = Range(match.range(at: 1), in: text) {
+            text = String(text[payload]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let notePattern = #"^note this for later:\\s*(.+)$"#
+        if let regex = try? NSRegularExpression(pattern: notePattern, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let payload = Range(match.range(at: 1), in: text) {
+            let note = String(text[payload]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return note.isEmpty ? nil : .note(note)
+        }
+
+        let command = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        if ["stand down", "drop the shield", "drop shield", "end focus shield", "disable focus shield"].contains(command) {
+            return .standDown
+        }
+        if ["shield status", "how long left"].contains(command) { return .status }
+
+        let prefixes = [
+            "focus shield",
+            "lock down the lab",
+            "lock down lab",
+            "protocol zero",
+            "do not disturb me"
+        ]
+        for prefix in prefixes {
+            if command == prefix { return .engage(minutes: nil) }
+            guard command.hasPrefix(prefix) else { continue }
+
+            let suffix = command.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+            guard suffix.hasPrefix("for ") else { continue }
+            let durationText = String(suffix.dropFirst(4))
+            let durationPattern = #"^([0-9]+)\\s+(minutes?|mins?|hours?|hrs?)$"#
+            guard let regex = try? NSRegularExpression(pattern: durationPattern),
+                  let match = regex.firstMatch(in: durationText, range: NSRange(durationText.startIndex..., in: durationText)),
+                  let amountRange = Range(match.range(at: 1), in: durationText),
+                  let unitRange = Range(match.range(at: 2), in: durationText),
+                  let amount = Int(durationText[amountRange]) else {
+                return .badDuration
+            }
+
+            let unit = String(durationText[unitRange])
+            let minutes = unit.hasPrefix("hour") || unit.hasPrefix("hr") ? amount * 60 : amount
+            return (1...240).contains(minutes) ? .engage(minutes: minutes) : .badDuration
+        }
+
+        if prefixes.contains(where: { command.hasPrefix($0 + " for ") }) { return .badDuration }
+        return nil
+    }
+}
+
+/// Deterministic state machine: time is supplied by callers so expiry is easy to test.
 struct FocusShieldState: Equatable {
-    static let maximumQueuedLines = 24
-    static let maximumLineLength = 240
+    static let maximumQueuedItems = 50
+    static let maximumItemLength = 500
+    static let defaultDurationMinutes = 25
 
     private(set) var startedAt: Date?
     private(set) var deadline: Date?
-    private(set) var queuedLines: [String] = []
-    private(set) var omittedLines = 0
+    private(set) var queuedItems: [FocusShieldItem] = []
+    private(set) var droppedChatter = 0
+    private(set) var pendingUnlockDigest = false
 
     func isActive(now: Date) -> Bool {
         guard startedAt != nil else { return false }
         return deadline.map { now < $0 } ?? true
     }
 
-    mutating func activate(now: Date, durationMinutes: Int?) {
-        if !isActive(now: now) {
-            queuedLines = []
-            omittedLines = 0
-            startedAt = now
-        }
-        if let durationMinutes, durationMinutes > 0 {
-            deadline = now.addingTimeInterval(TimeInterval(durationMinutes * 60))
-        } else {
-            deadline = nil
-        }
+    func remainingMinutes(now: Date) -> Int? {
+        guard isActive(now: now), let deadline else { return nil }
+        return max(0, Int(ceil(deadline.timeIntervalSince(now) / 60)))
     }
 
-    /// Returns true only when a normal-priority line was actually held.
-    mutating func enqueue(_ line: String, priority: FocusShieldPriority, now: Date) -> Bool {
-        guard priority == .normal, isActive(now: now) else { return false }
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-
-        if queuedLines.count == Self.maximumQueuedLines {
-            queuedLines.removeFirst()
-            omittedLines += 1
+    mutating func activate(now: Date, durationMinutes: Int = defaultDurationMinutes) -> FocusShieldStartResult {
+        guard (1...240).contains(durationMinutes) else {
+            return .alreadyActive(remainingMinutes: 0)
         }
-        queuedLines.append(String(trimmed.prefix(Self.maximumLineLength)))
-        return true
+        if isActive(now: now) {
+            return .alreadyActive(remainingMinutes: remainingMinutes(now: now) ?? 0)
+        }
+        startedAt = now
+        deadline = now.addingTimeInterval(TimeInterval(durationMinutes * 60))
+        return .started
     }
 
-    /// Manual stand-down returns the local digest and clears the shield.
-    mutating func standDown(now: Date) -> String? {
+    mutating func enqueueChatter(_ text: String, now: Date) -> FocusShieldEnqueueResult {
+        guard isActive(now: now) else { return .inactive }
+        return enqueue(FocusShieldItem(createdAt: now, kind: .chatter, text: text))
+    }
+
+    mutating func enqueueNote(_ text: String, now: Date) -> FocusShieldEnqueueResult {
+        guard isActive(now: now) else { return .inactive }
+        return enqueue(FocusShieldItem(createdAt: now, kind: .note, text: text))
+    }
+
+    private mutating func enqueue(_ item: FocusShieldItem) -> FocusShieldEnqueueResult {
+        let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .full }
+
+        if queuedItems.count >= Self.maximumQueuedItems {
+            if let oldestChatter = queuedItems.firstIndex(where: { $0.kind == .chatter }) {
+                queuedItems.remove(at: oldestChatter)
+                droppedChatter += 1
+            } else if item.kind == .chatter {
+                droppedChatter += 1
+                return .dropped
+            } else {
+                return .full
+            }
+        }
+
+        queuedItems.append(FocusShieldItem(
+            id: item.id,
+            createdAt: item.createdAt,
+            kind: item.kind,
+            text: String(trimmed.prefix(Self.maximumItemLength))
+        ))
+        return .queued
+    }
+
+    /// Always disarms the shield. While locked, the queue remains in memory and only counts are returned.
+    mutating func standDown(now: Date, isLocked: Bool) -> String? {
         guard startedAt != nil else { return nil }
-        let digest = FocusShieldDigest.make(lines: queuedLines, omitted: omittedLines)
-        clear()
+        startedAt = nil
+        deadline = nil
+
+        if isLocked && (!queuedItems.isEmpty || droppedChatter > 0) {
+            pendingUnlockDigest = true
+            return FocusShieldDigest.redacted(itemCount: queuedItems.count, dropped: droppedChatter)
+        }
+
+        let digest = FocusShieldDigest.detailed(items: queuedItems, droppedChatter: droppedChatter)
+        clearQueue()
         return digest
     }
 
-    /// Automatic expiry uses exactly the same digest as manual stand-down.
-    mutating func expire(now: Date) -> String? {
+    mutating func expire(now: Date, isLocked: Bool) -> String? {
         guard let deadline, now >= deadline else { return nil }
-        return standDown(now: now)
+        return standDown(now: now, isLocked: isLocked)
     }
 
-    private mutating func clear() {
-        startedAt = nil
-        deadline = nil
-        queuedLines = []
-        omittedLines = 0
+    /// Returns the full digest only after the device is unlocked.
+    mutating func releasePendingDigest(isLocked: Bool) -> String? {
+        guard !isLocked, pendingUnlockDigest else { return nil }
+        let digest = FocusShieldDigest.detailed(items: queuedItems, droppedChatter: droppedChatter)
+        clearQueue()
+        return digest
+    }
+
+    private mutating func clearQueue() {
+        queuedItems = []
+        droppedChatter = 0
+        pendingUnlockDigest = false
     }
 }
 
 enum FocusShieldDigest {
-    static func make(lines: [String], omitted: Int) -> String {
-        let total = lines.count + omitted
-        guard total > 0 else {
-            return "Focus Shield is down, master. Nothing was held."
+    static func detailed(items: [FocusShieldItem], droppedChatter: Int) -> String {
+        guard !items.isEmpty || droppedChatter > 0 else {
+            return "Shield down, master. Quiet watch — nothing piled up."
         }
 
-        let first = lines.prefix(3).enumerated().map { index, line in
-            let clean = line.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
-            return "\(index + 1): \(clean)"
+        let notes = items.filter { $0.kind == .note }.count
+        let updates = items.filter { $0.kind == .chatter }.count
+        var counts: [String] = []
+        if notes > 0 { counts.append("\\(notes) \\(notes == 1 ? "note" : "notes")") }
+        if updates > 0 { counts.append("\\(updates) \\(updates == 1 ? "update" : "updates")") }
+        let summary = counts.joined(separator: " and ")
+
+        let preview = items.prefix(3).map { item in
+            let label = item.kind == .note ? "Note" : "Update"
+            let clean = item.text.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+            return "\\(label): \\(clean)"
         }.joined(separator: "; ")
-        let remaining = max(0, total - min(lines.count, 3))
-        let more = remaining > 0 ? " And \(remaining) more, master." : ""
-        let noun = total == 1 ? "update" : "updates"
-        return "Focus Shield is down, master. I held \(total) non-urgent \(noun). \(first).\(more)"
+
+        var extra: [String] = []
+        let remaining = max(0, items.count - 3)
+        if remaining > 0 { extra.append("\\(remaining) more held") }
+        if droppedChatter > 0 { extra.append("\\(droppedChatter) older updates dropped to protect your notes") }
+        let suffix = extra.isEmpty ? "" : " " + extra.joined(separator: "; ") + "."
+        return "Shield down, master. While you were away: \\(summary). \\(preview).\\(suffix)"
+    }
+
+    static func redacted(itemCount: Int, dropped: Int) -> String {
+        let total = itemCount + dropped
+        return "Shield down, master. \\(total) private items held. Unlock and I shall read them."
     }
 }
 
-/// Main-actor owner of the state and its optional in-app expiry timer.
-/// iOS may suspend timers in the background; appBecameActive() checks the injected deadline on return.
+/// Owns the pure state and an expiry timer. A foreground check covers iOS suspending background timers.
 @MainActor
 final class FocusShieldController: ObservableObject {
     @Published private(set) var state = FocusShieldState()
@@ -131,31 +250,49 @@ final class FocusShieldController: ObservableObject {
 
     var isActive: Bool { state.isActive(now: Date()) }
 
-    func activate(minutes: Int?, now: Date = Date()) {
-        expireIfNeeded(now: now)
-        state.activate(now: now, durationMinutes: minutes)
-        expiryTask?.cancel()
-        expiryTask = nil
+    func statusLine(now: Date = Date()) -> String {
+        guard let minutes = state.remainingMinutes(now: now) else {
+            return "The shield is already down, master."
+        }
+        return "Shield is up, master — \\(minutes) \\(minutes == 1 ? "minute" : "minutes") remaining."
+    }
 
-        guard let minutes, minutes > 0 else { return }
-        let nanoseconds = UInt64(minutes) * 60_000_000_000
+    func activate(minutes: Int?, now: Date = Date()) -> FocusShieldStartResult {
+        expireIfNeeded(now: now)
+        let duration = minutes ?? FocusShieldState.defaultDurationMinutes
+        let result = state.activate(now: now, durationMinutes: duration)
+        guard result == .started else { return result }
+
+        expiryTask?.cancel()
+        let nanoseconds = UInt64(duration) * 60_000_000_000
         expiryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: nanoseconds)
             guard !Task.isCancelled, let self else { return }
             self.expireIfNeeded(now: Date())
         }
+        return result
     }
 
     @discardableResult
     func hold(_ line: String, priority: FocusShieldPriority = .normal, now: Date = Date()) -> Bool {
         expireIfNeeded(now: now)
-        return state.enqueue(line, priority: priority, now: now)
+        guard priority == .normal else { return false }
+        return state.enqueueChatter(line, now: now) == .queued
+    }
+
+    func queueNote(_ text: String, now: Date = Date()) -> FocusShieldEnqueueResult {
+        expireIfNeeded(now: now)
+        return state.enqueueNote(text, now: now)
     }
 
     func standDown(now: Date = Date()) -> String? {
         expiryTask?.cancel()
         expiryTask = nil
-        return state.standDown(now: now)
+        return state.standDown(now: now, isLocked: DeviceLock.isLocked)
+    }
+
+    func releasePendingDigest() -> String? {
+        state.releasePendingDigest(isLocked: DeviceLock.isLocked)
     }
 
     func appBecameActive(now: Date = Date()) {
@@ -163,7 +300,7 @@ final class FocusShieldController: ObservableObject {
     }
 
     private func expireIfNeeded(now: Date) {
-        guard let digest = state.expire(now: now) else { return }
+        guard let digest = state.expire(now: now, isLocked: DeviceLock.isLocked) else { return }
         expiryTask?.cancel()
         expiryTask = nil
         onAutomaticStandDown?(digest)
