@@ -827,7 +827,7 @@ enum Tools {
                 return consentDenied(env, "read the clipboard")
             }
             let t = await MainActor.run { UIPasteboard.general.string ?? "" }
-            return t.isEmpty ? "The clipboard is empty or isn't text." : untrusted(env, "clipboard", String(t.prefix(4000)))
+            return t.isEmpty ? "The clipboard is empty or isn't text." : untrusted(env, "clipboard", ContextBudget.cut(t, characters: 4000))
         case "flashlight":
             guard let on = ActionGate.switchState(a["on"]) else { return env.fail("bad_input", "Say whether the flashlight should be on or off.") }
             guard await askAction(env, on ? "Turn on the flashlight?" : "Turn off the flashlight?", "Alfred will \(on ? "turn on" : "turn off") the iPhone flashlight.", approve: "Continue", action: on ? "turn on flashlight" : "turn off flashlight") else {

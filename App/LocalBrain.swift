@@ -64,11 +64,19 @@ enum LocalBrain {
     static func conversation(_ request: String, stop: ModelChoice.Stop, earlier: [Turn]) -> Conversation {
         let c = Conversation(system: system(callMe: Settings.shared.callMe), tools: [], stop: stop)
         c.noTools = true
-        for t in earlier.filter(isHarmless).suffix(3) {
-            c.msgs.append(LLM.hist("user", String(t.u.prefix(300)), for: stop.service))
-            c.msgs.append(LLM.hist("assistant", String(t.a.prefix(300)), for: stop.service))
+        c.budget = ContextBudget.budget(service: stop.service, models: stop.models, local: true, small: Settings.shared.smallBudget)
+        let room = c.budget - ContextBudget.tokens(c.system)
+        let question = ContextBudget.cut(request, tokens: max(room, c.budget / 2))
+        let short = earlier.filter(isHarmless).suffix(3).map { t -> Turn in
+            var t = t
+            (t.u, t.a) = (String(t.u.prefix(300)), String(t.a.prefix(300)))
+            return t
         }
-        c.msgs.append(LLM.hist("user", request, for: stop.service))
+        for t in ContextBudget.newest(short, room: room - ContextBudget.tokens(question)) {
+            c.msgs.append(LLM.hist("user", t.u, for: stop.service))
+            c.msgs.append(LLM.hist("assistant", t.a, for: stop.service))
+        }
+        c.msgs.append(LLM.hist("user", question, for: stop.service))
         return c
     }
 

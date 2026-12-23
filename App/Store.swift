@@ -113,9 +113,12 @@ final class Settings: ObservableObject {
     /// Whether a small AI on the owner's own computer (at `baseURL`) answers everyday talk, and its model.
     @Published var localForEveryday: Bool { didSet { Self.d.set(localForEveryday, forKey: "localForEveryday") } }
     @Published var localModel: String { didSet { Self.d.set(localModel, forKey: "localModel") } }
-    /// Only services that cost nothing may be called. On until the owner switches it off.
+    /// How many tokens the owner's own server or small local AI is sent (ContextBudget).
+    @Published var smallBudget: Int { didSet { Self.d.set(smallBudget, forKey: "smallBudget") } }
+    /// Whether a second free AI may step in when Gemini's free limit is used up, and its model.
     @Published var secondAI: Bool { didSet { Self.d.set(secondAI, forKey: "secondAI") } }
     @Published var secondModel: String { didSet { Self.d.set(secondModel, forKey: "secondModel") } }
+    /// Only services that cost nothing may be called. On until the owner switches it off.
     @Published var freeOnly: Bool { didSet { Self.d.set(freeOnly, forKey: "freeOnly") } }
     /// The same switch for the spend meter, which runs off the main thread.
     static var freeOnlyNow: Bool { d.object(forKey: "freeOnly") as? Bool ?? true }
@@ -170,6 +173,7 @@ final class Settings: ObservableObject {
         localModel = d.string(forKey: "localModel") ?? ""
         secondAI = d.object(forKey: "secondAI") as? Bool ?? false
         secondModel = d.string(forKey: "secondModel") ?? ""
+        smallBudget = d.object(forKey: "smallBudget") as? Int ?? ContextBudget.small
         freeOnly = Self.freeOnlyNow
         baseURL = d.string(forKey: "baseURL") ?? ""
         personality = d.string(forKey: "personality") ?? "A discreet, unflappable British butler of the old school: courteous and composed, warm beneath the formality, with impeccable manners and a bone-dry wit. Uses British spelling and phrasing. Helpful first, witty second. Never fawning or sycophantic."
@@ -422,11 +426,11 @@ final class MemoryStore: ObservableObject {
         let top = items.map { ($0, TextTools.overlap(q, $0.1)) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(8)
         return top.isEmpty ? "Nothing relevant in memory or notes." : top.map { "- (\($0.0.0)) \($0.0.1)" }.joined(separator: "\n")
     }
-    func forPrompt(_ q: String) -> String {
-        if facts.count <= 60 { return facts.map { "- " + $0.text }.joined(separator: "\n") }
+    func factsForPrompt(_ q: String) -> [String] {
+        if facts.count <= 60 { return facts.map(\.text) }
         var keep = Set(facts.indices.sorted { TextTools.overlap(q, facts[$0].text) > TextTools.overlap(q, facts[$1].text) }.prefix(35))
         for i in (facts.count - 15)..<facts.count { keep.insert(i) }
-        return keep.sorted().map { "- " + facts[$0].text }.joined(separator: "\n")
+        return keep.sorted().map { facts[$0].text }
     }
     func notes() -> String { Files.text(notesURL) }
     func saveNote(_ text: String) -> String {
