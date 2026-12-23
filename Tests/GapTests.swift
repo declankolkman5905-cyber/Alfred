@@ -67,6 +67,20 @@ final class GapTests: XCTestCase {
         XCTAssertEqual(s.homeLon, was.1)
     }
 
+    /// iOS can take its time over a cancel, and the screen must not stand still for it.
+    @MainActor func testANotificationIsNeverCancelledOnTheMainThread() async {
+        defer { Notify.remove = Notify.realRemove }
+        var seen: [String] = []
+        Notify.remove = { id, shownToo in
+            let main = Thread.isMainThread
+            DispatchQueue.main.async { seen.append((main ? "main " : "") + id + (shownToo ? "+" : "")) }
+        }
+        Notify.cancel("gap-one")
+        Notify.cancel("gap-two", shownToo: true)
+        for _ in 0..<500 where seen.count < 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(seen, ["gap-one", "gap-two+"])
+    }
+
     @MainActor func testTheOwnerIsToldAnAgentFileCouldNotBeRead() async throws {
         let file = CustomAgents.folder.appendingPathComponent("GapTestBroken.md")
         try "---\ntool: web_search\n---\nDo it.".write(to: file, atomically: true, encoding: .utf8)

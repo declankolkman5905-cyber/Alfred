@@ -224,10 +224,10 @@ enum Notify {
         c.sound = .default
         c.userInfo = info
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
+        await add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
     }
     static func daily(hour: Int, minute: Int = 0, id: String, title: String, body: String, info: [String: String]) async {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+        cancel(id)
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
@@ -235,9 +235,29 @@ enum Notify {
         c.userInfo = info
         var comps = DateComponents(); comps.hour = hour; comps.minute = minute
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
+        await add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
     }
-    static func cancel(_ id: String) { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
+
+    /// iOS makes the caller wait for its answer to these, and it can be slow; on the main thread Alfred would stand still.
+    /// One queue, so a cancel and the notification that follows it keep their order.
+    private static let queue = DispatchQueue(label: "alfred.notify", qos: .userInitiated)
+    /// Swapped for a stand-in in tests.
+    static var remove: (_ id: String, _ shownToo: Bool) -> Void = realRemove
+    static let realRemove: (String, Bool) -> Void = { id, shownToo in
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        if shownToo { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+    }
+    /// `shownToo`: also takes it off the lock screen.
+    static func cancel(_ id: String, shownToo: Bool = false) {
+        let remove = remove
+        queue.async { remove(id, shownToo) }
+    }
+    private static func add(_ request: UNNotificationRequest) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async { UNUserNotificationCenter.current().add(request, withCompletionHandler: { _ in done.resume() }) }
+        }
+    }
 }
 
 // MARK: Screen: live frames from the "Alfred Screen" broadcast, or your latest screenshot

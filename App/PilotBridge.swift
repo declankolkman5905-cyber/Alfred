@@ -321,8 +321,7 @@ final class PilotController: ObservableObject {
 
     /// Removes a notification whether it is still scheduled or already on the Lock Screen.
     private static func clearNotification(_ id: String) {
-        Notify.cancel(id)
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        Notify.cancel(id, shownToo: true)
     }
 
     /// Waits until Jarvis is in front, after a "tap to continue" notification when it isn't.

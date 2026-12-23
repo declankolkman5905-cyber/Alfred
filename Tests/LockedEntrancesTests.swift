@@ -22,6 +22,7 @@ import XCTest
             kept.forEach { _ = KeptQuestions.shared.add($0.text) }
             UserDefaults.standard.set(day, forKey: "lastBriefing")
         }]
+        a.cancelCurrent()   // in the simulator a question of an earlier test may still be spoken
         a.voice.stop()
         (a.pendingAction, a.pendingPhoto, a.log) = (nil, nil, [])
         store.facts = [Fact(text: "The hint is Rex", date: Date())]

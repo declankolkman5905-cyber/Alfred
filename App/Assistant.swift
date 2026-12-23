@@ -800,8 +800,7 @@ final class Assistant: ObservableObject {
     private static let waitingNotificationID = "action-waiting"
 
     private static func clearWaitingNotification() {
-        Notify.cancel(waitingNotificationID)
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [waitingNotificationID])
+        Notify.cancel(waitingNotificationID, shownToo: true)
     }
 
     private static let opensLater = "Open Alfred and I'll open that for you, master."
@@ -1093,9 +1092,9 @@ final class Assistant: ObservableObject {
     private static func removeOldActionNotifications() async {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().filter { $0.content.userInfo["url"] != nil }
-        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier))
+        pending.forEach { Notify.cancel($0.identifier) }
         let delivered = await center.deliveredNotifications().filter { $0.request.content.userInfo["url"] != nil }
-        center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request.identifier))
+        delivered.forEach { Notify.cancel($0.request.identifier, shownToo: true) }
     }
 
     func addLog(_ who: String, _ text: String) {
