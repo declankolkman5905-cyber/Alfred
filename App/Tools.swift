@@ -685,7 +685,7 @@ enum Tools {
             return untrusted(env, "calendar", await CalendarService.listEvents(days: days))
         case "set_timer":
             guard let m = n(a, "minutes"), m.isFinite, m > 0, m <= 10_080 else { return env.fail("bad_input", "Need a number of minutes from 1 to 10,080 (a week).") }
-            if let h = settings.helpers.first(where: { $0.name.lowercased().contains("timer") }) {
+            if !env.session.locked, let h = settings.helpers.first(where: { $0.name.lowercased().contains("timer") }) {
                 return queue(env, shortcutLink(h.name, String(Int(m.rounded()))), "a \(Int(m.rounded()))-minute Clock timer via \"\(h.name)\"",
                              preview: "Shortcut: \(h.name)\nTimer: \(Int(m.rounded())) minutes")
             }
@@ -702,7 +702,7 @@ enum Tools {
             return "Timer set as a notification for \(endDate.formatted(date: .omitted, time: .shortened))" + (live ? ", with a countdown on the Lock Screen." : ".")
         case "set_alarm":
             guard let when = parseWhen(s(a, "time"), future: true), when.0 > Date() else { return env.fail("bad_input", "I couldn't read that time, or it's in the past.") }
-            if let h = settings.helpers.first(where: { $0.name.lowercased().contains("alarm") }) {
+            if !env.session.locked, let h = settings.helpers.first(where: { $0.name.lowercased().contains("alarm") }) {
                 return queue(env, shortcutLink(h.name, when.0.formatted(date: .omitted, time: .shortened)),
                              "a Clock alarm for \(when.0.formatted(date: .abbreviated, time: .shortened)) via \"\(h.name)\"",
                              preview: "Shortcut: \(h.name)\nTime: \(when.0.formatted(date: .long, time: .shortened))")
@@ -715,7 +715,7 @@ enum Tools {
                 return env.fail("no_access", "Notifications are off, so an alarm would not ring, master. Allow them in iPhone Settings for Alfred, then ask me again.")
             }
             await Notify.schedule(title: "⏰ \(label)", body: "It's \(when.0.formatted(date: .omitted, time: .shortened)).", at: when.0)
-            return "Set as a notification for \(when.0.formatted(date: .abbreviated, time: .shortened)). It won't ring through silent mode; add a \"Jarvis Alarm\" helper shortcut for real Clock alarms."
+            return "Set as a notification for \(when.0.formatted(date: .abbreviated, time: .shortened)). It won't ring through silent mode" + (env.session.locked ? "." : "; add a \"Jarvis Alarm\" helper shortcut for real Clock alarms.")
         case "send_message":
             let to = s(a, "to"), body = s(a, "body")
             guard let addr = ActionGate.isEmail(to) ? to : ActionGate.dialString(to) else { return env.fail("bad_input", "Need one phone number or email. Call find_contact first.") }

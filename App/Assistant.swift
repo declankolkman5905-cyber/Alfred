@@ -84,6 +84,8 @@ final class Assistant: ObservableObject {
     private var actionKept = false
     /// The arrival brief's agenda, kept until it can be asked about.
     private var agendaPending = false
+    /// The day a briefing was held back because the iPhone was locked.
+    private var briefingHeld: String?
     /// Trips to the background so far: a refusal that spans one was nobody's choice.
     private(set) var backgroundCount = 0
     /// The prompt Alfred has asked aloud: what is heard next answers it.
@@ -165,6 +167,10 @@ final class Assistant: ObservableObject {
         if agendaPending && canAsk && !pilotOpen {
             agendaPending = false
             giveAgenda()
+            return true
+        }
+        if briefingHeld == todayKey && canAsk && !pilotOpen {
+            runBriefing()
             return true
         }
         return false
@@ -412,10 +418,14 @@ final class Assistant: ObservableObject {
     }
 
     /// Hands over the picked photo once, through the same downscale as the screen path, and forgets it.
-    /// On a locked iPhone it stays where it is: anyone could be asking what is in it.
+    /// A locked iPhone drops it and says so: anyone could be asking, and it must not ride along with a later question.
     private func takePendingPhoto() -> ImageInput? {
-        guard !DeviceLock.isLocked, let photo = pendingPhoto else { return nil }
+        guard let photo = pendingPhoto else { return nil }
         pendingPhoto = nil
+        if DeviceLock.isLocked {
+            addLog("system", "Your iPhone is locked, master, so I left your photo out. Pick it again once it's unlocked.")
+            return nil
+        }
         return photo.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) }
     }
 
@@ -499,7 +509,7 @@ final class Assistant: ObservableObject {
         let t = Self.nameless(text)
         if let line = UsageToday.shared.answer(to: t) { return line }
         if Self.stopsPilot(t), let p = pilot, p.waiting || p.running {
-            pendingAction = nil; p.stop()
+            dropOnSpokenWord(); p.stop()
             return "Very good. The pilot has stopped."
         }
         // Must also work when no AI service answers.
@@ -511,9 +521,9 @@ final class Assistant: ObservableObject {
             ActionLogStore.shared.record(tool: "stop_sharing", outcome: .done, code: "ok")
             return running ? "Sharing is ending, master; iPhone shows a short notice." : "Sharing is already off, master."
         }
-        if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil; pilot?.stop() }   // as the Stop buttons do
+        if ["stop", "cancel", "never mind", "nevermind"].contains(t) { dropOnSpokenWord(); pilot?.stop() }   // as the Stop buttons do
         if pendingAction != nil, Self.spokenAnswer(text) == false || ["stop that", "stop it", "cancel that", "cancel it", "don't do that", "forget it"].contains(t) {
-            pendingAction = nil
+            dropOnSpokenWord()
             return "Very good."
         }
         if ["stop", "cancel", "never mind", "nevermind", "that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
@@ -530,6 +540,11 @@ final class Assistant: ObservableObject {
             return "Listening for my name again."
         }
         return nil
+    }
+
+    /// Said to a locked iPhone it may be anyone, so what the owner had waiting stays.
+    private func dropOnSpokenWord() {
+        if !DeviceLock.isLocked { pendingAction = nil }
     }
 
     private func process(_ text: String, image: ImageInput?, appPrompt: Bool = false) async -> AgentOutcome {
@@ -600,6 +615,11 @@ final class Assistant: ObservableObject {
     /// be shown now (app not on screen, pilot open, another prompt up) waits. An older waiting one is dropped,
     /// or it would open right after this one.
     func perform(_ a: PendingAction) {
+        // A locked request's action is never preapproved; it must not push out the one already waiting.
+        if DeviceLock.isLocked && !a.preapproved && pendingAction != nil {
+            addLog("system", "Your iPhone is locked, so the action already waiting was kept and the new one dropped.")
+            return
+        }
         dropWaiting()
         open(a)
     }
@@ -957,7 +977,8 @@ final class Assistant: ObservableObject {
 
     func runBriefing() {
         // Not marked as given, so the owner still gets it.
-        guard !DeviceLock.isLocked else { tell(DeviceLock.line); return }
+        guard !DeviceLock.isLocked else { briefingHeld = todayKey; tell(DeviceLock.line); return }
+        briefingHeld = nil
         UserDefaults.standard.set(todayKey, forKey: "lastBriefing")
         let topics = settings.newsTopics.isEmpty ? "the top stories" : settings.newsTopics
         addLog("you", "Morning briefing")

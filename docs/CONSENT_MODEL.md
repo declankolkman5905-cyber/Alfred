@@ -58,15 +58,16 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - A phone call, Siri or an alarm stops him asking aloud. The sheet stays for a tap.
 - If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".
-- Pressing Stop, or saying it, drops an action he had waiting.
+- Pressing Stop, or saying it to an unlocked iPhone, drops an action he had waiting.
 - On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. The section below says what he then does.
 
 ## Whose iPhone it is
 A voice is not an identity: Alfred does not know who is speaking. What counts is whether the iPhone is unlocked, and for the riskiest things Face ID.
 
 Locked:
-- He gets no memories, no names of your helper Shortcuts and nothing of what was said before. He does not read out the agenda, look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen, or use a photo you picked. He says to unlock it first.
-- Still working: questions, news, sums, timers, alarms, new reminders, the flashlight, stopping the screen share, and the weather where the iPhone is or in a place you name, never in your saved home city. He can also change his own manner and stop or start listening for his name.
+- He gets no memories, no names of your helper Shortcuts and nothing of what was said before. He does not read out the agenda, look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen, or use a photo you picked (it is dropped, and he says so). He says to unlock it first.
+- Still working: questions, news, sums, stopping the screen share, and the weather where the iPhone is or in a place you name, never in your saved home city. He can also change his own manner and stop or start listening for his name.
+- Timers, alarms, new reminders and the flashlight work too while approval is "Only when it matters"; with "Every time" he refuses them until you unlock. A timer or alarm set then is Alfred's own notification, even if you have a helper Shortcut for it.
 - Everything else waits or is refused: saving or deleting memories and notes, calendar events, research, copying. A message, call, app, music or route waits until you open Alfred, and then a sheet asks you, with either setting.
 - The countdown on the Lock Screen says "Timer", not the name you gave it. When a timer or alarm rings, the notification does carry its name; iOS hides that while locked unless you set Show Previews to Always.
 - What a locked iPhone was asked counts afterwards as other people's words.

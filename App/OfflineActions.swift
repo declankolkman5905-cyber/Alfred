@@ -31,6 +31,7 @@ import SwiftUI
         offered = nil
         guard fresh(o.at) else { return nil }
         if Assistant.spokenAnswer(text) == true || Self.agreed.contains(plain) {
+            if DeviceLock.isLocked { return DeviceLock.line }
             return KeptQuestions.shared.add(o.question) ? "Kept, master. You'll find it under Memory."
                 : "I already keep ten questions, master. Delete one under Memory first."
         }

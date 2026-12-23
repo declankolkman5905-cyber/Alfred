@@ -9,6 +9,7 @@ import XCTest
 
     override func setUp() async throws {
         let facts = store.facts, mode = s.approvalMode, share = s.shareContextWithAI, screen = s.screenMode, helpers = s.helpers
+        let kept = KeptQuestions.shared.items
         let offline = OfflineBrain.shared.offline, log = a.log, day = UserDefaults.standard.string(forKey: "lastBriefing")
         putBack = [{ [a, store, s] in
             a.voice.stop()
@@ -17,6 +18,8 @@ import XCTest
             store.clearHistory()
             (s.approvalMode, s.shareContextWithAI, s.screenMode, s.helpers) = (mode, share, screen, helpers)
             OfflineBrain.shared.offline = offline
+            KeptQuestions.shared.remove(Set(KeptQuestions.shared.items.map(\.id)))
+            kept.forEach { _ = KeptQuestions.shared.add($0.text) }
             UserDefaults.standard.set(day, forKey: "lastBriefing")
         }]
         a.voice.stop()
@@ -26,6 +29,7 @@ import XCTest
         store.addTurn("Who is my dentist?", "Doctor Rex", outside: false, service: s.provider, isPrivate: true, memories: true)
         (s.approvalMode, s.shareContextWithAI, s.screenMode) = ("smart", true, "auto")
         OfflineBrain.shared.offline = { true }
+        KeptQuestions.shared.remove(Set(KeptQuestions.shared.items.map(\.id)))
         for timer in OfflineTimers.running() { await OfflineTimers.cancel(timer) }
     }
 
@@ -56,7 +60,8 @@ import XCTest
         for (tool, args) in [("save_note", ["text": "Rex"]), ("search_memory", ["query": "hint"]), ("find_contact", ["name": "Rex"]),
                              ("list_events", [:]), ("list_reminders", [:]), ("create_event", ["title": "Rex", "start": "2030-01-01T10:00"]),
                              ("complete_reminder", ["find": "Rex"]), ("delete_event", ["find": "Rex"]), ("deep_research", ["question": "Rex"]),
-                             ("copy_to_clipboard", ["text": "Rex"]), ("read_clipboard", [:]), ("list_agents", [:])] as [(String, [String: Any])] {
+                             ("copy_to_clipboard", ["text": "Rex"]), ("read_clipboard", [:]), ("list_agents", [:]),
+                             ("run_agent", ["name": "Rex", "task": "Rex"])] as [(String, [String: Any])] {
             let env = ToolEnv(userText: "Rex")
             env.session.locked = true
             let said = await Tools.run(tool, args, env: env)
@@ -83,16 +88,17 @@ import XCTest
 
     // MARK: his name, and the photo button
 
-    func testHisNameOnALockedIPhoneTellsNothingAndLeavesThePhoto() async {
+    func testHisNameOnALockedIPhoneTellsNothingAndDropsThePhoto() async {
         a.pendingPhoto = UIImage()
         await locked {
             a.voice.onCommand?("what do you remember about me")
-            for _ in 0..<100 where a.log.count < 2 { try? await Task.sleep(nanoseconds: 20_000_000) }
+            for _ in 0..<100 where a.log.count < 3 { try? await Task.sleep(nanoseconds: 20_000_000) }
         }
-        XCTAssertEqual(a.log.count, 2)
+        XCTAssertEqual(a.log.count, 3)
         XCTAssertTrue(a.log.last?.text.contains(DeviceLock.line) == true, a.log.last?.text ?? "")
         XCTAssertFalse(a.log.contains { $0.text.contains("Rex") })
-        XCTAssertNotNil(a.pendingPhoto, "not handed to whoever is speaking")
+        XCTAssertNil(a.pendingPhoto, "not kept for a later, unrelated question")
+        XCTAssertTrue(a.log.contains { $0.text.contains("left your photo out") })
     }
 
     // MARK: Siri, Shortcuts and the Action button
@@ -147,6 +153,47 @@ import XCTest
             let note = a.waitingNote(action(preapproved))
             for secret in ["Rex", "5550100"] { XCTAssertFalse((note.title + note.body).contains(secret)) }
         }
+    }
+
+    func testTheHeldBriefingComesUpAfterUnlock() {
+        UserDefaults.standard.removeObject(forKey: "lastBriefing")
+        DeviceLock.$assumed.withValue(true) { a.runBriefing() }
+        DeviceLock.$assumed.withValue(false) { _ = a.runWaiting() }
+        XCTAssertNotNil(UserDefaults.standard.string(forKey: "lastBriefing"))
+        a.cancelCurrent()
+    }
+
+    // MARK: what a stranger's words must not do
+
+    func testALockedTimerOrAlarmLeavesTheHelperShortcutAlone() async {
+        s.helpers = [Helper(name: "Rex timer", about: "clock"), Helper(name: "Rex alarm", about: "clock")]
+        for (tool, args) in [("set_timer", ["minutes": 5]), ("set_alarm", ["time": "2030-01-01T10:00"])] as [(String, [String: Any])] {
+            let env = ToolEnv(userText: "set it")
+            env.session.locked = true
+            let said = await Tools.run(tool, args, env: env)
+            XCTAssertTrue(env.actions.isEmpty, "\(tool) would open at the next unlock")
+            XCTAssertFalse(said.contains("Rex"), said)
+        }
+    }
+
+    func testYesWhileLockedKeepsNothing() async {
+        let said = await locked {
+            _ = await a.answer("who painted the night watch", speak: false)
+            return await a.answer("yes", speak: false)
+        }
+        XCTAssertTrue(said.contains(DeviceLock.line), said)
+        XCTAssertTrue(KeptQuestions.shared.items.isEmpty)
+    }
+
+    func testALockedRequestKeepsTheOwnersWaitingAction() async {
+        let mine = action(true)
+        await locked {
+            a.perform(mine)
+            for words in ["cancel", "stop", "forget it", "never mind"] { _ = await a.answer(words, speak: false) }
+            XCTAssertEqual(a.pendingAction?.url, mine.url)
+            a.perform(PendingAction(url: URL(string: "tel:5550199")!, label: "a stranger's call", preview: "x", origin: .ownerOnly, tool: "call", preapproved: false))
+        }
+        XCTAssertEqual(a.pendingAction?.url, mine.url)
     }
 
     // MARK: links and the widget
