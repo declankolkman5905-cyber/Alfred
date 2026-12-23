@@ -1,0 +1,49 @@
+name: CI
+
+# Manual-only: commits and pull requests never start hosted CI jobs.
+# A dispatch skips the job unless the operator explicitly opts into hosted-runner minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      allow_hosted_runner:
+        description: "Start a GitHub-hosted runner. May consume included or billable Actions minutes."
+        required: true
+        type: boolean
+        default: false
+
+# Avoid duplicate push + pull_request runs for the same feature branch.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: ${{ inputs.allow_hosted_runner }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install project and development dependencies
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Test
+        run: pytest -q
+
+      - name: Audit dependencies
+        run: |
+          pip install pip-audit
+          pip-audit

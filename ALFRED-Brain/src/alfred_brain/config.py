@@ -1,0 +1,136 @@
+"""Environment-backed service settings."""
+from functools import lru_cache
+import ipaddress
+import json
+from typing import Any, Literal
+from urllib.parse import urlparse
+
+from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "ALFRED Brain"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-helium"
+    anthropic_api_key: SecretStr | None = None
+    anthropic_model: str = "claude-sonnet-5-6"
+    default_provider: Literal["auto", "local", "gemini", "claude"] = "auto"
+    gemini_enabled: bool = False
+    anthropic_enabled: bool = False
+    local_provider_backend: Literal["ollama", "llama_cpp"] = "ollama"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3:0.6b"
+    ollama_timeout_seconds: float = Field(default=120.0, ge=1.0, le=600.0)
+    llama_cpp_model_path: str = "./models/Qwen3-0.6B-Q4_K_M.gguf"
+    llama_cpp_n_ctx: int = Field(default=4096, ge=512, le=32768)
+    llama_cpp_n_threads: int = Field(default=4, ge=1, le=64)
+    claude_collaboration_enabled: bool = False
+    api_keys_json: SecretStr = Field(
+        default="{}",
+        validation_alias=AliasChoices("ALFRED_API_KEYS_JSON", "api_keys_json"),
+    )
+    database_path: str = "./data/alfred.db"
+    max_context_messages: int = Field(default=12, ge=0, le=100)
+    max_context_memories: int = Field(default=12, ge=0, le=50)
+    max_output_tokens: int = Field(default=1200, ge=1, le=8192)
+    agent_max_tool_calls: int = Field(default=2, ge=0, le=3)
+    gemini_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
+    anthropic_monthly_request_limit: int = Field(default=0, ge=0, le=10000)
+
+    @field_validator("gemini_api_key", "anthropic_api_key", mode="before")
+    @classmethod
+    def empty_provider_key_is_unset(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @property
+    def client_api_keys(self) -> dict[str, str]:
+        """Return the configured client-name -> secret map."""
+        try:
+            data: Any = json.loads(self.api_keys_json.get_secret_value())
+        except json.JSONDecodeError as exc:
+            raise ValueError("ALFRED_API_KEYS_JSON must contain a JSON object.") from exc
+
+        if not isinstance(data, dict):
+            raise ValueError("ALFRED_API_KEYS_JSON must contain a JSON object.")
+
+        parsed: dict[str, str] = {}
+        for client, secret in data.items():
+            if not isinstance(client, str) or not isinstance(secret, str):
+                raise ValueError("Each API key entry must map a client name to a string secret.")
+            if client not in {"alfred", "jarvis", "ultron"}:
+                raise ValueError("Client names must be one of: alfred, jarvis, ultron.")
+            if (
+                not client
+                or len(secret) < 32
+                or not secret.isascii()
+                or not secret.isprintable()
+                or any(character.isspace() for character in secret)
+            ):
+                raise ValueError(
+                    "Client names must be non-empty and API keys must be at least "
+                    "32 printable ASCII characters without whitespace."
+                )
+            parsed[client] = secret
+
+        if len(set(parsed.values())) != len(parsed):
+            raise ValueError("Each client application must use a unique API key.")
+        return parsed
+
+    def validate_runtime(self) -> None:
+        """Fail startup when client authentication or a pinned provider is misconfigured."""
+        if not self.client_api_keys:
+            raise ValueError(
+                "ALFRED_API_KEYS_JSON must configure at least one client key before startup."
+            )
+
+        if self.local_provider_backend == "ollama":
+            parsed = urlparse(self.ollama_base_url)
+            hostname = parsed.hostname
+            if parsed.scheme not in {"http", "https"} or not hostname:
+                raise ValueError("OLLAMA_BASE_URL must be a valid local http(s) URL.")
+            try:
+                is_loopback = hostname == "localhost" or ipaddress.ip_address(hostname).is_loopback
+            except ValueError:
+                is_loopback = False
+            if not is_loopback or parsed.username or parsed.password:
+                raise ValueError(
+                    "OLLAMA_BASE_URL must point to localhost or a loopback IP address. "
+                    "Remote Ollama endpoints are disabled by default to prevent unexpected "
+                    "network use or external service costs."
+                )
+
+        if self.gemini_enabled and not self.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY is required when GEMINI_ENABLED=true.")
+        if self.anthropic_enabled and not self.anthropic_api_key:
+            raise ValueError("ANTHROPIC_API_KEY is required when ANTHROPIC_ENABLED=true.")
+        if self.default_provider == "gemini" and not self.gemini_enabled:
+            raise ValueError("GEMINI_ENABLED=true is required when DEFAULT_PROVIDER=gemini.")
+        if self.default_provider == "claude" and not self.anthropic_enabled:
+            raise ValueError("ANTHROPIC_ENABLED=true is required when DEFAULT_PROVIDER=claude.")
+        if self.claude_collaboration_enabled and not self.anthropic_enabled:
+            raise ValueError(
+                "ANTHROPIC_ENABLED=true is required when CLAUDE_COLLABORATION_ENABLED=true."
+            )
+        if self.gemini_enabled and self.gemini_monthly_request_limit == 0:
+            raise ValueError(
+                "GEMINI_MONTHLY_REQUEST_LIMIT must be above zero when Gemini is enabled."
+            )
+        if self.anthropic_enabled and self.anthropic_monthly_request_limit == 0:
+            raise ValueError(
+                "ANTHROPIC_MONTHLY_REQUEST_LIMIT must be above zero when Anthropic is enabled."
+            )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
