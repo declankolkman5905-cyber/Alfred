@@ -23,6 +23,10 @@ final class Conversation {
     /// Thinking used up all the room once, so it is kept short now.
     var brief = false
     var noTools = false
+    /// Where the question is in `msgs`: the history is before it, what this run added after it.
+    var asked = 0
+    /// The most tokens for `system` and `msgs` (ContextBudget).
+    var budget = ContextBudget.most
     /// The service every call of this conversation goes to; its history is written for that service only.
     let stop: ModelChoice.Stop
     init(system: String, tools: [ToolSpec], stop: ModelChoice.Stop = LLM.homeStop) { self.system = system; self.tools = tools; self.stop = stop }
@@ -341,6 +345,7 @@ enum LLM {
         if status == 401 || status == 403 || t.contains("api key not valid") || t.contains("invalid api key") || t.contains("invalid x-api-key") || t.contains("incorrect api key") {
             return JarvisError(message: "\(who) rejected the API key. Check it in Alfred's Settings.", why: "refused my key")
         }
+        if ContextBudget.tooLong(status, t) { return JarvisError(message: "That was too long for \(who), master.", tooLong: true) }
         if status == 402 || (status == 400 && t.contains("credit balance")) {
             return JarvisError(message: "\(who) says there is a problem with the billing. Check your account there.", why: "has a billing problem")
         }
@@ -529,6 +534,8 @@ enum Agent {
         var restarted = false
         var used: Set<String> = []
         var final = ""
+        /// Set once, after a service said the request was too long.
+        var halved: Int?
 
         func build() async -> Conversation {
             let imageNote = said == nil ? imageNote : imageNote + ". The app tells the user that before your answer; don't repeat it"
@@ -538,21 +545,43 @@ enum Agent {
             let stop = route[at]
             specs = offered()
             env.allowedTools = Set(specs.map { $0.name })
+            let budget = halved ?? ContextBudget.budget(service: stop.service, models: stop.models, local: stop.kind == .local, small: s.smallBudget)
             if stop.kind == .local {
                 (sentPrivate, sentMemories) = (false, false)
                 return LocalBrain.conversation(request, stop: stop, earlier: useHistory && !locked ? MemoryStore.shared.sessionTurns() : [])
             }
-            let c = Conversation(system: await systemPrompt(
+            // The current conversation goes along, so follow-up questions work. The everyday question takes no more
+            // of it than it always did; otherwise only its size counts.
+            var recent = useHistory ? MemoryStore.shared.sessionTurns(max: stop.kind == .everyday ? 10 : .max) : []
+            func goes(_ t: Turn, last: Bool) -> Bool {
+                !locked && ModelChoice.mayGo(own: t.answeredBy == stop.service, isPrivate: t.staysPrivate, isLast: last, to: stop.kind)
+            }
+            // What stays when room is short: rules and question, the last exchange, room for tool results, then
+            // summaries, memories and older exchanges.
+            let question = ContextBudget.tokens(preface + request)
+            var lastSize = 0
+            if let t = recent.last, goes(t, last: true) {
+                recent[recent.count - 1] = ContextBudget.fit(t, room: max(300, budget / 4))
+                lastSize = ContextBudget.cost(recent[recent.count - 1])
+            }
+            let system = await systemPrompt(
                 request, imageNote: imageNote, extra: extraSystem, includePrivateContext: includePrivateContext && ModelChoice.getsMemories(stop.kind),
-                session: requestSession, mayLook: mayLook, stop: stop
-            ), tools: specs, stop: stop)
+                session: requestSession, mayLook: mayLook, stop: stop, room: budget - question - lastSize
+            )
+            let c = Conversation(system: system, tools: specs, stop: stop)
+            c.budget = budget
             c.noTools = specs.isEmpty // the services refuse an empty tool list
-            // The current conversation goes along, so follow-up questions work; what another service answered is
-            // quoted in the next user line, or held back when it was private (ModelChoice.mayGo).
+            // One giant message: the app's own words before the question give way first. 100 is for the app's notes.
+            let space = max(budget - ContextBudget.tokens(system) - 100, budget / 2)
+            let task = ContextBudget.cut(request, tokens: space - min(ContextBudget.tokens(preface), space / 2))
+            let before = ContextBudget.cut(preface, tokens: space - ContextBudget.tokens(task))
+            let older = budget - ContextBudget.tokens(system) - ContextBudget.tokens(before + task) - (specs.isEmpty ? 0 : min(3_000, budget / 4))
+            let lastTurn = recent.last
+            recent = ContextBudget.newest(recent, room: older) { goes($0, last: $0 == lastTurn) ? ContextBudget.cost($0) : 0 }
+            // What another service answered is quoted in the next user line, or held back when it was private.
             var lead = ""
             (sentPrivate, sentMemories) = (false, false)
             if useHistory {
-                let recent = MemoryStore.shared.sessionTurns()
                 if !recent.isEmpty { requestSession.memoryAttached = true }
                 // A local answer in between doesn't end what the answer before it brought in.
                 let followed = recent.lastIndex { $0.local != true || $0.carriesOthersWords }
@@ -585,7 +614,8 @@ enum Agent {
             }
             if [.named, .opinion, .fallback].contains(stop.kind) { lead += ModelChoice.asked }
             if ModelChoice.effort(stop.kind) != "low" { lead += ModelChoice.workItOut }
-            c.msgs.append(LLM.user(lead + preface + request, image: image, for: stop.service))
+            c.asked = c.msgs.count
+            c.msgs.append(LLM.user(lead + before + task, image: image, for: stop.service))
             return c
         }
 
@@ -594,6 +624,19 @@ enum Agent {
             try Task.checkCancellation()
             let r: LLMReply
             do { r = try await LocalBrain.call(c, model) } catch let e as JarvisError {
+                // Too long: once more with half as much, the same service. What was done stays done.
+                if e.tooLong && halved == nil {
+                    let size = ContextBudget.tokens(c.system) + ContextBudget.size(c.msgs)
+                    halved = min(c.budget, size) / 2
+                    let (actions, wasPrivate, hadMemories) = (env.actions, sentPrivate, sentMemories)
+                    let n = await build()
+                    n.msgs += c.msgs.dropFirst(c.asked + 1).map { ContextBudget.shortened($0, tokens: max(100, n.budget / 8)) }
+                    (n.steps, n.modelIndex, n.plain, n.brief) = (c.steps, c.modelIndex, c.plain, c.brief)
+                    env.actions = actions
+                    (sentPrivate, sentMemories) = (sentPrivate || wasPrivate, sentMemories || hadMemories)
+                    c = n
+                    continue
+                }
                 // Another service only when this one failed before anything was done, and never with a picture.
                 guard let why = e.why ?? (e.overLimit && at + 1 < route.count ? "is over your spending limit" : nil), c.steps == 0, image == nil else {
                     if used.isEmpty { throw e }
@@ -608,6 +651,7 @@ enum Agent {
                     throw failed.count <= 1 ? firstError ?? e : JarvisError(message: failed.map { "\($0.service.short) \($0.why)" }.joined(separator: " and ") + "." + (back.map { " " + $0 } ?? ""), out: true)
                 }
                 at += 1
+                halved = nil
                 c = await build()
                 continue
             }
@@ -633,11 +677,15 @@ enum Agent {
             }
             if !r.text.isEmpty { final = r.text }
             var results: [ToolResult] = []
-            for call in r.calls {
+            var room = c.budget - ContextBudget.tokens(c.system) - ContextBudget.size(c.msgs)
+            for (n, call) in r.calls.enumerated() {
                 try Task.checkCancellation()
                 used.insert(call.name)
                 let out = await LLM.$current.withValue(c.stop.service) { await Tools.run(call.name, call.args, env: env) }
-                results.append(ToolResult(id: call.id, name: call.name, output: String(out.prefix(9000))))
+                // Even in a full conversation a result keeps enough to be of use.
+                let kept = ContextBudget.cut(out, tokens: max(min(500, c.budget / 4), room / (r.calls.count - n)), characters: 9000)
+                room -= ContextBudget.tokens(kept)
+                results.append(ToolResult(id: call.id, name: call.name, output: kept))
             }
             c.msgs += LLM.results(results, for: c.stop.service)
         }
@@ -654,7 +702,7 @@ enum Agent {
     }
 
     static func systemPrompt(_ request: String, imageNote: String, extra: String, includePrivateContext: Bool, session: ToolSession, mayLook: Bool = true,
-                             stop: ModelChoice.Stop = LLM.homeStop) async -> String {
+                             stop: ModelChoice.Stop = LLM.homeStop, room: Int = .max) async -> String {
         let s = Settings.shared
         let now = Date()
         let df = DateFormatter(); df.dateStyle = .full; df.timeStyle = .short
@@ -663,13 +711,14 @@ enum Agent {
         let helpers = includePrivateContext
             ? s.helpers.map { "- \"\($0.name)\": \($0.about)" }.joined(separator: "\n")
             : s.helpers.map { "- \"\($0.name)\"" }.joined(separator: "\n")
-        let memory = includePrivateContext ? MemoryStore.shared.forPrompt(request) : ""
+        let facts = includePrivateContext ? MemoryStore.shared.factsForPrompt(request) : []
         let (earlier, earlierOutside) = includePrivateContext ? MemoryStore.shared.earlierNote(for: stop.service) : ("", false)
-        if !memory.isEmpty || !earlier.isEmpty { session.memoryAttached = true; session.savedContext = true }
+        if !facts.isEmpty || !earlier.isEmpty { session.memoryAttached = true; session.savedContext = true }
         if earlierOutside { session.outsideInHistory = true }
         let lesson = session.agent || session.background || session.appPrompt ? "" : await Tutor.shared.note
         let tone = s.levels.prompt(s.manner)
-        return """
+        func text(_ memory: String, _ earlier: String) -> String {
+        """
         You are \(s.name), a personal AI butler living on the user's iPhone.\(others.isEmpty ? "" : " The user may also call you " + others.joined(separator: " or ") + ".") Personality: \(s.personality)
         \(s.callMe.isEmpty ? "Address the user naturally, without gendered honorifics such as sir or madam unless they ask for one." : "Address the user as \"\(s.callMe)\".")
 
@@ -705,6 +754,12 @@ enum Agent {
             : ModelChoice.getsMemories(stop.kind) ? "Not shared: the owner has turned off sharing memories and past chats in Settings." : "Not shared with you: this service does not get memories or past chats.")
         \(includePrivateContext ? earlier : "")
         """
+        }
+        // Summaries before memories, in what the rules leave free.
+        var left = room - ContextBudget.tokens(text("", ""))
+        let summaries = ContextBudget.summaries(earlier, room: left)
+        left -= ContextBudget.tokens(summaries)
+        return text(ContextBudget.memories(facts, for: request, room: left), summaries)
     }
 
     /// Turns a written answer into something pleasant to hear.

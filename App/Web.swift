@@ -13,6 +13,8 @@ struct JarvisError: LocalizedError {
     var back: String?
     /// The spending limit leaves no room for this call. A service that costs no more may still be asked.
     var overLimit = false
+    /// The service refused the request for its size.
+    var tooLong = false
     var errorDescription: String? { message }
 }
 
@@ -179,7 +181,7 @@ enum Web {
         body = HTML.decode(RX.replace("<[^>]+>", body, with: " "))
             .replacingOccurrences(of: "[ \\t\\r]+", with: " ", options: .regularExpression)
             .replacingOccurrences(of: "\\n\\s*\\n+", with: "\n", options: .regularExpression)
-        return "Title: \(title)\nURL: \(u)\n\n\(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(7000))"
+        return "Title: \(title)\nURL: \(u)\n\n\(ContextBudget.cut(body.trimmingCharacters(in: .whitespacesAndNewlines), characters: 7000))"
     }
 
     static let wmo: [Int: String] = [0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",

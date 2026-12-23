@@ -151,7 +151,7 @@ final class UsageToday: @unchecked Sendable {
     static func failure(_ status: Int, _ data: Data) -> Failure {
         let t = String(decoding: data, as: UTF8.self).lowercased()
         if status == 401 || status == 402 || status == 403 || t.contains("api key not valid") || t.contains("invalid api key")
-            || t.contains("invalid x-api-key") || t.contains("incorrect api key") || (status == 400 && t.contains("credit balance")) { return .refused }
+            || t.contains("invalid x-api-key") || t.contains("incorrect api key") || (status == 400 && t.contains("credit balance")) || ContextBudget.tooLong(status, t) { return .refused }
         if status == 429 || t.contains("quota") || t.contains("rate limit") || t.contains("resource_exhausted") || (status == 400 && t.contains("usage limit")) {
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let details = (body?["error"] as? [String: Any])?["details"] as? [[String: Any]] ?? []
