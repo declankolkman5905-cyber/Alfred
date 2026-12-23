@@ -329,6 +329,11 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
 
         switch TableButlerCameraPermission(AVCaptureDevice.authorizationStatus(for: .video)) {
         case .authorized:
+            if placementGate.hasPlaced {
+                // Keep the existing anchor and status: Alfred is already standing on the table.
+                runTrackingSession(reset: false, keepPlaced: true)
+                return
+            }
             switch status {
             case .interrupted:
                 runTrackingSession(reset: false)
