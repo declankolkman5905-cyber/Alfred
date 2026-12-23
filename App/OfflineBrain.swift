@@ -76,8 +76,7 @@ enum OfflineParser {
     /// The minutes after midnight that a time can mean: "7" is 7:00 or 19:00. nil unless the whole phrase is a time of day.
     static func clockTimes(_ phrase: String) -> Set<Int>? {
         let t = lead(phrase, []).lowercased()
-        if let m = matches("\\d{4}-\\d\\d-\\d\\d[t ](\\d\\d):(\\d\\d)(?::\\d\\d)?", t), let h = Int(m[1]), let min = Int(m[2]), h < 24, min < 60 { return [h * 60 + min] }
-        // A day would be dropped unseen, and another day's could go.
+        // A day would be dropped unseen, and another day's could go: `moment` reads those.
         if matches(".*\\b\(day)\\b.*", t) != nil { return nil }
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -87,6 +86,33 @@ enum OfflineParser {
             return p.when("at " + RX.replace("^at ", t, with: "")).map { utc.component(.hour, from: $0) * 60 + utc.component(.minute, from: $0) }
         }
         return times.isEmpty ? nil : Set(times)
+    }
+
+    /// Which rings a phrase means: "7" (in either half of the day), "tomorrow", "7 tomorrow", "Friday morning", or a local
+    /// ISO date-time. nil unless the whole phrase is one. Two Fridays both fit, so he asks which.
+    static func moment(_ phrase: String, now: Date = Date(), calendar: Calendar = .current) -> ((Date) -> Bool)? {
+        let t = lead(phrase, []).lowercased()
+        if let m = matches("(\\d{4})-(\\d\\d)-(\\d\\d)[t ](\\d\\d):(\\d\\d)(?::\\d\\d)?", t) {
+            let parts = DateComponents(year: Int(m[1]), month: Int(m[2]), day: Int(m[3]), hour: Int(m[4]), minute: Int(m[5]))
+            guard parts.isValidDate(in: calendar), let meant = calendar.date(from: parts) else { return nil }
+            return { calendar.isDate($0, equalTo: meant, toGranularity: .minute) }
+        }
+        let part = "(?: (?:in the )?(morning|afternoon|evening|night))?"
+        guard let m = matches("(?:at )?(.*?) ?\\b(\(day))(?:'s)?\(part)(?:,? (?:at )?(.+))?", t) else {
+            return clockTimes(t).map { times in { times.contains(calendar.component(.hour, from: $0) * 60 + calendar.component(.minute, from: $0)) } }
+        }
+        let clock = [m[1], m[4]].filter { !$0.isEmpty }
+        let times = clock.first.flatMap(clockTimes)
+        guard clock.count < 2, clock.isEmpty || times != nil else { return nil }
+        let named = m[2], half = named == "tonight" ? "night" : m[3]
+        return { ring in
+            let hour = calendar.component(.hour, from: ring)
+            if let times, !times.contains(hour * 60 + calendar.component(.minute, from: ring)) { return false }
+            if half == "morning" && hour >= 12 || half == "afternoon" && !(12..<18).contains(hour) || (half == "evening" || half == "night") && hour < 17 { return false }
+            if let weekday = weekdays.firstIndex(where: named.hasSuffix) { return calendar.component(.weekday, from: ring) == weekday + 1 }
+            let ahead = named == "tomorrow" ? 1 : 0
+            return calendar.date(byAdding: .day, value: ahead, to: now).map { calendar.isDate(ring, inSameDayAs: $0) } ?? false
+        }
     }
 
     // MARK: numbers
@@ -168,7 +194,7 @@ private struct Parse {
             guard s % 60 == 0, s <= 604_800 else { return .say("On my own I time in whole minutes, up to a week, master.") }
             return .tool("set_timer", label.isEmpty ? ["minutes": "\(s / 60)"] : ["minutes": "\(s / 60)", "label": label])
         }
-        if let m = match("(?:cancel|stop|delete|remove|clear|end|turn off) (?:(all)(?: of)? )?(?:(?:the|my) )?(?:(.+?) )?timers?", t) {
+        if let m = match("(?:cancel|stop|delete|remove|clear|end|turn off) (?:(all|every(?: single)?)(?: of)? )?(?:(?:the|my) )?(?:(.+?) )?timers?", t) {
             let name = m[2].lowercased()
             return .cancelTimer(label: name.isEmpty || name == "all" ? nil : name, all: !m[1].isEmpty || name == "all")
         }
@@ -191,15 +217,17 @@ private struct Parse {
                          + "|(?:list|read|tell|show|check)(?: me)?(?: my)?(?: active)? alarms)(?: (?:for )?(tomorrow))?", t) {
             return .alarms(tomorrow: !m[1].isEmpty)
         }
-        if let m = match("(?:cancel|stop|delete|remove|clear(?: out)?|end|turn off|switch off) (?:(all|every(?: single)?)(?: of)? )?(?:(?:the|my|that) )?(?:(.+?) )?alarms?(?: (at|for|called|named) (?:the )?(.+))?", t) {
+        if let m = match("(?:cancel|stop|delete|remove|clear(?: out)?|end|turn off|switch off) (?:(all|every(?: single)?)(?: of)? )?(?:(?:the|my|that) )?(?:(.+?) )?alarms?(?: (at|for|on|called|named) (?:the )?(.+)| (\(OfflineParser.day).*))?", t) {
             var name = m[2].lowercased(), time: String?
             let all = !m[1].isEmpty || name == "all"
             if name == "all" { name = "" }
-            if OfflineParser.clockTimes(name) != nil { (time, name) = (name, "") }
-            let after = m[4].lowercased()
+            if OfflineParser.moment(name) != nil { (time, name) = (name, "") }
+            else if let own = match("(\(OfflineParser.day)(?: (?:morning|afternoon|evening|night))?)'s (.+)", name) { (time, name) = (own[1], own[2]) }
+            let after = m[4].lowercased() + m[5].lowercased()
             if !after.isEmpty {
-                if time == nil && OfflineParser.clockTimes(after) != nil { time = after }
-                else if name.isEmpty && m[3].lowercased() != "at" { name = after }
+                let both = [time, after].compactMap { $0 }.joined(separator: " ")
+                if OfflineParser.moment(both) != nil { time = both }
+                else if name.isEmpty && ["for", "called", "named"].contains(m[3].lowercased()) { name = after }
                 else { return nil }
             }
             return .cancelAlarm(label: name.isEmpty ? nil : name, time: time, all: all)

@@ -30,6 +30,7 @@ import XCTest
             ("set a timer for 8 minutes for pasta", .tool("set_timer", ["minutes": "8", "label": "pasta"])),
             ("cancel the timer", .cancelTimer(label: nil, all: false)),
             ("cancel all my timers", .cancelTimer(label: nil, all: true)),
+            ("turn off every timer", .cancelTimer(label: nil, all: true)),
             ("stop the pasta timer", .cancelTimer(label: "pasta", all: false)),
             ("how long is left on my timer", .timeLeft),
             ("how much time is left?", .timeLeft),

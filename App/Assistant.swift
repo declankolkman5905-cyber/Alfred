@@ -26,6 +26,8 @@ struct ConsentPrompt: Identifiable {
     let message: String
     let approveTitle: String
     var choice: ConsentChoice? = nil
+    /// The question as he asks it aloud.
+    var spoken = ""
 }
 
 /// The coordinator: wake word → understand → act → speak.
@@ -994,7 +996,7 @@ final class Assistant: ObservableObject {
         sheetAsker = QuestionLine.asking
         asking = true
         phase = promptPhase
-        consentPrompt = ConsentPrompt(id: requestID, title: title, message: message, approveTitle: approveTitle, choice: choice)
+        consentPrompt = ConsentPrompt(id: requestID, title: title, message: message, approveTitle: approveTitle, choice: choice, spoken: spoken ?? title)
 
         let approved = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -1014,7 +1016,7 @@ final class Assistant: ObservableObject {
                 }
                 if voice.mode == .busy {
                     let how = spokenYes ? "Yes or no?" : "That needs your approval on screen, master."
-                    askAloud("\(spoken ?? title) \(how)", id: requestID, spokenYes: spokenYes, again: true)
+                    askAloud("\(consentPrompt?.spoken ?? title) \(how)", id: requestID, spokenYes: spokenYes, again: true)
                 }
             }
         } onCancel: {

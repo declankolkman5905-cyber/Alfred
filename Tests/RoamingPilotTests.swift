@@ -267,6 +267,18 @@ import XCTest
         XCTAssertNil(told(.done(summary: ""), away: false))
     }
 
+    func testWhyHeStoppedWaitsInTheConversation() async {
+        await away {
+            let run = PilotController(), before = a.log.count
+            XCTAssertEqual(run.lastWord(.done(summary: "x")), "I've finished, master.")
+            XCTAssertEqual(a.log.count, before)
+            XCTAssertEqual(run.lastWord(.stepCap), "I had to stop, master. Open me to see why.")
+            XCTAssertEqual(a.log.count, before + 1)
+            XCTAssertEqual(a.log.last?.text, "Stopped after \(PilotRun.stepLimit) steps without finishing.")
+            a.log.removeLast()
+        }
+    }
+
     func testARunThatWaitsEndsWhenTheSharingEndsButNotForACall() async {
         await away(.noPicture) {
             XCTAssertTrue(a.startRoaming(goal: "chess"))

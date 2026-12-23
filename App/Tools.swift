@@ -233,7 +233,7 @@ enum Tools {
         ToolSpec(name: "set_timer", description: "Start a timer.", params: obj(["minutes": num("Length in minutes"), "label": str("Optional label")], ["minutes"])),
         ToolSpec(name: "set_alarm", description: "Set an alarm-style alert at a time.", params: obj(["time": str("Like 07:30, 7:30 am, or a local ISO date-time"), "label": str("Optional label")], ["time"])),
         ToolSpec(name: "list_timers", description: "List the timers and alarms Alfred set, soonest first. Those of the Clock app are not among them.", params: obj()),
-        ToolSpec(name: "cancel_timer", description: "Cancel a timer or alarm Alfred set; the user is asked first. Clock app ones can't be: they are changed in Clock.", params: obj(["kind": choice("Which of the two", ["timer", "alarm"]), "label": str("Its name, if the user gave one"), "time": str("The time it rings, if the user gave one, as they said it: 7, 7:30 pm, 19:00"), "all": flag("Every one that fits; only if the user said all")], ["kind"])),
+        ToolSpec(name: "cancel_timer", description: "Cancel a timer or alarm Alfred set; the user is asked first. Clock app ones can't be: they are changed in Clock.", params: obj(["kind": choice("Which of the two", ["timer", "alarm"]), "label": str("Its name, if the user gave one"), "time": str("The time it rings, if the user gave one, as they said it, with the day if they named one: 7, 7:30 pm, tomorrow, Friday 7 am"), "all": flag("Every one that fits; only if the user said all")], ["kind"])),
         ToolSpec(name: "send_message", description: "Prepare a text. The messaging app opens with it filled in and the user taps Send. Use find_contact first.", params: obj(["to": str("Phone number or email"), "body": str("Message text"), "via": choice("App", ["messages", "whatsapp"])], ["to", "body"])),
         ToolSpec(name: "send_email", description: "Prepare an email; the user taps Send.", params: obj(["to": str("Email address"), "subject": str("Subject"), "body": str("Body")], ["to", "body"])),
         ToolSpec(name: "call", description: "Start a phone or FaceTime call (iPhone asks to confirm). Use find_contact first.", params: obj(["number": str("Phone number or FaceTime email"), "type": choice("Call type", ["phone", "facetime", "facetime_audio"])], ["number"])),
@@ -385,7 +385,7 @@ enum Tools {
     /// `spokenYes`: a clear "yes" counts too; only for the owner's own request, with nothing on the sheet he must see first.
     @MainActor private static func askOwner(_ env: ToolEnv, _ title: String, _ message: String, approve: String = "Allow",
                                  phase: Assistant.Phase = .approving, spokenYes: Bool = false,
-                                 choice: ConsentChoice? = nil) async -> Bool {
+                                 spoken: String? = nil, choice: ConsentChoice? = nil) async -> Bool {
         env.askedWhileBusy = false
         env.failureCode = nil // the screen sheet is asked outside `run`: an earlier tool's code must not pass for this answer
         // A background task waits its turn, or what the owner is saying would land on its sheet.
@@ -399,7 +399,7 @@ enum Tools {
             return false
         }
         let trips = Assistant.shared.backgroundCount
-        if await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase, spokenYes: spokenYes, choice: choice) { return true }
+        if await Assistant.shared.requestConsent(title: title, message: message, approveTitle: approve, phase: phase, spokenYes: spokenYes, spoken: spoken, choice: choice) { return true }
         // Leaving the app closes the sheet; that is not the owner saying no.
         if await Assistant.shared.leftScreen(since: trips) { env.failureCode = "needs_approval" }
         return false
@@ -418,7 +418,7 @@ enum Tools {
     /// Direct writes and billable operations follow the approval policy; a tainted request also
     /// needs device-owner authentication as a second, independent check.
     static func askAction(_ env: ToolEnv, _ title: String, _ message: String,
-                          approve: String = "Confirm", action: String,
+                          approve: String = "Confirm", action: String, spoken: String? = nil,
                           consumeBudget: Bool = true, choice: ConsentChoice? = nil) async -> Bool {
         guard env.sideEffectCount == 0 else {
             env.failureCode = "one_action_only"
@@ -431,7 +431,7 @@ enum Tools {
             let privateData = await env.facts().privateData
             let mustSee = env.tool == "forget" || (env.tool != "complete_reminder" && AgendaChanges.names.contains(env.tool)) || (env.tool == "deep_research" && privateData)
             guard await askOwner(env, title, message, approve: approve, phase: .approving,
-                                 spokenYes: decision == .ask && !mustSee, choice: choice) else { return false }
+                                 spokenYes: decision == .ask && !mustSee, spoken: spoken, choice: choice) else { return false }
         }
         let before = await MainActor.run { Assistant.shared.phase }
         if decision == .askWithOwnerCheck {
@@ -810,7 +810,7 @@ enum Tools {
                 return env.fail("bad_input", untrusted(env, "timers and alarms", line))
             }
             let what = chosen.count == 1 ? "this \(kind)" : "these \(kind)s"
-            guard await askAction(env, "Cancel \(what)?", chosen.map { OfflineTimers.line($0) }.joined(separator: "\n"), approve: "Cancel \(kind)", action: "cancel \(kind)") else {
+            guard await askAction(env, "Cancel \(what)?", chosen.map { OfflineTimers.line($0) }.joined(separator: "\n"), approve: "Cancel \(kind)", action: "cancel \(kind)", spoken: OfflineTimers.question(chosen)) else {
                 return consentDenied(env, "cancelled that \(kind)")
             }
             for timer in chosen { await OfflineTimers.cancel(timer) }

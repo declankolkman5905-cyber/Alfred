@@ -175,9 +175,17 @@ final class PilotController: ObservableObject {
     }
 
     private func sayFarewell(_ result: PilotOutcome) async {
-        guard let line = Self.farewell(result, stopped: stopFlag.isStopped, away: AppAway.isAway) else { return }
+        guard let line = lastWord(result) else { return }
         await Notify.schedule(title: Settings.shared.name, body: line, at: Date().addingTimeInterval(1))
         await speak(line)
+    }
+
+    /// The fixed line to say, if any. A run asked for by voice has no sheet, so why it stopped waits in the conversation.
+    func lastWord(_ result: PilotOutcome) -> String? {
+        guard let line = Self.farewell(result, stopped: stopFlag.isStopped, away: AppAway.isAway) else { return nil }
+        if case .done = result { return line }
+        Assistant.shared.addLog("\(Settings.shared.name) (pilot)", Self.describe(result, stopped: false, ownerAway: ownerAway, unanswered: unanswered, problem: problem))
+        return line
     }
 
     /// An owner in another app is told that the run is over; who says stop knows it.

@@ -284,7 +284,8 @@ import SwiftUI
         let list = chosen.map { OfflineTimers.line($0) }.joined(separator: "\n")
         let trips = Assistant.shared.backgroundCount
         let yes = await Assistant.shared.requestConsent(title: chosen.count == 1 ? "Cancel this \(noun)?" : "Cancel these \(noun)s?",
-                                                        message: list, approveTitle: "Cancel \(noun)", phase: .approving, spokenYes: true)
+                                                        message: list, approveTitle: "Cancel \(noun)", phase: .approving, spokenYes: true,
+                                                        spoken: OfflineTimers.question(chosen))
         var left = false
         if !yes { left = await Assistant.shared.leftScreen(since: trips) }   // leaving Alfred is not a no
         ActionLogStore.shared.record(tool: "cancel_timer", outcome: yes ? .done : left ? .waited : .declined,
@@ -384,7 +385,13 @@ enum OfflineTimers {
         case none(String), several(String)
     }
 
-    /// Which to cancel. A time is matched by hour and minute, and one said without morning or evening means both.
+    /// The question as he asks it aloud. A spoken yes counts, so it names what goes: the owner may not look at the sheet.
+    static func question(_ these: [Running]) -> String {
+        let told = these.prefix(3).map { line($0) }.joined(separator: "; ") + (these.count > 3 ? "; and \(these.count - 3) more" : "")
+        return these.count == 1 ? "Cancel \(told)?" : "Cancel all \(these.count): \(told)?"
+    }
+
+    /// Which to cancel. A time said without morning or evening means both.
     static func choose(alarm: Bool, label: String?, time: String?, all: Bool) -> Choice {
         let noun = alarm ? "alarm" : "timer"
         let kind = alarm ? alarms() : running()
@@ -396,8 +403,8 @@ enum OfflineTimers {
         if let label { chosen = chosen.filter { $0.label.lowercased() == label.lowercased() } }
         if chosen.isEmpty { return .none("I have no \(noun) by that name, master.") }
         if let time {
-            guard let meant = OfflineParser.clockTimes(time) else { return .none("I couldn't tell which time you meant, master, so I've cancelled nothing.") }
-            chosen = chosen.filter { meant.contains(Calendar.current.component(.hour, from: $0.end) * 60 + Calendar.current.component(.minute, from: $0.end)) }
+            guard let meant = OfflineParser.moment(time) else { return .none("I couldn't tell which time you meant, master, so I've cancelled nothing.") }
+            chosen = chosen.filter { meant($0.end) }
             if chosen.isEmpty { return .none("I have no \(noun) at that time, master.") }
         }
         if chosen.count > 1 && !all {

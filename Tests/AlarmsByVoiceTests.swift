@@ -45,7 +45,7 @@ import XCTest
     }
 
     /// Says it offline; `answer` is given to the sheet, if one comes. The sheet's title and text come back too.
-    private func say(_ words: String, answer: Bool = true) async -> (said: String, title: String?, sheet: String) {
+    private func say(_ words: String, answer: Bool = true) async -> (said: String, title: String?, sheet: String, aloud: String) {
         var done = false
         let turn = Task { @MainActor () -> String in
             let out = await OfflineBrain.shared.handle(words, problem: nil)
@@ -55,25 +55,25 @@ import XCTest
         for _ in 0..<300 where a.consentPrompt == nil && !done { try? await Task.sleep(nanoseconds: 10_000_000) }
         let prompt = a.consentPrompt
         if prompt != nil { a.resolveConsent(answer) }
-        return (await turn.value, prompt?.title, prompt?.message ?? "")
+        return (await turn.value, prompt?.title, prompt?.message ?? "", prompt?.spoken ?? "")
     }
 
     /// The tool as an AI calls it; a sheet, if one comes, gets `answer`.
-    private func tool(_ name: String, _ args: [String: Any], answer: Bool = true, locked: Bool = false) async -> (said: String, code: String?, titles: [String]) {
+    private func tool(_ name: String, _ args: [String: Any], answer: Bool = true, locked: Bool = false) async -> (said: String, code: String?, titles: [String], aloud: [String]) {
         let session = ToolSession()
         session.locked = locked
         let env = ToolEnv(userText: "cancel my alarm", session: session)
-        var done = false, titles: [String] = []
+        var done = false, titles: [String] = [], aloud: [String] = []
         let turn = Task { @MainActor () -> String in
             let out = await Tools.run(name, args, env: env)
             done = true
             return out
         }
         for _ in 0..<300 where !done {
-            if let p = a.consentPrompt { titles.append(p.title); a.resolveConsent(answer) }
+            if let p = a.consentPrompt { titles.append(p.title); aloud.append(p.spoken); a.resolveConsent(answer) }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        return (await turn.value, env.failureCode, titles)
+        return (await turn.value, env.failureCode, titles, aloud)
     }
 
     func testSentences() {
@@ -109,7 +109,15 @@ import XCTest
             ("Turn off that alarm.", cancel()),
             ("Delete the alarm called pasta.", cancel("pasta")),
             ("Cancel every single alarm.", cancel(all: true)),
-            ("Clear out my alarms.", cancel(all: false))
+            ("Clear out my alarms.", cancel(all: false)),
+            ("cancel tomorrow's alarm", cancel(nil, "tomorrow's")),
+            ("cancel my alarm for tomorrow", cancel(nil, "tomorrow")),
+            ("cancel my alarm tomorrow morning", cancel(nil, "tomorrow morning")),
+            ("cancel the alarm on Friday at 7", cancel(nil, "friday at 7")),
+            ("cancel tomorrow's gym alarm", cancel("gym", "tomorrow")),
+            ("cancel the gym alarm for tomorrow", cancel("gym", "tomorrow")),
+            ("cancel all of tomorrow's alarms", cancel(nil, "tomorrow's", all: true)),
+            ("cancel the monday meeting alarm", cancel("monday meeting"))
         ]
         for (words, want) in table { XCTAssertEqual(read(words), want, words) }
         for words in ["cancel my meeting", "I'm alarmed", "the fire alarm is going off", "stop the music", "what is a car alarm",
@@ -122,10 +130,51 @@ import XCTest
 
     func testTimesReadBothWaysWhenMorningIsUnsaid() {
         for (words, want) in [("7", [420, 1140]), ("7 o'clock", [420, 1140]), ("seven thirty", [450, 1170]), ("7 pm", [1140]), ("19:00", [1140]),
-                              ("12", [0, 720]), ("noon", [720]), ("quarter to 8", [465, 1185]), ("2030-01-01T07:15", [435])] {
+                              ("12", [0, 720]), ("noon", [720]), ("quarter to 8", [465, 1185])] {
             XCTAssertEqual(OfflineParser.clockTimes(words), Set(want), words)
         }
-        for words in ["", "soon", "25", "7 tomorrow", "in 5 minutes"] { XCTAssertNil(OfflineParser.clockTimes(words), words) }
+        for words in ["", "soon", "25", "7 tomorrow", "in 5 minutes", "2030-01-01T07:15"] { XCTAssertNil(OfflineParser.clockTimes(words), words) }
+    }
+
+    func testADaySaidWithTheTimeCounts() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        func date(_ day: Int, _ hour: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))! }
+        // Now is Wednesday the 23rd at 6 in the morning.
+        let rings = [date(23, 7), date(23, 19), date(24, 7), date(24, 19), date(25, 7), date(30, 7)]
+        func meant(_ phrase: String) -> [Int]? {
+            OfflineParser.moment(phrase, now: date(23, 6), calendar: calendar).map { fits in rings.indices.filter { fits(rings[$0]) } }
+        }
+        for (words, want) in [("7", [0, 1, 2, 3, 4, 5]), ("7 am", [0, 2, 4, 5]), ("today", [0, 1]), ("tonight", [1]), ("tomorrow", [2, 3]), ("tomorrow's", [2, 3]),
+                              ("7 tomorrow", [2, 3]), ("tomorrow at 7 pm", [3]), ("tomorrow morning", [2]), ("friday at 7", [4]), ("7 on friday", [4]),
+                              ("wednesday 7 am", [0, 5]), ("2026-12-25T07:00", [4]), ("2026-12-26T07:00", [])] {
+            XCTAssertEqual(meant(words), want, words)
+        }
+        for words in ["", "gym", "monday meeting", "tomorrow at the office", "7 tomorrow at 8", "2026-13-40T07:00", "2026-12-25T07:00Z"] { XCTAssertNil(meant(words), words) }
+    }
+
+    func testTheSpokenQuestionNamesWhatGoes() async {
+        alarm("gym", 7)
+        let one = await say("turn off the alarm", answer: false)
+        XCTAssertTrue(one.aloud.hasPrefix("Cancel gym, at 7:00") && one.aloud.contains(" on "), one.aloud)
+        alarm("work", 8)
+        let all = await tool("cancel_timer", ["kind": "alarm", "all": true], answer: false)
+        XCTAssertEqual(all.aloud.count, 1)
+        XCTAssertTrue(all.aloud.allSatisfy { $0.hasPrefix("Cancel all 2: gym, at 7:00") && $0.contains("work, at 8:00") }, "\(all.aloud)")
+        XCTAssertEqual(alarms, ["gym", "work"])
+    }
+
+    func testAnotherDaysAlarmIsNotOffered() async {
+        alarm("gym", 7)   // three days on
+        let offline = await say("cancel tomorrow's 7 o'clock alarm")
+        XCTAssertNil(offline.title)
+        let byTool = await tool("cancel_timer", ["kind": "alarm", "time": "2020-01-01T07:00"])
+        XCTAssertEqual(byTool.titles, [])
+        XCTAssertEqual(alarms, ["gym"])
+        _ = OfflineTimers.add(label: "tea", end: Calendar.current.date(byAdding: .day, value: 1, to: Date())!, id: "alarm-tea", alarm: true)
+        let found = await say("cancel tomorrow's alarm")
+        XCTAssertTrue(found.sheet.hasPrefix("tea, at "), found.sheet)
+        XCTAssertEqual(alarms, ["gym"])
     }
 
     func testSavedDataWithoutTheNewFieldStillLoads() {
