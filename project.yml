@@ -115,6 +115,8 @@ targets:
     sources:
       - path: Widgets
       - path: App/TimerActivity.swift
+      - path: App/ButlerActivity.swift
+      - path: App/ButlerStop.swift
     info:
       path: Widgets/Info.plist
       properties:

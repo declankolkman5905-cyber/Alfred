@@ -7,6 +7,7 @@ struct AlfredWidgetBundle: WidgetBundle {
         AskAlfredWidget()
         #if !targetEnvironment(macCatalyst)
         TimerLiveActivity()
+        ButlerLiveActivity()
         #endif
     }
 }

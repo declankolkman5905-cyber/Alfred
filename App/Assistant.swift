@@ -45,12 +45,12 @@ final class Assistant: ObservableObject {
         case speaking = "Speaking"
     }
 
-    @Published var phase: Phase = .sleeping
+    @Published var phase: Phase = .sleeping { didSet { LockButler.shared.refresh() } }
     @Published var log: [LogLine] = []
     @Published var jobs: [BackgroundJob] = []
     @Published var pendingAction: PendingAction? { didSet { if pendingAction == nil && oldValue != nil { Self.clearWaitingNotification() } } }
     /// A sheet that goes away unanswered counts as a no, so nothing waits for it for ever.
-    @Published var consentPrompt: ConsentPrompt? { didSet { if consentPrompt == nil && consentContinuation != nil { resolveConsent(false) } } }
+    @Published var consentPrompt: ConsentPrompt? { didSet { if consentPrompt == nil && consentContinuation != nil { resolveConsent(false) }; LockButler.shared.refresh() } }
     @Published var micReady = false
     /// A goal for the screen pilot; the HUD opens PilotView prefilled with it, then clears it.
     @Published var pilotRequest: PilotRequest?
@@ -145,6 +145,7 @@ final class Assistant: ObservableObject {
 
     func appBecameActive() {
         Forgetting.expire()
+        LockButler.shared.appBecameActive()
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
         // Do not restart listening or begin a briefing while something is waiting for, or asking, the owner.
         if !runWaiting() && consentPrompt == nil && phase != .approving {
