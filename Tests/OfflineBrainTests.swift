@@ -16,6 +16,23 @@ import XCTest
     private func alarm(_ time: String) -> OfflineIntent { .tool("set_alarm", ["time": time]) }
     private func call(_ name: String) -> OfflineIntent { .contact(.call, name: name, body: "") }
 
+    func testWhatDayItWasLooksBack() {
+        let then = Date(timeIntervalSince1970: 1_798_027_200)   // December 23, 2026, noon UTC
+        for (words, line) in [("what day was july 4", "July 4, 2026 was a Saturday, master."), ("what day was christmas", "December 25, 2025 was a Thursday, master."),
+                              ("what day was february 29", "February 29, 2024 was a Thursday, master."), ("what day was july 4 1976", "July 4, 1976 was a Sunday, master."),
+                              ("what day is july 4", "July 4, 2027 is a Sunday, master."), ("what day is christmas", "December 25, 2026 is a Friday, master.")] {
+            XCTAssertEqual(OfflineParser.parse(words, now: then, calendar: calendar), .say(line), words)
+        }
+    }
+
+    func testOneOfAUnitIsNotSeveral() {
+        for (words, line) in [("100 cm to m", "That's 1 metre, master."), ("12 inches in feet", "That's 1 foot, master."), ("3 teaspoons to tablespoons", "That's 1 US tablespoon, master."),
+                              ("8 fl oz to cups", "That's 1 US cup, master."), ("14 pounds to stone", "That's 1 stone, master."), ("33.8 f to c", "That's 1 degree Celsius, master."),
+                              ("3 feet to yards", "That's 1 yard, master."), ("200 cm to m", "That's 2 metres, master.")] {
+            XCTAssertEqual(read(words), .say(line), words)
+        }
+    }
+
     func testSentencesHeUnderstands() {
         let table: [(String, OfflineIntent)] = [
             ("set a timer for 5 minutes", timer(5)),

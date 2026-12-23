@@ -439,9 +439,9 @@ private struct Parse {
             return .say("It's \(formatter("EEEE, MMMM d, yyyy").string(from: now)), master.")
         }
         let lower = OfflineParser.digits(t)
-        if let m = match("what day(?: of the week)? (?:is|was|will) (?:it (?:on )?)?(?:the )?(.+?)(?: be)?", lower), let d = date(m[1], next: true) {
+        if let m = match("what day(?: of the week)? (is|was|will) (?:it (?:on )?)?(?:the )?(.+?)(?: be)?", lower), let d = date(m[2], next: true, last: m[1] == "was") {
             guard let d = d.date else { return .say("There is no such date, master.") }
-            return .say("\(formatter("MMMM d, yyyy").string(from: d)) is a \(formatter("EEEE").string(from: d)), master.")
+            return .say("\(formatter("MMMM d, yyyy").string(from: d)) \(d < calendar.startOfDay(for: now) ? "was" : "is") a \(formatter("EEEE").string(from: d)), master.")
         }
         if let m = match("how many (?:days|sleeps) (?:(?:are )?(?:there )?(?:left )?(?:until|till|til|to|before)) (.+)", lower), let d = date(m[1], next: true) {
             guard let d = d.date else { return .say("There is no such date, master.") }
@@ -460,7 +460,8 @@ private struct Parse {
     private struct Named { let date: Date? }
 
     /// nil when this is no date at all; a nil `date` when it names a day that does not exist.
-    private func date(_ phrase: String, next: Bool) -> Named? {
+    /// `last`: the latest such day that has been, not the next one.
+    private func date(_ phrase: String, next: Bool, last: Bool = false) -> Named? {
         let month = "(\(Self.months.joined(separator: "|")))", day = "(\\d{1,2})(?:st|nd|rd|th)?", year = "(?:,? (\\d{4}))?"
         var m = 0, d = 0, y = 0
         if let n = Self.named[phrase] { (m, d) = n }
@@ -476,6 +477,7 @@ private struct Parse {
         }
         if y != 0 { return Named(date: real(y)) }
         let this = gregorian.component(.year, from: now), today = gregorian.startOfDay(for: now)
+        if last { return Named(date: (0...8).lazy.compactMap { real(this - $0) }.first { $0 <= today }) }
         return Named(date: (this...(this + 8)).lazy.compactMap(real).first { !next || $0 >= today })
     }
 
@@ -653,6 +655,8 @@ enum Sums {
         } else {
             v = try apply(apply(v, "*", value(a.size)), "/", value(b.size))
         }
-        return said("that's \(show(v)) \(b.plural)")
+        // "Feet", "inches"; "stone" and "kelvin" stay as they are.
+        let one = b.plural == "feet" ? "foot" : b.plural == "inches" ? "inch" : RX.replace("^((?:US (?:fluid )?)?\\w+?)s\\b", b.plural, with: "$1")
+        return said("that's \(show(v)) \(show(v) == "1" ? one : b.plural)")
     }
 }

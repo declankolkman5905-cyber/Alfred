@@ -12,7 +12,7 @@ import Network
 final class LocationService: NSObject, CLLocationManagerDelegate {
     static let shared = LocationService()
     private let manager = CLLocationManager()
-    private var waiters: [CheckedContinuation<CLLocation?, Never>] = []
+    private var waiters: [UUID: CheckedContinuation<CLLocation?, Never>] = [:]
 
     override init() {
         super.init()
@@ -41,20 +41,21 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         if let l = manager.location, Date().timeIntervalSince(l.timestamp) < 600 { return l }
         return await awaitFix(timeout: 10, askWhenInUse: status == .notDetermined)
     }
-    /// One requestLocation round trip, resolved by the delegate or by the timeout.
+    /// One requestLocation round trip, resolved by the delegate or by its own timeout, never by that of an earlier one.
     private func awaitFix(timeout: TimeInterval, askWhenInUse: Bool) async -> CLLocation? {
         await withCheckedContinuation { cont in
             DispatchQueue.main.async {
-                self.waiters.append(cont)
+                let id = UUID()
+                self.waiters[id] = cont
                 if askWhenInUse { self.manager.requestWhenInUseAuthorization() }
                 self.manager.requestLocation()
-                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { self.finish(nil) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { self.waiters.removeValue(forKey: id)?.resume(returning: nil) }
             }
         }
     }
     private func finish(_ l: CLLocation?) {
-        let w = waiters; waiters = []
-        w.forEach { $0.resume(returning: l) }
+        let w = waiters; waiters = [:]
+        w.values.forEach { $0.resume(returning: l) }
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         DispatchQueue.main.async { self.finish(locations.last) }
