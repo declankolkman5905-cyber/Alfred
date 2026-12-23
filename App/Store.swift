@@ -117,6 +117,8 @@ final class Settings: ObservableObject {
     @Published var smallBudget: Int { didSet { Self.d.set(smallBudget, forKey: "smallBudget") } }
     /// Whether a second free AI may step in when Gemini's free limit is used up, and its model.
     @Published var secondAI: Bool { didSet { Self.d.set(secondAI, forKey: "secondAI") } }
+    /// Alfred may be seen outside his app: the floating window and the Lock Screen.
+    @Published var floatButler: Bool { didSet { Self.d.set(floatButler, forKey: "floatButler") } }
     @Published var secondModel: String { didSet { Self.d.set(secondModel, forKey: "secondModel") } }
     /// Only services that cost nothing may be called. On until the owner switches it off.
     @Published var freeOnly: Bool { didSet { Self.d.set(freeOnly, forKey: "freeOnly") } }
@@ -174,6 +176,7 @@ final class Settings: ObservableObject {
         localForEveryday = d.object(forKey: "localForEveryday") as? Bool ?? false
         localModel = d.string(forKey: "localModel") ?? ""
         secondAI = d.object(forKey: "secondAI") as? Bool ?? false
+        floatButler = d.object(forKey: "floatButler") as? Bool ?? false
         secondModel = d.string(forKey: "secondModel") ?? ""
         smallBudget = d.object(forKey: "smallBudget") as? Int ?? ContextBudget.small
         freeOnly = Self.freeOnlyNow
