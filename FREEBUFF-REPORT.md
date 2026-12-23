@@ -27,9 +27,9 @@
 
 - `swiftc -parse` on the changed and new Swift files: no syntax errors.
 - `typecheck-linux/` (Swift 6.1 for Linux, free): the real `App/Store.swift`,
-  `App/FloatingButler.swift` (the real one, with iPhone `isSupported`), `App/FloatingButlerActivity.swift`
-  and the new test file compile; `swift test` passes: 3 tests, 0 failures. The new `App/Voice.swift`
-  block type-checks in a SwiftUI-like ViewBuilder against the real `Settings` and `FloatingButler`.
+  `App/FloatingButler.swift` (the real one, with iPhone `isSupported`) and the new test file
+  compile; `swift test` passes: 3 tests, 0 failures. The new `App/Voice.swift` block type-checks
+  in a SwiftUI-like ViewBuilder against the real `Settings` and `FloatingButler`.
 - Not run: a full iOS build (needs Xcode and the Apple frameworks) and the real
   `sh ../typecheck/quick.sh "$PWD" freebuff` (that script is not in this workspace). The Live
   Activity widget and intents got a syntax check here, not an Xcode build.
