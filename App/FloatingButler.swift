@@ -257,13 +257,3 @@ struct FloatingHost: UIViewRepresentable {
 
     func updateUIView(_ view: LayerView, context: Context) {}
 }
-
-// STAND-IN BEGIN
-enum FloatingPicture {
-    static let size = CGSize(width: 480, height: 688)
-    static func draw(_ scene: FloatingScene, time: Double, since: Double, in ctx: CGContext, art: (String) -> CGImage?) {
-        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-        ctx.fill(CGRect(origin: .zero, size: size))
-    }
-}
-// STAND-IN END
