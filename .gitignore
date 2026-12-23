@@ -1,0 +1,38 @@
+# Secrets and private keys: never commit these.
+.env
+.env.*
+!.env.example
+Secrets.xcconfig
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keystore
+*.jks
+id_rsa
+id_rsa.*
+id_ed25519
+AuthKey_*.p8
+GoogleService-Info.plist
+gha-creds-*.json
+
+# Xcode and build output
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.ipa
+*.dSYM/
+.DS_Store
+
+# Local databases and model weights
+*.db
+*.sqlite
+*.sqlite3
+*.gguf
+models/
