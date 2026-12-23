@@ -106,6 +106,7 @@ targets:
     sources:
       - path: Widgets
       - path: App/TimerActivity.swift
+      - path: App/FloatingButlerActivity.swift
     info:
       path: Widgets/Info.plist
       properties:
