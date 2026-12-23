@@ -1,4 +1,6 @@
 import asyncio
+from datetime import datetime, timezone
+import sqlite3
 
 import pytest
 import aiosqlite
@@ -444,7 +446,7 @@ async def test_monthly_cloud_request_budget_is_atomic_and_persistent(tmp_path) -
     )
     assert sum(results) == 5
     assert await store.reserve_provider_call(provider="gemini", monthly_limit=5) is False
-    assert await store.get_provider_usage() == {"gemini": 5, "anthropic": 0}
+    assert await store.get_provider_usage() == {"gemini": 5, "anthropic": 0, "openai": 0}
     await store.close()
 
 
@@ -455,9 +457,87 @@ async def test_zero_cloud_request_budget_blocks_every_reservation(tmp_path) -> N
 
     assert await store.reserve_provider_call(provider="gemini", monthly_limit=0) is False
     assert await store.reserve_provider_call(provider="anthropic", monthly_limit=0) is False
-    assert await store.get_provider_usage() == {"gemini": 0, "anthropic": 0}
+    assert await store.reserve_provider_call(provider="openai", monthly_limit=0) is False
+    assert await store.get_provider_usage() == {"gemini": 0, "anthropic": 0, "openai": 0}
     await store.close()
 
+
+@pytest.mark.asyncio
+async def test_openai_request_budget_is_atomic_and_persistent(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "openai-usage.db"))
+    await store.initialize()
+
+    results = await asyncio.gather(
+        *[
+            store.reserve_provider_call(provider="openai", monthly_limit=3)
+            for _ in range(8)
+        ]
+    )
+    assert sum(results) == 3
+    assert await store.reserve_provider_call(provider="openai", monthly_limit=3) is False
+    assert (await store.get_provider_usage())["openai"] == 3
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_legacy_usage_ledger_migrates_to_allow_openai(tmp_path) -> None:
+    database_path = tmp_path / "legacy-usage.db"
+    connection = sqlite3.connect(database_path)
+    connection.execute(
+        """
+        CREATE TABLE provider_usage (
+            provider TEXT NOT NULL CHECK (provider IN ('gemini', 'anthropic')),
+            month_utc TEXT NOT NULL,
+            request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+            PRIMARY KEY (provider, month_utc)
+        )
+        """
+    )
+    month_utc = datetime.now(timezone.utc).strftime("%Y-%m")
+    connection.execute(
+        "INSERT INTO provider_usage (provider, month_utc, request_count) VALUES (?, ?, ?)",
+        ("gemini", month_utc, 4),
+    )
+    connection.commit()
+    connection.close()
+
+    store = MemoryStore(str(database_path))
+    await store.initialize()
+    assert await store.get_provider_usage() == {"gemini": 4, "anthropic": 0, "openai": 0}
+    assert await store.reserve_provider_call(provider="openai", monthly_limit=1) is True
+    assert await store.reserve_provider_call(provider="openai", monthly_limit=1) is False
+    assert (await store.get_provider_usage())["openai"] == 1
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_retrieve_memories_matches_common_word_inflections(tmp_path) -> None:
+    store = MemoryStore(str(tmp_path / "ranked-memory-stems.db"))
+    await store.initialize()
+
+    preference = await store.add_memory(
+        client_app="alfred",
+        user_id="user-1",
+        content="The user prefers concise technical summaries.",
+        memory_scope="app",
+    )
+    await store.add_memory(
+        client_app="alfred",
+        user_id="user-1",
+        content="The user plans weekend hiking trips.",
+        memory_scope="app",
+    )
+
+    retrieved = await store.retrieve_memories(
+        client_app="alfred",
+        user_id="user-1",
+        memory_scope="app",
+        query="summarize",
+        limit=5,
+    )
+
+    assert [item["id"] for item in retrieved] == [preference["id"]]
+    await store.close()
 
 
 @pytest.mark.asyncio
