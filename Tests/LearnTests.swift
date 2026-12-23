@@ -208,4 +208,84 @@ import XCTest
         let out = await task.value
         XCTAssertTrue(out.text.contains("I didn't switch the flashlight"), out.text)
     }
+
+    // MARK: review fixes (antigravity seq 45, Freecode seq 47)
+
+    func testEqualsWinsAndTimesInNamesWork() {
+        guard let l = lesson("learn this: 7:30 wake up = say hi") else { return }
+        XCTAssertEqual(l.name, "7:30 wake up")
+        XCTAssertEqual(l.steps.map(\.tool), ["say"])
+        XCTAssertEqual(l.steps[0].args, ["text": "hi"])
+        guard let c = lesson("learn this: Tea time: say put the kettle on") else { return }
+        XCTAssertEqual(c.name, "Tea time")
+        XCTAssertEqual(c.steps[0].args, ["text": "put the kettle on"])
+    }
+
+    func testMixedSeparatorsAndPunctuation() {
+        // A comma step inside a semicolon piece is still a step.
+        guard let d = lesson("learn this: Demo = say hi, flashlight on; say bye") else { return }
+        XCTAssertEqual(d.steps.map(\.tool), ["say", "flashlight", "say"])
+        XCTAssertEqual(d.steps[0].args, ["text": "hi"])
+        XCTAssertEqual(d.steps[1].args, ["on": "true"])
+        XCTAssertEqual(d.steps[2].args, ["text": "bye"])
+        // Punctuation the owner will say or send is kept.
+        XCTAssertEqual(LearnParser.step("say Are you sure?")?.args ?? [:], ["text": "Are you sure?"])
+        XCTAssertEqual(LearnParser.step("say Time to tidy!")?.args ?? [:], ["text": "Time to tidy!"])
+        XCTAssertEqual(LearnParser.step("text 07700900123 saying I am late!")?.args ?? [:], ["to": "07700900123", "body": "I am late!"])
+        XCTAssertEqual(LearnParser.step("email sam@example.com about tea saying bring milk?")?.args ?? [:], ["to": "sam@example.com", "subject": "tea", "body": "bring milk?"])
+        // A final . ! ? on a command is still fine.
+        XCTAssertEqual(LearnParser.step("flashlight on.")?.args ?? [:], ["on": "true"])
+        XCTAssertEqual(LearnParser.step("battery!")?.tool, "device_status")
+        XCTAssertEqual(LearnParser.step("set an alarm for 7 am.")?.args ?? [:], ["time": "07:00", "ask": "no"])
+    }
+
+    func testThenAndCommasInsideWordsStayWhole() {
+        let cases: [(String, String, String)] = [
+            ("say Ready, then go", "say", "Ready, then go"),
+            ("say tidy up then sleep", "say", "tidy up then sleep"),
+            ("text Sam saying I will call then leave", "send_message", "I will call then leave")
+        ]
+        for (sentence, tool, words) in cases {
+            let one = LearnParser.step(sentence)
+            XCTAssertEqual(one?.tool, tool, sentence)
+            XCTAssertEqual(one?.args["text"] ?? one?.args["body"] ?? "", words, sentence)
+        }
+        XCTAssertEqual(LearnParser.step("say a | b")?.args ?? [:], ["text": "a | b"])
+        guard let l = lesson("learn this: Call = text Sam saying I will call then leave") else { return }
+        XCTAssertEqual(l.steps.map(\.tool), ["send_message"])
+        guard let m = lesson("learn this: Mixed = flashlight on, brightness 40") else { return }
+        XCTAssertEqual(m.steps.map(\.tool), ["flashlight", "set_brightness"])
+    }
+
+    func testTypedScreenAcceptsBothForms() {
+        XCTAssertEqual(LearnStore.command("Friday tidy up = say hi"), "learn this: Friday tidy up = say hi")
+        XCTAssertEqual(LearnStore.command("learn this: Friday tidy up = say hi"), "learn this: Friday tidy up = say hi")
+        XCTAssertEqual(LearnStore.command("Alfred, learn this: Friday tidy up = say hi"), "Alfred, learn this: Friday tidy up = say hi")
+    }
+
+    func testLockedPhoneRefusesTeachListAndUnlearn() async {
+        let before = r.list.map(\.id)
+        await DeviceLock.$assumed.withValue(true) { () -> Void in
+            let teach = await learn.heard("learn this: Locked lesson = say hi")
+            XCTAssertEqual(teach?.text, "Unlock your iPhone first, master, and then teach me.")
+            let list = await learn.heard("what have you learned")
+            XCTAssertEqual(list?.text, "Unlock your iPhone first, master, and I'll list them.")
+            let un = await learn.heard("unlearn Good night")
+            XCTAssertEqual(un?.text, "Unlock your iPhone first, master, and then I can forget a routine.")
+        }
+        XCTAssertEqual(r.list.map(\.id), before)
+    }
+
+    func testUnlearnAsksAndRemovesOnYes() async throws {
+        let active = await a.waitUntilActive()
+        try XCTSkipUnless(active, "sheets only show while the app is on screen")
+        _ = await learn.heard("learn this: Friday tidy up = say Time to tidy")
+        let task = Task { await learn.heard("unlearn Friday tidy up") }
+        for _ in 0..<300 where a.consentPrompt == nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(a.consentPrompt?.title, "Delete this routine?")
+        if let sheet = a.consentPrompt { a.resolveConsent(true, requestID: sheet.id) }
+        let done = await task.value
+        XCTAssertEqual(done?.text, "Forgotten “Friday tidy up”, master.")
+        XCTAssertNil(r.match("friday tidy up"))
+    }
 }
