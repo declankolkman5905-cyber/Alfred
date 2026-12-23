@@ -1,3 +1,4 @@
+import CoreLocation
 import EventKit
 import SwiftUI
 
@@ -52,6 +53,11 @@ final class UndoStack: ObservableObject {
 
     func cannot(_ what: String) { beyond = (what, now()) }
 
+    /// The owner erased or replaced his memories: nothing from before is read out or brought back.
+    func forgetMemories() {
+        entries.removeAll { if case .memory = $0.deed { return true } else { return false } }
+    }
+
     func expire() {
         let live = entries.filter { now().timeIntervalSince($0.at) < Self.lasts }
         if live.count != entries.count { entries = live }
@@ -87,7 +93,7 @@ final class UndoStack: ObservableObject {
         keep(.made(item))
     }
 
-    func agenda(_ record: AgendaUndo) async {
+    func agenda(_ record: AgendaUndo, saved: AgendaItem? = nil) async {
         let old = record.old
         let series = "a change to a repeating series"
         switch record.edit {
@@ -98,7 +104,7 @@ final class UndoStack: ObservableObject {
             if record.following && old.kind == .event { cannot(series) } else { keep(.deleted(old)) }
         case .change(let new):
             if record.following { return cannot(series) }
-            guard let after = await AgendaChanges.store.reread(new) else { return cannot("a change I couldn't read back") }
+            guard let after = await AgendaChanges.store.reread(saved ?? new) else { return cannot("a change I couldn't read back") }
             keep(.changed(old: old, now: after))
         }
     }
@@ -172,7 +178,9 @@ final class UndoStack: ObservableObject {
             return added.isEmpty ? "I forgot \(memories(removed.map(\.fact)))" : "I updated \(memories(added))"
         case .note(_, _, let text): return "I added the note \(short(text))"
         case .tone: return "I changed my tone"
-        case .mode(_, let after): return after.quizzing ? "I started a quiz" : after.tutoring ? "I switched tutor mode on" : "I switched tutor mode off"
+        case .mode(let before, let after):
+            if before.quizzing != after.quizzing { return after.quizzing ? "I started a quiz" : "I ended the quiz" }
+            return after.tutoring ? "I switched tutor mode on" : "I switched tutor mode off"
         }
     }
 
@@ -187,7 +195,7 @@ final class UndoStack: ObservableObject {
         case .finished(let i):
             return ("Open \(name(i)) again?", "It will be marked as not done.\n\n\(AgendaRules.card(i, cal))", "Mark as not done", false)
         case .deleted(let i):
-            var note = i.kind == .event ? "\n\nGuests, attachments and place alerts do not come back." : ""
+            var note = i.kind == .event ? "\n\nGuests and attachments do not come back." : ""
             if i.repeats { note += i.kind == .event ? " It comes back once, outside its series." : " The whole series comes back." }
             return ("Bring back \(name(i))?", AgendaRules.card(i, cal) + note, "Bring it back", false)
         case .rings(_, let label, let end, let alarm):
@@ -230,6 +238,7 @@ final class UndoStack: ObservableObject {
     func putBack() async -> String {
         expire()
         if let b = beyond {
+            if DeviceLock.isLocked { return DeviceLock.line }
             beyond = nil
             return "That was \(b.what), master, which can't be undone" + (entries.isEmpty ? "." : "; say “undo” again for the one before.")
         }
@@ -237,7 +246,11 @@ final class UndoStack: ObservableObject {
         guard !busy else { return "One moment, master." }
         busy = true
         defer { busy = false }
-        let sheet = Self.sheet(entry.deed)
+        var sheet = Self.sheet(entry.deed)
+        if case .stopped(let all) = entry.deed, let late = passed(all), !ahead(all).isEmpty {
+            sheet = Self.sheet(.stopped(ahead(all)))
+            sheet?.message += "\n" + late
+        }
         if sheet != nil && DeviceLock.isLocked { return DeviceLock.line }
         if let kind = Self.kind(entry.deed), !(await AgendaChanges.store.allowed(kind)) { return CalendarService.noAccess }
         if let why = await stale(entry.deed) { return drop(entry, why) }
@@ -253,7 +266,7 @@ final class UndoStack: ObservableObject {
                                          spokenYes: sheet.spokenYes, spoken: "\(plan), master?") else {
                 let left = await a.leftScreen(since: trips)
                 log(left ? .waited : .declined, left ? "needs_approval" : "consent_denied")
-                return "I've left it as it is, master. You didn't approve it."
+                return left ? "I need you to open Alfred to approve that, master." : "I've left it as it is, master. You didn't approve it."
             }
             // The sheet can stay up a long while.
             guard entries.contains(where: { $0.id == entry.id }) else { return "That is no longer mine to undo, master." }
@@ -303,7 +316,7 @@ final class UndoStack: ObservableObject {
             if end <= now() { return "That one has already rung, master." }
             return alarm || OfflineTimers.running().contains { $0.id == id } ? nil : changed
         case .stopped(let all):
-            if all.contains(where: { $0.end <= now() }) { return "Its time has already passed, master." }
+            if ahead(all).isEmpty { return "Its time has already passed, master." }
             return OfflineTimers.running().contains { t in all.contains { $0.id == t.id } } ? changed : nil
         case .memory(let added, let removed):
             let facts = MemoryStore.shared.facts
@@ -314,6 +327,14 @@ final class UndoStack: ObservableObject {
         case .tone(_, let after): return toneNow == after ? nil : changed
         case .mode(_, let after): return modeNow == after ? nil : changed
         }
+    }
+
+    /// Of timers cancelled together, those still to ring.
+    private func ahead(_ all: [OfflineTimers.Running]) -> [OfflineTimers.Running] { all.filter { $0.end > now() } }
+
+    private func passed(_ all: [OfflineTimers.Running]) -> String? {
+        let late = all.filter { $0.end <= now() }.map { Self.short($0.label) }
+        return late.isEmpty ? nil : "The time for \(late.joined(separator: " and ")) has already passed."
     }
 
     private struct Silent: Error {}
@@ -339,12 +360,14 @@ final class UndoStack: ObservableObject {
             return "I've cancelled the \(alarm ? "alarm" : "timer") \(Self.short(label)), master."
         case .stopped(let all):
             guard await canRing() else { throw Silent() }
-            for t in all {
+            let late = passed(all).map { " " + $0 } ?? ""
+            let live = ahead(all)
+            for t in live {
                 _ = OfflineTimers.add(label: t.label, end: t.end, id: t.id)
                 await Notify.schedule(title: "⏱ \(t.label) done", body: "Your timer finished.", at: t.end, id: t.id)
                 _ = LiveTimer.start(label: t.label, endDate: t.end)
             }
-            return all.count == 1 ? "The timer is running again, master." : "The timers are running again, master."
+            return (live.count == 1 ? "The timer is running again, master." : "The timers are running again, master.") + late
         case .memory(let added, let removed):
             let memory = MemoryStore.shared
             memory.facts.removeAll { added.contains($0) }
@@ -359,22 +382,34 @@ final class UndoStack: ObservableObject {
             Settings.shared.levels = before.levels
             Settings.shared.mannerRaw = before.manner
             return "I've put my tone back as it was, master."
-        case .mode(let before, _):
+        case .mode(let before, let after):
             Tutor.shared.put(tutoring: before.tutoring, quizzing: before.quizzing)
-            return before.quizzing ? "The quiz is on again, master." : before.tutoring ? "Tutor mode is on again, master." : "Tutor mode is off again, master."
+            if before.quizzing != after.quizzing { return before.quizzing ? "The quiz is on again, master." : "The quiz is off again, master." }
+            return before.tutoring ? "Tutor mode is on again, master." : "Tutor mode is off again, master."
         }
     }
 
-    /// What was brought back is a new object to the iPhone: earlier entries about the old one follow it.
+    /// What was brought back is a new object to the iPhone. Earlier entries about the old one keep what they
+    /// recorded and take the new identifier, so that they can still tell whether anything else touched it.
     private func follow(_ gone: AgendaItem, _ back: AgendaItem) {
-        func same(_ i: AgendaItem) -> Bool { i.id == gone.id && i.start == gone.start }
-        for n in entries.indices {
+        // A series shares one identifier, so there the start tells the occurrences apart.
+        let series = gone.repeats && gone.kind == .event
+        var start = gone.start
+        func ours(_ i: AgendaItem) -> Bool { i.id == gone.id && (!series || i.start == start) }
+        func renamed(_ i: AgendaItem) -> AgendaItem {
+            var j = i
+            (j.id, j.repeats) = (back.id, back.repeats)
+            return j
+        }
+        // As the iPhone reads it back, where the entry saw it just as it was deleted.
+        func moved(_ i: AgendaItem) -> AgendaItem { i == gone ? back : renamed(i) }
+        for n in entries.indices.reversed() {
             switch entries[n].deed {
-            case .made(let i) where same(i): entries[n].deed = .made(back)
-            case .finished(let i) where same(i): entries[n].deed = .finished(back)
-            case .changed(var old, let i) where same(i):
-                old.id = back.id
-                entries[n].deed = .changed(old: old, now: back)
+            case .made(let i) where ours(i): entries[n].deed = .made(moved(i))
+            case .finished(let i) where ours(i): entries[n].deed = .finished(moved(i))
+            case .changed(let old, let i) where ours(i):
+                start = old.start
+                entries[n].deed = .changed(old: renamed(old), now: moved(i))
             default: break
             }
         }
@@ -442,8 +477,16 @@ extension EventKitAgenda {
         try store.save(r, commit: true)
     }
 
-    private static func alarm(_ a: AgendaAlarm) -> EKAlarm {
-        a.date.map { EKAlarm(absoluteDate: $0) } ?? EKAlarm(relativeOffset: a.offset)
+    static func alarm(_ a: AgendaAlarm) -> EKAlarm {
+        let alarm = a.date.map { EKAlarm(absoluteDate: $0) } ?? EKAlarm(relativeOffset: a.offset)
+        if let p = a.place {
+            let spot = EKStructuredLocation(title: p.title)
+            if let lat = p.latitude, let lon = p.longitude { spot.geoLocation = CLLocation(latitude: lat, longitude: lon) }
+            spot.radius = p.radius
+            alarm.structuredLocation = spot
+            alarm.proximity = EKAlarmProximity(rawValue: p.proximity) ?? .none
+        }
+        return alarm
     }
 
     private func due(_ item: AgendaItem) -> DateComponents? {

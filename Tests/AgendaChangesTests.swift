@@ -11,7 +11,7 @@ private final class StandInAgenda: AgendaStore {
         return list.filter { $0.kind == kind && (kind == .reminder || ($0.start! < to && $0.end! >= from)) }
     }
     func reread(_ item: AgendaItem) async -> AgendaItem? { list.first { $0.id == item.id && $0.start == item.start } }
-    func apply(_ edit: AgendaEdit, to item: AgendaItem, following: Bool) async throws { applied.append((edit, item.id, following)) }
+    func apply(_ edit: AgendaEdit, to item: AgendaItem, following: Bool) async throws -> AgendaItem? { applied.append((edit, item.id, following)); return nil }
 }
 
 private let london: Calendar = {

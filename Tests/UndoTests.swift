@@ -1,3 +1,5 @@
+import CoreLocation
+import EventKit
 import XCTest
 @testable import Jarvis
 
@@ -6,6 +8,8 @@ private final class UndoCalendar: AgendaStore {
     var open: [AgendaItem] = []
     var finished: [AgendaItem] = []
     var writes = 0
+    /// As EventKit does: a changed occurrence of a series gets an identifier of its own.
+    var detaches = false
     private var made = 0
     private func index(_ item: AgendaItem) -> Int? { open.firstIndex { $0.id == item.id && (item.kind == .reminder || $0.start == item.start) } }
     func allowed(_ kind: AgendaKind) async -> Bool { true }
@@ -13,14 +17,18 @@ private final class UndoCalendar: AgendaStore {
     func reread(_ item: AgendaItem) async -> AgendaItem? { index(item).map { open[$0] } }
     func find(_ kind: AgendaKind, id: String) async -> AgendaItem? { open.first { $0.id == id } }
     func done(_ item: AgendaItem) async -> AgendaItem? { finished.first { $0.id == item.id } }
-    func apply(_ edit: AgendaEdit, to item: AgendaItem, following: Bool) async throws {
+    func apply(_ edit: AgendaEdit, to item: AgendaItem, following: Bool) async throws -> AgendaItem? {
         guard let n = index(item) else { throw CocoaError(.fileNoSuchFile) }
         writes += 1
         switch edit {
         case .complete: finished.append(open.remove(at: n))
         case .delete: open.remove(at: n)
-        case .change(let new): open[n] = new
+        case .change(var new):
+            if detaches && item.repeats { new.id = item.id.hasSuffix("/1") ? item.id : item.id + "/1" }
+            open[n] = new
+            return new
         }
+        return nil
     }
     func reopen(_ item: AgendaItem) async throws { writes += 1; open += finished.filter { $0.id == item.id }; finished.removeAll { $0.id == item.id } }
     func restore(_ old: AgendaItem, over current: AgendaItem) async throws { try await apply(.change(old), to: current, following: false) }
@@ -306,5 +314,97 @@ final class UndoTests: XCTestCase {
         let moved = await say("undo that")
         XCTAssertTrue(moved.said.contains("changed since"), moved.said)
         XCTAssertEqual(Settings.shared.levels, Personality(1, 1, 1))
+    }
+
+    func testCancelledTimersStillAheadAreStartedAgain() async {
+        let short = OfflineTimers.Running(id: "timer-egg", label: "Eggs", end: Date().addingTimeInterval(60))
+        let long = OfflineTimers.Running(id: "timer-roast", label: "Roast", end: Date().addingTimeInterval(3600))
+        undo.keep(.stopped([short, long]))
+        clock += 120
+        let back = await say("undo")
+        XCTAssertTrue(back.sheet?.message.contains("The time for “Eggs” has already passed.") == true, back.said)
+        XCTAssertTrue(back.said.contains("Eggs"), back.said)
+        XCTAssertEqual(OfflineTimers.running().map(\.id), [long.id], back.said)
+    }
+
+    func testCreateChangeChangeDeleteComeAllTheWayBack() async {
+        store.open = [reminder("r", "Buy milk")]
+        await undo.made(.reminder, id: "r")
+        await tool("change_reminder", ["find": "milk", "title": "Buy oat milk"])
+        let next = AgendaChanges.calendar.dateComponents([.year, .month, .day], from: day.addingTimeInterval(172_800))
+        await tool("change_reminder", ["find": "oat", "date": String(format: "%04d-%02d-%02d", next.year!, next.month!, next.day!)])
+        await tool("delete_reminder", ["find": "oat"])
+        for _ in 0..<3 { _ = await say("undo") }
+        XCTAssertEqual(store.open.map(\.title), ["Buy milk"])
+        XCTAssertEqual(store.open.map(\.start), [day])
+        let last = await say("undo")
+        XCTAssertNotNil(last.sheet, last.said)
+        XCTAssertTrue(store.open.isEmpty, last.said)
+    }
+
+    func testAnOccurrenceWithANewIdentifierStillGoesBack() async {
+        store.detaches = true
+        store.open = [event("s", "Gym", repeats: true)]
+        await tool("change_event", ["find": "gym", "title": "Swim"])
+        await tool("change_event", ["find": "swim", "place": "Pool"])
+        _ = await say("undo")
+        let back = await say("undo")
+        XCTAssertNotNil(back.sheet, back.said)
+        XCTAssertEqual(store.open.map(\.title), ["Gym"], back.said)
+        XCTAssertEqual(store.open.map(\.location), [""])
+    }
+
+    func testAPlaceAlertIsReadAndMadeAgain() {
+        let store = EKEventStore()
+        let r = EKReminder(eventStore: store)
+        let spot = EKStructuredLocation(title: "Shop")
+        spot.geoLocation = CLLocation(latitude: 1.5, longitude: 2.5)
+        spot.radius = 100
+        let alarm = EKAlarm()
+        alarm.structuredLocation = spot
+        alarm.proximity = .enter
+        r.addAlarm(alarm)
+        let made = EventKitAgenda.alarms(r).map(EventKitAgenda.alarm)
+        XCTAssertEqual(made.first?.structuredLocation?.title, "Shop")
+        XCTAssertEqual(made.first?.structuredLocation?.geoLocation?.coordinate.longitude, 2.5)
+        XCTAssertEqual(made.first?.structuredLocation?.radius, 100)
+        XCTAssertEqual(made.first?.proximity, .enter)
+    }
+
+    func testErasedMemoriesAreNeitherReadOutNorBroughtBack() async {
+        let memory = MemoryStore.shared
+        _ = undo.memory { memory.remember("The spare key is under the blue pot") }
+        _ = undo.memory { memory.delete(memory.facts) }
+        memory.clearAll()
+        let list = await say("what can you undo").said
+        XCTAssertFalse(list.contains("blue pot"), list)
+        _ = await say("undo")
+        XCTAssertTrue(memory.facts.isEmpty)
+    }
+
+    func testALockedPhoneDoesNotNameWhatCannotBeUndone() async {
+        undo.opened("call")
+        let line = await DeviceLock.$assumed.withValue(true) { await undo.heard("undo that") }
+        XCTAssertEqual(line, DeviceLock.line)
+        XCTAssertNotNil(undo.beyond)
+    }
+
+    func testLeavingTheAppIsNotCalledARefusal() async {
+        store.open = [reminder("r", "Buy milk")]
+        await undo.made(.reminder, id: "r")
+        let gone = await say("undo", false, meanwhile: { self.a.appEnteredBackground() })
+        XCTAssertTrue(gone.said.contains("open Alfred"), gone.said)
+        XCTAssertEqual(store.writes, 0)
+    }
+
+    func testAQuizIsNotCalledTutorMode() async {
+        _ = await say("quiz me on France")
+        XCTAssertEqual(undo.offered, "I started a quiz")
+        _ = await say("stop the quiz")
+        XCTAssertEqual(undo.offered, "I ended the quiz")
+        let on = await say("undo")
+        XCTAssertTrue(on.said.contains("quiz is on again"), on.said)
+        _ = await say("undo")
+        XCTAssertFalse(Tutor.shared.quizzing)
     }
 }
