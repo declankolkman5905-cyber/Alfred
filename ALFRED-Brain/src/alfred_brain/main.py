@@ -371,6 +371,20 @@ async def delete_memory(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+_PROVIDER_DISPLAY_NAMES = {
+    "local": "the local model",
+    "gemini": "Gemini",
+    "openai": "ChatGPT (OpenAI)",
+    "claude": "Claude",
+    "collaborative": "local + Claude collaboration",
+}
+
+
+def describe_provider(provider_name: str) -> str:
+    """Return a readable name for the provider that actually answered."""
+    return _PROVIDER_DISPLAY_NAMES.get(provider_name, provider_name)
+
+
 def choose_provider(
     payload: ChatRequest,
     settings: Settings,
@@ -521,20 +535,23 @@ async def chat(
             and settings.gemini_enabled
             and usage["gemini"] >= settings.gemini_monthly_request_limit
         ):
-            route_reason = "Gemini monthly request budget is exhausted; using local Ollama."
+            route_reason = (
+                "Gemini monthly request budget is exhausted; "
+                f"using {describe_provider(provider_name)}."
+            )
         elif (
             task_tier.value == "collaborative"
             and settings.anthropic_enabled
             and settings.claude_collaboration_enabled
             and usage["anthropic"] >= settings.anthropic_monthly_request_limit
         ):
-            route_reason = (
-                "Anthropic monthly request budget is exhausted; using Gemini without "
-                "claiming a Claude review."
-                if provider_name == "gemini"
-                else "Anthropic monthly request budget is exhausted; using local inference "
-                "without claiming a Claude review."
-            )
+            if provider_name in {"claude", "collaborative"}:
+                route_reason = "Anthropic monthly request budget is exhausted; using Claude."
+            else:
+                route_reason = (
+                    "Anthropic monthly request budget is exhausted; "
+                    f"using {describe_provider(provider_name)} without claiming a Claude review."
+                )
         elif (
             task_tier.value == "openai"
             and settings.openai_enabled
@@ -542,9 +559,8 @@ async def chat(
             and provider_name != "openai"
         ):
             route_reason = (
-                "OpenAI monthly request budget is exhausted; using local Ollama."
-                if provider_name == "local"
-                else f"OpenAI monthly request budget is exhausted; using {provider_name} instead."
+                "OpenAI monthly request budget is exhausted; "
+                f"using {describe_provider(provider_name)} instead."
             )
     provider = providers.get(provider_name)
     if provider is None:
@@ -564,7 +580,10 @@ async def chat(
             if automatic_route and "local" in providers:
                 provider_name = "local"
                 provider = providers["local"]
-                route_reason = "Gemini monthly request budget is exhausted; using local Ollama."
+                route_reason = (
+                    "Gemini monthly request budget is exhausted; "
+                    f"using {describe_provider(provider_name)}."
+                )
             else:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -579,7 +598,10 @@ async def chat(
             if automatic_route and "local" in providers:
                 provider_name = "local"
                 provider = providers["local"]
-                route_reason = "Anthropic monthly request budget is exhausted; using local Ollama."
+                route_reason = (
+                    "Anthropic monthly request budget is exhausted; "
+                    f"using {describe_provider(provider_name)}."
+                )
             else:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -594,7 +616,10 @@ async def chat(
             if automatic_route and "local" in providers:
                 provider_name = "local"
                 provider = providers["local"]
-                route_reason = "OpenAI monthly request budget is exhausted; using local Ollama."
+                route_reason = (
+                    "OpenAI monthly request budget is exhausted; "
+                    f"using {describe_provider(provider_name)}."
+                )
             else:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
