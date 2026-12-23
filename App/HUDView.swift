@@ -5,6 +5,7 @@ import PhotosUI
 
 struct RootView: View {
     @ObservedObject private var assistant = Assistant.shared
+    @ObservedObject private var focusShield = Assistant.shared.focusShield
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = 0
 
@@ -46,7 +47,10 @@ struct RootView: View {
             if Assistant.asksToListen(url) { Assistant.shared.faceTap() }
         }
         // iOS may say only now that the iPhone is unlocked; what waited for that comes up.
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in assistant.runWaiting() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            assistant.runWaiting()
+            assistant.focusShieldAccessChanged()
+        }
     }
 }
 
@@ -269,6 +273,7 @@ struct HUDView: View {
     @ObservedObject private var a = Assistant.shared
     @ObservedObject private var voice = Assistant.shared.voice
     @ObservedObject private var settings = Settings.shared
+    @ObservedObject private var focusShield = Assistant.shared.focusShield
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var typed = ""
@@ -311,6 +316,13 @@ struct HUDView: View {
                 Text(a.phase.rawValue.uppercased())
                     .font(.system(.caption, design: .monospaced)).tracking(4).foregroundStyle(Theme.accent)
                     .lineLimit(1).minimumScaleFactor(0.3)   // the tracking does not shrink with the letters
+                if focusShield.isActive {
+                    Label("FOCUS SHIELD ACTIVE", systemImage: "moon.stars.fill")
+                        .font(.system(.caption2, design: .monospaced))
+                        .tracking(2)
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityLabel("Focus Shield is active")
+                }
                 TutorMark()
                 if !voice.heard.isEmpty && (a.phase == .heard || a.phase == .listening) {
                     Text("“\(voice.heard)”").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
