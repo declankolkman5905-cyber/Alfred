@@ -774,6 +774,24 @@ final class Assistant: ObservableObject {
 
     private func localCommand(_ text: String) -> String? {
         let t = Self.nameless(text)
+        if !OfflineBrain.shared.awaitsAnswer,
+           case let .rehearse(name, explicit)? = RoutineRehearsalCommand.parse(text) {
+            let routines = Routines.shared
+            guard !routines.unreadable else { return Routines.unreadableLine }
+            if let routine = RoutineRehearsalRules.findRoutine(named: name, in: routines.list) {
+                switch RoutineRehearsalRules.make(for: routine, isLocked: DeviceLock.isLocked) {
+                case .success(let script):
+                    return script.spoken
+                case .failure(.noSteps):
+                    return "That routine has no steps to rehearse, master."
+                case .failure(.tooManySteps):
+                    return "That routine has too many steps for me to rehearse safely, master."
+                case .failure(.invalidStep(let problem)):
+                    return "I won't rehearse that routine, master. \(problem)"
+                }
+            }
+            return explicit ? "I couldn't find a saved routine by that name, master." : nil
+        }
         // In a quiz, "how many questions are left" is about the quiz.
         if !Tutor.shared.quizzing || t.range(of: "\\b(today|ai)\\b", options: .regularExpression) != nil,
            let line = UsageToday.shared.answer(to: t) { return line }
