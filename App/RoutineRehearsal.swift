@@ -31,7 +31,7 @@ enum RoutineRehearsalCommand: Equatable {
     }
 }
 
-enum RoutineRehearsalProblem: Equatable {
+enum RoutineRehearsalProblem: Error, Equatable {
     case noSteps
     case tooManySteps
     case invalidStep(String)
