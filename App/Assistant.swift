@@ -69,7 +69,16 @@ final class Assistant: ObservableObject {
 
     let voice = VoiceEngine()
     let settings = Settings.shared
-    private var current: Task<Void, Never>?
+    /// The questions at work and waiting; the rule is written there.
+    let line = QuestionLine()
+    /// Asks the AI. Tests put a slow one in its place.
+    var think: (String, ImageInput?, ToolSession) async throws -> AgentOutcome = { try await Agent.run($0, image: $1, session: $2) }
+    /// What the request at work has done, and the same for the last one that was stopped.
+    private var working: DoneActs?
+    private var stopped: DoneActs?
+    /// Times Stop was pressed or said: an action on its way to opening checks it.
+    private var stops = 0
+    private var openedAt = Date.distantPast
     private var consentContinuation: CheckedContinuation<Bool, Never>?
     private var consentRequestID: UUID?
     private(set) var booted = false
@@ -131,6 +140,39 @@ final class Assistant: ObservableObject {
     func appEnteredBackground() {
         backgroundCount += 1
         resolveConsent(false)
+        // Alfred himself has just opened Maps or Messages: the next question goes on, but in writing.
+        if Date().timeIntervalSince(openedAt) < 5 { line.silence() } else { cutShort() }
+    }
+
+    /// A call, Siri, headphones pulled out or leaving Alfred: speech and work end, and neither starts again by itself.
+    /// A question whose sheet is up stays for a tap, and is then answered in writing.
+    func cutShort() {
+        guard !pilotActive else { return }
+        keepSpeakingAction()
+        guard consentPrompt == nil else { line.silence(); return }
+        guard !line.isIdle || voice.mode == .speaking || phase == .thinking else { return }
+        turn += 1
+        endQuestions("Cut short. Please ask me again, master.")
+        if voice.mode == .speaking { voice.hush() }
+        if voice.mode == .busy { voice.resume() }
+        if voice.mode != .command { phase = settings.alwaysListen && voice.isRunning ? .listening : .sleeping }
+    }
+
+    private func endQuestions(_ why: String) {
+        if let working { stopped = working }
+        working = nil
+        let n = line.endAll()
+        if n > 0 { addLog("system", n == 1 ? why : "\(why) \(n) questions were not answered.") }
+    }
+
+    /// Waits until the owner has finished talking and no sheet is up; with `speechToo`, also for Alfred's last words and
+    /// for the action being opened. False if the question was ended meanwhile.
+    private func quiet(speechToo: Bool = true) async -> Bool {
+        while !Task.isCancelled, voice.mode == .command || consentPrompt != nil
+                || (speechToo && (voice.mode == .speaking || [.preparing, .approving, .executing].contains(phase))) {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return !Task.isCancelled
     }
 
     /// Siri, a notification or a cold launch can arrive just before the app is active: waits up to about 3 s.
@@ -155,14 +197,14 @@ final class Assistant: ObservableObject {
 
     /// Presents what was kept for a better moment, the action first. True if something started.
     @discardableResult
-    func runWaiting() -> Bool {
-        guard !ownerTalks else { return false }   // the end of that turn comes back here
+    func runWaiting(agenda: Bool = true) -> Bool {
+        guard !ownerTalks, line.isIdle else { return false }   // the end of that turn comes back here
         if let a = pendingAction, canAsk, a.preapproved || !pilotOpen {
             pendingAction = nil
             open(a)
             return true
         }
-        if agendaPending && canAsk && !pilotOpen {
+        if agenda && agendaPending && canAsk && !pilotOpen {
             agendaPending = false
             giveAgenda()
             return true
@@ -171,8 +213,8 @@ final class Assistant: ObservableObject {
     }
 
     /// The way out of an action or a turn: run what waits, else listen again or stand by.
-    private func standDown() {
-        guard consentPrompt == nil, !runWaiting() else { return }
+    private func standDown(agenda: Bool = true) {
+        guard consentPrompt == nil, !runWaiting(agenda: agenda) else { return }
         if !pilotActive {
             if voice.mode == .busy {
                 voice.resume()
@@ -180,6 +222,7 @@ final class Assistant: ObservableObject {
                 voice.start()
             }
         }
+        guard line.isIdle else { phase = .thinking; return }
         phase = !pilotActive && voice.isRunning && (settings.alwaysListen || voice.mode == .command) ? .listening : .sleeping
     }
 
@@ -191,8 +234,8 @@ final class Assistant: ObservableObject {
         turn += 1
         let t = turn
         voiceAnswer = nil
-        voice.stopSpeaking()
-        current?.cancel()
+        voice.hush()
+        endQuestions("Stopped.")
         promptedOnce = true
         let go = { [weak self] in
             guard let self = self, self.turn == t else { return }
@@ -200,7 +243,12 @@ final class Assistant: ObservableObject {
             self.voice.listenForCommand()
         }
         guard micReady else {
-            VoiceEngine.requestPermissions { [weak self] ok in self?.micReady = ok; if ok { go() } }
+            phase = .sleeping   // nothing is at work while iPhone asks
+            VoiceEngine.requestPermissions { [weak self] ok in
+                guard let self = self else { return }
+                self.micReady = ok
+                if ok { go() } else if self.turn == t { self.standDown() }
+            }
             return
         }
         if greet {
@@ -217,9 +265,10 @@ final class Assistant: ObservableObject {
         if let prompt = consentPrompt { heardOverSheet(text, prompt.id); return }
         if Self.isOnlyName(text) { heardNothing(); return }
         promptedOnce = false
+        if stopNow(text) { greetNext = false; return }
         addLog("you", text)
         let photo = takePendingPhoto()
-        if takeGreeting() {
+        if takeGreeting() && line.isIdle {
             // The command comes right after the tea line; the agenda is skipped.
             speakTea { [weak self] in self?.run(text, speak: true, image: photo) }
         } else {
@@ -232,7 +281,7 @@ final class Assistant: ObservableObject {
         let t = Self.nameless(text)
         if Self.stopsPilot(t) {
             pilot?.stop()   // "stop the screen pilot" names a screen, but not the share
-        } else if t == "stop" || t == "cancel" || t.hasPrefix("stop ") {
+        } else if Self.meansStop(t) || t.hasPrefix("stop ") {
             if t.contains("shar") || t.contains("screen") { stopSharing() } else { pilot?.stop() }
         }
         phase = .sleeping
@@ -264,10 +313,9 @@ final class Assistant: ObservableObject {
     /// Today's agenda, at the wake word or an arrival notification. Both are the owner's own word or tap, so
     /// smart mode reads it at once, but never on a locked iPhone. It is composed on-device either way.
     private func giveAgenda() {
-        guard consentContinuation == nil, consentPrompt == nil else { agendaPending = true; return }
+        guard consentContinuation == nil, consentPrompt == nil, line.isIdle else { agendaPending = true; return }
         keepSpeakingAction()
         turn += 1
-        current?.cancel()
         voice.stopSpeaking()
         let t = turn
         let backgrounds = backgroundCount
@@ -381,7 +429,7 @@ final class Assistant: ObservableObject {
         if pilotActive { heardDuringPilot(""); return }
         if let ask = voiceAnswer { heardAnswer("", ask); return }
         if let prompt = consentPrompt { heardOverSheet("", prompt.id); return }
-        if takeGreeting() {
+        if takeGreeting() && line.isIdle {
             promptedOnce = true  // a second silence ends the turn instead of asking again
             speakTea { [weak self] in self?.giveAgenda() }
             return
@@ -404,7 +452,7 @@ final class Assistant: ObservableObject {
     /// Typed requests (and camera/screen questions) from the app.
     func ask(_ text: String, image: UIImage? = nil, speak: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        guard !t.isEmpty, !stopNow(t) else { return }
         addLog("you", t)
         let pending = takePendingPhoto()   // a picked photo goes with this question or is dropped, never with a later one
         let img = image?.jpegBase64().map { ImageInput(mime: "image/jpeg", base64: $0) } ?? pending
@@ -419,26 +467,50 @@ final class Assistant: ObservableObject {
     }
 
     func run(_ text: String, speak: Bool, image: ImageInput? = nil, appPrompt: Bool = false) {
-        keepSpeakingAction()
-        turn += 1
-        current?.cancel()
-        if voice.mode == .speaking && !pilotActive { voice.hush() }
-        promptedOnce = false
-        phase = .thinking
-        current = Task { [weak self] in
+        let first = line.isIdle
+        if first { startTurn() } else if voice.mode != .command && [.sleeping, .listening, .heard].contains(phase) { phase = .thinking }
+        line.add { [weak self] id in
             guard let self = self else { return }
+            if !first {
+                guard await self.quiet() else { return }
+                self.startTurn()
+            }
             let out = await self.process(text, image: image, appPrompt: appPrompt)
             if Task.isCancelled { return }
             if !out.text.isEmpty { self.addLog(self.settings.name, out.text) }
-            if speak && !out.text.isEmpty { self.respond(out) } else { self.finish(out, spoken: false) }
+            if speak && !out.text.isEmpty && self.line.speaks(id) {
+                // The owner may be asking the next thing, and a sheet's yes or no must not be mixed up with this answer.
+                guard await self.quiet(speechToo: false) else { return }
+            }
+            self.line.done(id)
+            if speak && !out.text.isEmpty && self.line.speaks(id) { self.respond(out) } else { self.finish(out, spoken: false) }
         }
+    }
+
+    /// A question asked while he speaks ends that speech; its action waits.
+    private func startTurn() {
+        keepSpeakingAction()
+        turn += 1
+        if voice.mode == .speaking && !pilotActive { voice.hush() }
+        promptedOnce = false
+        phase = .thinking
+    }
+
+    /// "Stop" while he works or speaks goes ahead of every question. True if that is what was said.
+    private func stopNow(_ text: String) -> Bool {
+        guard !pilotActive, !line.isIdle || voice.mode == .speaking || phase.tapStops, Self.meansStop(Self.nameless(text), atWork: true) else { return false }
+        addLog("you", text)
+        pilot?.stop()
+        cancelCurrent()
+        return true
     }
 
     /// Stop. `keepWaiting` is for a face tap or the widget, which must not drop what waits.
     func cancelCurrent(keepWaiting: Bool = false) {
         speakingAction = nil
         turn += 1
-        current?.cancel()
+        stops += 1
+        endQuestions("Stopped.")
         resolveConsent(false)
         if !keepWaiting {
             pendingAction = nil
@@ -453,8 +525,8 @@ final class Assistant: ObservableObject {
     /// A pilot run starts: end any turn and keep the app alive in the background with silent audio. A wake-word
     /// microphone already running stays on; the pilotActive guards ignore it, so neither side's speech replaces the other's.
     func pilotBegan() {
+        endQuestions("Stopped.")
         pilotActive = true
-        current?.cancel()
         promptedOnce = false
         voice.beginKeepAlive()
         phase = .sleeping
@@ -473,15 +545,24 @@ final class Assistant: ObservableObject {
 
     /// Answers without opening the app (used by the "Ask Jarvis" shortcut action).
     func answer(_ text: String, speak: Bool) async -> String {
+        if stopNow(text) { return "Very good." }
         addLog("you", text)
-        let before = phase
-        let out = await process(text, image: nil)
-        // A tool leaves its phase behind; one with a sheet up belongs to another request.
-        if [.reading, .preparing, .approving, .executing].contains(phase) && consentPrompt == nil { phase = before }
-        addLog(settings.name, out.text)
-        if let a = out.actions.first { perform(a) }
-        let spoken = Agent.speakable(out.text)
-        if speak && !pilotActive { voice.speak(spoken) }
+        var spoken = "I was stopped before I could answer that, master."
+        let first = line.isIdle
+        let task = line.add { [self] id in
+            if !first { guard await quiet() else { return } }
+            let before = phase
+            let out = await process(text, image: nil)
+            if Task.isCancelled { return }
+            line.done(id)
+            // A tool leaves its phase behind; one with a sheet up belongs to another request.
+            if [.reading, .preparing, .approving, .executing].contains(phase) && consentPrompt == nil { phase = before }
+            addLog(settings.name, out.text)
+            if let a = out.actions.first { perform(a) }
+            spoken = Agent.speakable(out.text)
+            if speak && !pilotActive && line.speaks(id) { voice.speak(spoken) }
+        }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         return spoken
     }
 
@@ -497,6 +578,7 @@ final class Assistant: ObservableObject {
     private func localCommand(_ text: String) -> String? {
         let t = Self.nameless(text)
         if let line = UsageToday.shared.answer(to: t) { return line }
+        if let stopped, Self.asksWhatWasDone(t) { return stopped.said }
         if Self.stopsPilot(t), let p = pilot, p.waiting || p.running {
             pendingAction = nil; p.stop()
             return "Very good. The pilot has stopped."
@@ -510,12 +592,12 @@ final class Assistant: ObservableObject {
             ActionLogStore.shared.record(tool: "stop_sharing", outcome: .done, code: "ok")
             return running ? "Sharing is ending, master; iPhone shows a short notice." : "Sharing is already off, master."
         }
-        if ["stop", "cancel", "never mind", "nevermind"].contains(t) { pendingAction = nil; pilot?.stop() }   // as the Stop buttons do
+        if Self.meansStop(t) { pendingAction = nil; pilot?.stop() }   // as the Stop buttons do
         if pendingAction != nil, Self.spokenAnswer(text) == false || ["stop that", "stop it", "cancel that", "cancel it", "don't do that", "forget it"].contains(t) {
             pendingAction = nil
             return "Very good."
         }
-        if ["stop", "cancel", "never mind", "nevermind", "that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
+        if Self.meansStop(t) || ["that's all", "thats all", "thanks", "thank you", "goodbye", "bye", "no thanks"].contains(t) {
             return "Very good."
         }
         if ["stop listening", "go to sleep", "sleep mode", "mute"].contains(t) {
@@ -532,6 +614,25 @@ final class Assistant: ObservableObject {
     }
 
     private func process(_ text: String, image: ImageInput?, appPrompt: Bool = false) async -> AgentOutcome {
+        let acts = DoneActs()
+        working = acts
+        let out = await DoneActs.$current.withValue(acts) { await reply(to: text, image: image, appPrompt: appPrompt) }
+        if working === acts { working = nil }
+        guard Task.isCancelled else {
+            if out.service != nil { stopped = nil }
+            return out
+        }
+        if !acts.isEmpty {
+            // The next request has to know, or it would do the same again.
+            let store = MemoryStore.shared
+            addLog(settings.name, acts.said)
+            store.addTurn(text, acts.said, outside: store.sessionTurns().last?.carriesOthersWords == true || acts.sawOthersWords,
+                          service: settings.provider, isPrivate: true, memories: true)
+        }
+        return AgentOutcome(text: "", actions: [])
+    }
+
+    private func reply(to text: String, image: ImageInput?, appPrompt: Bool) async -> AgentOutcome {
         if let kept = OfflineBrain.shared.answerOffer(text) { return AgentOutcome(text: kept, actions: []) }
         if let quick = localCommand(text) { return AgentOutcome(text: quick, actions: []) }
         // Needs no AI service and opens nothing.
@@ -543,7 +644,8 @@ final class Assistant: ObservableObject {
             }
             let session = ToolSession()
             session.appPrompt = appPrompt
-            let out = try await OfflineBrain.shared.turn(text, photo: image != nil) { try await Agent.run(text, image: image, session: session) }
+            let out = try await OfflineBrain.shared.turn(text, photo: image != nil) { try await think(text, image, session) }
+            try Task.checkCancellation()
             if out.service != nil { Tutor.shared.answered(out.text) }
             // A line Alfred says without asking any service is no exchange: saved, it would hide what came before it.
             if out.service != nil {
@@ -586,7 +688,7 @@ final class Assistant: ObservableObject {
         }
         guard !pilotActive else { return }
         let asked = out.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
-        if spoken && settings.followUp && asked && pendingAction == nil && consentPrompt == nil {
+        if spoken && settings.followUp && asked && line.isIdle && pendingAction == nil && consentPrompt == nil {
             promptedOnce = true
             phase = .listening
             voice.listenForCommand(timeout: 6)
@@ -671,8 +773,16 @@ final class Assistant: ObservableObject {
               consentPrompt == nil, a.preapproved || !pilotOpen else { hold(a); return }
         phase = .preparing
         if a.preapproved { openAndLog(a); return }
-        let backgrounds = backgroundCount
+        let backgrounds = backgroundCount, stopsBefore = stops
+        /// Stop was pressed meanwhile, perhaps during Face ID: nothing opens and nothing more is said.
+        func wasStopped() -> Bool {
+            guard stops != stopsBefore else { return false }
+            ActionLogStore.shared.record(tool: a.tool, outcome: .declined, code: "stopped")
+            standDown()
+            return true
+        }
         Task {
+            if wasStopped() { return }
             // Checked again with nothing suspending before the prompt: another may have got in first.
             guard canAsk, !pilotOpen else { hold(a); return }
             let what = a.label.components(separatedBy: "; ")[0]
@@ -684,6 +794,7 @@ final class Assistant: ObservableObject {
                 spokenYes: !ActionGate.needsOwner(a.origin),
                 spoken: "Shall I go ahead? \(what)."
             )
+            if wasStopped() { return }
             guard approved else {
                 if await leftScreen(since: backgrounds) { hold(a) } else { refuse(a, code: "consent_denied") }
                 return
@@ -692,7 +803,9 @@ final class Assistant: ObservableObject {
             if ActionGate.needsOwner(a.origin) {
                 phase = .approving
                 let reason = ActionGate.reason(assistant: settings.name, label: a.label)
-                guard await ownerConfirms(reason) else {
+                let confirmed = await ownerConfirms(reason)
+                if wasStopped() { return }
+                guard confirmed else {
                     if await leftScreen(since: backgrounds) { hold(a) } else { refuse(a, code: "not_confirmed") }
                     return
                 }
@@ -815,7 +928,7 @@ final class Assistant: ObservableObject {
     }
 
     /// A call, Siri, an alarm or the microphone going off cut the turn short: a sheet stays up for a tap, and a
-    /// reply's action waits for voiceSettled() or the return to the app.
+    /// reply's action waits for voiceSettled() or the return to the app. What a call does to the work: cutShort().
     func voiceInterrupted() {
         keepSpeakingAction()
         promptedOnce = false
@@ -825,8 +938,9 @@ final class Assistant: ObservableObject {
     }
 
     /// The voice engine has restarted or stopped: ends the turn that was cut short, but not one still at work.
+    /// He doesn't begin to talk by himself here: the agenda waits for the owner.
     func voiceSettled() {
-        if [.sleeping, .listening, .heard].contains(phase) { standDown() }
+        if [.sleeping, .listening, .heard].contains(phase) { standDown(agenda: false) }
     }
 
     /// The sample in Settings. A turn it cuts off ends after it.
@@ -873,11 +987,13 @@ final class Assistant: ObservableObject {
         // These destinations open a composer, call confirmation, search results, or a route;
         // Alfred has not sent the message, completed the call, started playback, or begun navigation.
         let leavesFinalStepToOwner = ["send_message", "send_email", "call", "directions", "play_music"].contains(tool)
+        openedAt = Date()
         UIApplication.shared.open(a.url, options: [:]) { [weak self] ok in
             let outcome: ActionOutcome = !ok ? .failed : (leavesFinalStepToOwner ? .opened : .done)
             let code = !ok ? "open_failed" : (leavesFinalStepToOwner ? "opened_for_review" : "ok")
             ActionLogStore.shared.record(tool: tool, outcome: outcome, code: code)
             Task { @MainActor in
+                if !ok { self?.openedAt = .distantPast }
                 self?.standDown()
             }
         }

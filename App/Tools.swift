@@ -99,6 +99,8 @@ final class ToolSession {
     var locked = false
     /// Links listed by this turn's searches; never links from the text of a page.
     var seenLinks: Set<String> = []
+    /// What was done, shared by everything that works on the same question.
+    let acts = DoneActs.current ?? DoneActs()
 }
 
 /// A read approval is cached only for the resource and purpose the owner actually approved.
@@ -337,10 +339,18 @@ enum Tools {
             return "Not done: the tool \(name) isn't available here."
         }
         env.tool = name
+        if let first = env.session.acts.earlier(name, a) {
+            env.failureCode = first.code
+            return first.text
+        }
         env.failureCode = nil
         env.phaseBeforeAction = nil
         let queuedBefore = env.actions.count
+        env.session.acts.begin(name)
         let result = await dispatch(name, a, env: env)
+        env.session.acts.end(name, a, result: result, code: env.failureCode ?? (isServiceFailure(result) ? "save_failed" : nil),
+                             acted: env.phaseBeforeAction != nil, queued: env.actions.count > queuedBefore)
+        if env.sawOutsideContent { env.session.acts.sawOthersWords = true }
         // No reply may be coming to move the phase on (a background job), so it must not stay at executing.
         if let before = env.phaseBeforeAction {
             await MainActor.run { if Assistant.shared.phase == .executing { Assistant.shared.phase = before } }
@@ -420,6 +430,12 @@ enum Tools {
                 await MainActor.run { if Assistant.shared.phase == .approving { Assistant.shared.phase = before } }
                 return false
             }
+        }
+        // Stop may have been pressed during Face ID.
+        guard !Task.isCancelled else {
+            env.failureCode = "consent_denied"
+            await MainActor.run { if Assistant.shared.phase == .approving { Assistant.shared.phase = before } }
+            return false
         }
         if consumeBudget { env.sideEffectCount += 1 }
         env.phaseBeforeAction = before

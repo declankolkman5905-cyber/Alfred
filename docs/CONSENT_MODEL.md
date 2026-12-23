@@ -58,7 +58,10 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - A phone call, Siri or an alarm stops him asking aloud. The sheet stays for a tap.
 - If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".
-- Pressing Stop, or saying it, drops an action he had waiting.
+- Pressing Stop, or saying it, drops an action he had waiting. It also works during Face ID: nothing opens after it.
+- "Stop" or "that's enough" as the whole sentence ends what he is doing and saying, and every question still waiting. So do Talk, a phone call, Siri, headphones pulled out and leaving Alfred, but these keep a waiting action, and a call leaves an open sheet for a tap. He never starts to speak again by himself. Ask "what did you do?" to hear what was already done.
+- Questions are answered one at a time, in the order you asked them, so a sheet for one never answers for another.
+- If the AI asks for the same thing twice in one request, it is done once, and one you refused is not asked again. Asking again yourself is a new request.
 - On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. He then gets no memories and nothing of what was said before, and does not read out the agenda or look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen. Memories cannot be saved or deleted either. He says to unlock it first. Questions, news, timers and new reminders still work, and so does the weather where the iPhone is or in a place you name, never in your saved home city. iOS counts an iPhone as locked from about ten seconds after it locks. Without a passcode iOS never counts as locked.
 
 ## Which AI service answers
@@ -98,6 +101,7 @@ Only the owner starts these, in Settings, and each needs Face ID or the passcode
 - Tests/ConsentPolicyTests.swift: the same rules as tables
 - App/Tools.swift: askRead, askAction and the web check, before a tool runs
 - App/Brain.swift: when a screen picture is attached, and what an agent may use
+- App/TurnOrder.swift: the order of questions, doubles and what "stop" means; Tests/TurnOrderTests.swift
 - App/Assistant.swift: requestConsent, spoken answers and waiting actions
 - App/HUDView.swift: the sheet
 - App/ActionLog.swift: the log
