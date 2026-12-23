@@ -57,7 +57,7 @@ One free Google Gemini key from [aistudio.google.com/apikey](https://aistudio.go
 
 ## Build it
 
-You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup) Python 3, and access to the private kernel repository ULTRON, a safety engine used as a submodule.
+You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup), Python 3, and access to the private kernel repository ULTRON, a safety engine used as a submodule.
 
 ```sh
 git submodule update --init
@@ -103,7 +103,7 @@ The skipped test needs a microphone.
 | `Tests/` | Tests |
 | `ULTRON/` | The kernel (submodule) |
 | `docs/` | When Alfred asks before acting |
-| `tools/` | `icon.swift` draws the app icon. Only the GitHub build runs it, so a build made as above has no icon |
+| `tools/` | `icon.swift` draws the app icon. The GitHub build runs it (step "Make icon" in `.github/workflows/build.yml`); a build made as above has no icon until you do the same |
 
 ## Known limits
 
