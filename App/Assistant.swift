@@ -338,6 +338,10 @@ final class Assistant: ObservableObject {
 
     /// Called when the app returns or protected data becomes available.
     func focusShieldAccessChanged() {
+        if let unlockedDigest = focusShield.releasePendingDigest() {
+            pendingFocusShieldDigest = unlockedDigest
+            addLog(settings.name, unlockedDigest)
+        }
         deliverPendingFocusShieldDigest()
     }
 
@@ -404,16 +408,35 @@ final class Assistant: ObservableObject {
         goalAsked = nil
         if words.contains("shar") || words.contains("screen") { shareNext = false }   // the request itself sees to it
 
-        if let command = FocusShieldCommand.parse(words) {
+        if !OfflineBrain.shared.awaitsAnswer, let command = FocusShieldCommand.parse(text) {
             greetNext = false
             shareNext = false
             switch command {
             case .engage(let minutes):
-                focusShield.activate(minutes: minutes)
-                let duration = minutes.map { "for \($0) minutes" } ?? "until you say “Stand down”"
-                return answer("Very good, master. Focus Shield is engaged \(duration). Urgent alerts will still get through.")
+                switch focusShield.activate(minutes: minutes) {
+                case .started:
+                    let duration = minutes ?? FocusShieldState.defaultDurationMinutes
+                    return answer("Shield raised for \(duration) minutes, master. Only urgent matters get past the door.")
+                case .alreadyActive(let remaining):
+                    return answer("Shield is already up, master — \(remaining) minutes remaining.")
+                }
+            case .status:
+                return answer(focusShield.statusLine())
+            case .note(let note):
+                switch focusShield.queueNote(note) {
+                case .queued:
+                    return answer("Held for later, master. Back to work.")
+                case .inactive:
+                    return answer("The shield is down, master. I haven't held that note.")
+                case .full:
+                    return answer("Digest queue is full, master. All 50 notes are being kept.")
+                case .dropped:
+                    return answer("I couldn't keep that note, master. The digest is full.")
+                }
             case .standDown:
-                return answer(focusShield.standDown() ?? "We're already standing by, master.")
+                return answer(focusShield.standDown() ?? "The shield is already down, master.")
+            case .badDuration:
+                return answer("Give me a duration between 1 and 240 minutes, master.")
             }
         }
 
