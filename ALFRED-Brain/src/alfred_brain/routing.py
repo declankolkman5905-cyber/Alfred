@@ -7,6 +7,7 @@ from enum import StrEnum
 class TaskTier(StrEnum):
     LOCAL = "local"
     GEMINI = "gemini"
+    OPENAI = "openai"
     COLLABORATIVE = "collaborative"
 
 
@@ -58,6 +59,41 @@ _GEMINI_MARKERS = (
     "design a",
     "programming",
     "code review",
+    "code",
+    "python",
+    "javascript",
+    "typescript",
+    "function",
+    "program",
+)
+_OPENAI_MARKERS = (
+    "poem",
+    "story",
+    "essay",
+    "speech",
+    "cover letter",
+    "resume",
+    "blog post",
+    "social post",
+    "tagline",
+    "caption",
+    "headline",
+    "rewrite",
+    "reword",
+    "polish",
+    "brainstorm",
+    "write a poem",
+    "write a story",
+    "write an email",
+    "write a letter",
+    "write a speech",
+    "write a blog",
+    "draft an email",
+    "draft a letter",
+    "draft a message",
+    "draft a post",
+    "draft",
+    "write",
 )
 
 
@@ -91,6 +127,12 @@ def classify_task(message: str) -> RouteDecision:
             "The request involves coding, research, comparison, or multi-step reasoning.",
         )
 
+    if _contains_marker(normalized, _OPENAI_MARKERS):
+        return RouteDecision(
+            TaskTier.OPENAI,
+            "The request involves writing, drafting, or creative communication.",
+        )
+
     return RouteDecision(
         TaskTier.LOCAL,
         "A routine request with no strong signal for more expensive model routing.",
@@ -103,6 +145,7 @@ def resolve_available_tier(
     local_available: bool,
     gemini_available: bool,
     claude_available: bool,
+    openai_available: bool = False,
 ) -> RouteDecision:
     """Choose an available route and disclose every downgrade or fallback."""
     if decision.tier is TaskTier.COLLABORATIVE:
@@ -112,6 +155,11 @@ def resolve_available_tier(
             return RouteDecision(
                 TaskTier.GEMINI,
                 "Collaboration is unavailable or disabled; using Gemini without claiming a review from Claude.",
+            )
+        if openai_available:
+            return RouteDecision(
+                TaskTier.OPENAI,
+                "Collaboration is unavailable or disabled; using ChatGPT (OpenAI) without claiming a review from Claude.",
             )
         if local_available:
             return RouteDecision(
@@ -123,10 +171,30 @@ def resolve_available_tier(
     if decision.tier is TaskTier.GEMINI:
         if gemini_available:
             return decision
+        if openai_available:
+            return RouteDecision(
+                TaskTier.OPENAI,
+                "Gemini is unavailable; using the enabled ChatGPT (OpenAI) provider.",
+            )
         if local_available:
             return RouteDecision(
                 TaskTier.LOCAL,
                 "Gemini is unavailable; using the local model without a paid fallback.",
+            )
+        raise RuntimeError("No AI provider is configured.")
+
+    if decision.tier is TaskTier.OPENAI:
+        if openai_available:
+            return decision
+        if gemini_available:
+            return RouteDecision(
+                TaskTier.GEMINI,
+                "ChatGPT (OpenAI) is unavailable; using Gemini without a paid fallback.",
+            )
+        if local_available:
+            return RouteDecision(
+                TaskTier.LOCAL,
+                "ChatGPT (OpenAI) is unavailable; using the local model without a paid fallback.",
             )
         raise RuntimeError("No AI provider is configured.")
 
@@ -136,5 +204,10 @@ def resolve_available_tier(
         return RouteDecision(
             TaskTier.GEMINI,
             "The local model is unavailable; using Gemini as the configured fallback.",
+        )
+    if openai_available:
+        return RouteDecision(
+            TaskTier.OPENAI,
+            "The local model is unavailable; using ChatGPT (OpenAI) as the configured fallback.",
         )
     raise RuntimeError("No AI provider is configured.")

@@ -35,6 +35,7 @@ class TaskPlan:
 _CODE_MARKERS = ("code", "python", "javascript", "typescript", "debug", "function", "program")
 _RESEARCH_MARKERS = ("research", "compare", "explain", "analyse", "analyze", "summarize", "summarise")
 _PLAN_MARKERS = ("plan", "roadmap", "schedule", "organize", "organise", "prioritize", "prioritise")
+_WRITING_MARKERS = ("write", "draft", "rewrite", "reword", "email", "letter", "story", "poem", "essay", "speech", "caption", "headline", "blog")
 _SECURITY_MARKERS = ("security", "privacy", "authentication", "authorization", "threat", "exploit")
 
 
@@ -72,6 +73,14 @@ def build_task_plan(
             "Separate established facts, assumptions, and uncertainty.",
             "Compare relevant alternatives without hiding important trade-offs.",
             "Give a conclusion that follows from the available evidence.",
+        )
+    elif words.intersection(_WRITING_MARKERS):
+        intent = "writing and communication"
+        steps = (
+            "Identify the audience, purpose, tone, and required length.",
+            "Collect only the facts the piece needs and mark anything unknown.",
+            "Draft the piece with a clear structure and plain wording.",
+            "Review accuracy, clarity, and tone before presenting the result.",
         )
     elif words.intersection(_PLAN_MARKERS):
         intent = "planning and prioritization"

@@ -9,16 +9,20 @@ API.
 - ALFRED Core automatic task routing and provider selection.
 - Local inference through Ollama or the optional in-process llama.cpp backend.
 - Optional Gemini for coding, research, and moderately complex analysis.
+- Optional ChatGPT (OpenAI) for writing and drafting, and as a cloud fallback when Gemini is off.
 - Optional local + Claude collaboration for selected complex work.
-- Conversation history, user-managed saved memories, and tiny conversation-local working summaries with application isolation.
+- Conversation history API to list, read, and delete chats per app and user.
+- User-managed saved memories, and tiny conversation-local working summaries with application isolation.
 - Request-relevant, offline BM25-style saved-memory retrieval with strict app/user/shared-scope boundaries.
 - A task planner and bounded local agent loop with calculator, clock, and scoped memory-search tools.
+- Per-client request rate limits, request IDs, and access logs without message content.
 
 ## Current cost policy
 
-**The default configuration makes no Gemini or Anthropic API calls.** Both cloud providers are
-disabled, collaboration is disabled, and both monthly cloud request limits are zero. Keeping
-provider keys in a secret store does not enable them. No automatic paid fallback is allowed.
+**The default configuration makes no Gemini, Anthropic, or OpenAI API calls.** All cloud
+providers are disabled, collaboration is disabled, and all monthly cloud request limits are zero.
+Keeping provider keys in a secret store does not enable them. No automatic paid fallback is
+allowed.
 
 Ollama and llama.cpp do not require paid model API credits. They do use the host computer's
 hardware, electricity, storage, and time. Local model download/storage is required once.
@@ -105,13 +109,22 @@ For occasional Claude use, enable Anthropic with a positive monthly request limi
 genuinely need it. Turning collaboration on allows the router to send selected high-impact tasks
 to Claude automatically. Leave it off to keep Claude as a deliberate, manual escalation.
 
+ChatGPT is optional too. Set `OPENAI_ENABLED=true`, `OPENAI_API_KEY`, and a positive
+`OPENAI_MONTHLY_REQUEST_LIMIT`, then select `provider="openai"` (or the alias `"chatgpt"`) for a
+request. While it is enabled, the automatic router may send writing and drafting requests to
+ChatGPT, and coding or research requests may use ChatGPT when Gemini is off. `OPENAI_BASE_URL`
+defaults to `https://api.openai.com/v1`; plain HTTP is allowed only for localhost or a loopback
+IP. `OPENAI_MODEL` defaults to `gpt-5.4-mini`, the same default the iPhone app uses.
+
 To keep API usage at zero, leave these settings unchanged:
 
 - `GEMINI_ENABLED=false`
 - `ANTHROPIC_ENABLED=false`
+- `OPENAI_ENABLED=false`
 - `CLAUDE_COLLABORATION_ENABLED=false`
 - `GEMINI_MONTHLY_REQUEST_LIMIT=0`
 - `ANTHROPIC_MONTHLY_REQUEST_LIMIT=0`
+- `OPENAI_MONTHLY_REQUEST_LIMIT=0`
 
 These monthly ceilings count cloud requests, not dollars. The authenticated `GET /v1/usage`
 endpoint shows current-month counts. `GET /v1/status` reports local backend/model readiness
@@ -125,11 +138,16 @@ Every client request must include:
     Authorization: Bearer <client-api-key>
 
 `POST /v1/chat` accepts `user_id`, `conversation_id`, `message`, optional `memory_scope`,
-and an optional provider override: `auto`, `local`, `gemini`, `claude`, or `collaborative`.
-A disabled or exhausted cloud provider is rejected rather than used unexpectedly. The server
-adds an explainable task plan and allows at most `AGENT_MAX_TOOL_CALLS` local tool round trips
-(default 2, maximum 3); any additional Gemini or Anthropic model round trip is reserved against
-the same monthly request cap.
+and an optional provider override: `auto`, `local`, `gemini`, `claude`, `openai` (alias
+`chatgpt`), or `collaborative`. A disabled or exhausted cloud provider is rejected rather than
+used unexpectedly. The server adds an explainable task plan and allows at most
+`AGENT_MAX_TOOL_CALLS` local tool round trips (default 2, maximum 3); any additional Gemini,
+Anthropic, or OpenAI model round trip is reserved against the same monthly request cap.
+
+Chat history can be managed per app and user with `GET /v1/conversations`,
+`GET /v1/conversations/{conversation_id}/messages`, and `DELETE /v1/conversations/{conversation_id}`.
+Each authenticated client has a request rate limit (`RATE_LIMIT_PER_MINUTE`, default 120 per
+minute, 0 disables it), and every response carries an `X-Request-ID` header.
 
 ## Saved memory and security
 
@@ -155,3 +173,9 @@ out of scope until separately designed with permissions, audit logging, and expl
 Read [ARCHITECTURE.md](ARCHITECTURE.md), [docs/API_CONTRACT.md](docs/API_CONTRACT.md),
 [docs/SECURITY.md](docs/SECURITY.md), [docs/ALFRED_CORE.md](docs/ALFRED_CORE.md), and
 [GEMINI.md](GEMINI.md) before changing the service.
+
+Run the checks from this folder:
+
+    pip install -e ".[dev]"
+    ruff check .
+    pytest -q

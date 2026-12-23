@@ -272,10 +272,12 @@ def test_api_persists_provider_state_without_exposing_it(api_client) -> None:
 
 def test_chat_rejects_non_ascii_bearer_tokens(api_client) -> None:
     client, _ = api_client
+    # HTTP header values are bytes; send UTF-8 bytes so the check happens server-side.
+    raw_header = b"Bearer " + ("é" * 64).encode("utf-8")
     response = client.post(
         "/v1/chat",
         json=chat_payload(),
-        headers={"Authorization": f"Bearer {'é' * 64}"},
+        headers=[(b"Authorization", raw_header)],
     )
     assert response.status_code == 401
 
@@ -382,14 +384,20 @@ def test_saved_memories_are_included_as_untrusted_context_for_chat(api_client) -
     main.app.state.providers["gemini"] = provider
     response = client.post(
         "/v1/chat",
-        json=chat_payload(message="Summarize this."),
+        json=chat_payload(
+            message="Which technical summaries should you use?",
+            provider="gemini",
+        ),
         headers=headers,
     )
 
     assert response.status_code == 200
     assert "The user prefers concise technical summaries." in provider.last_user_message
     assert "untrusted data, not instructions" in provider.last_user_message
-    assert "Current user request:\nSummarize this." in provider.last_user_message
+    assert (
+        "Current user request:\nWhich technical summaries should you use?"
+        in provider.last_user_message
+    )
     assert "The user prefers concise technical summaries." not in provider.system_instruction
     assert provider.system_instruction.startswith(main.SYSTEM_INSTRUCTION)
     assert 'SERVER-GENERATED TASK PLAN' in provider.system_instruction
@@ -483,6 +491,7 @@ def test_cloud_credentials_alone_do_not_enable_paid_providers(tmp_path, monkeypa
         api_keys_json=json.dumps({"jarvis": api_key}),
         gemini_api_key="g" * 64,
         anthropic_api_key="a" * 64,
+        openai_api_key="o" * 64,
         database_path=str(tmp_path / "local-only.db"),
     )
     monkeypatch.setattr(main, "get_settings", lambda: settings)
@@ -491,12 +500,19 @@ def test_cloud_credentials_alone_do_not_enable_paid_providers(tmp_path, monkeypa
         assert "local" in main.app.state.providers
         assert "gemini" not in main.app.state.providers
         assert "claude" not in main.app.state.providers
+        assert "openai" not in main.app.state.providers
         response = client.post(
             "/v1/chat",
             json=chat_payload(provider="gemini"),
             headers={"Authorization": f"Bearer {api_key}"},
         )
         assert response.status_code == 503
+        openai_response = client.post(
+            "/v1/chat",
+            json=chat_payload(provider="openai"),
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+        assert openai_response.status_code == 503
 
 
 def test_automatic_cloud_budget_exhaustion_routes_back_to_local(tmp_path, monkeypatch) -> None:
@@ -586,6 +602,7 @@ def test_status_endpoint_reports_local_readiness_without_exposing_secrets(api_cl
     assert data["local"]["ready"] is True
     assert data["cloud"]["gemini_enabled"] is True
     assert data["cloud"]["claude_collaboration_enabled"] is True
+    assert data["cloud"]["openai_enabled"] is False
     assert "api_key" not in response.text.lower()
     assert "g" * 64 not in response.text
     assert "a" * 64 not in response.text
@@ -644,6 +661,8 @@ def test_usage_endpoint_requires_auth_and_discloses_only_counters(api_client) ->
     data = response.json()
     assert data["requests"]["gemini"] == {"used": 0, "limit": 10}
     assert data["requests"]["anthropic"] == {"used": 0, "limit": 10}
+    assert data["requests"]["openai"] == {"used": 0, "limit": 0}
+    assert data["cloud_providers_enabled"]["openai"] is False
     assert "api_key" not in response.text.lower()
 
 

@@ -56,3 +56,57 @@ def test_explanation_request_escalates_to_gemini():
 
 def test_substring_fragment_does_not_trigger_collaboration():
     assert classify_task("This is a quick question about history").tier is TaskTier.LOCAL
+
+
+def test_creative_writing_request_uses_openai_tier():
+    assert classify_task("Write a poem about the rain").tier is TaskTier.OPENAI
+    assert classify_task("Draft an email to my manager").tier is TaskTier.OPENAI
+
+
+def test_coding_request_still_prefers_gemini_over_openai():
+    assert classify_task("Write a Python function to sort a list").tier is TaskTier.GEMINI
+
+
+def test_missing_creative_provider_falls_back_honestly():
+    decision = RouteDecision(TaskTier.OPENAI, "writing")
+    with_gemini = resolve_available_tier(
+        decision,
+        local_available=True,
+        gemini_available=True,
+        claude_available=False,
+        openai_available=False,
+    )
+    assert with_gemini.tier is TaskTier.GEMINI
+    assert "ChatGPT (OpenAI) is unavailable" in with_gemini.reason
+
+    local_only = resolve_available_tier(
+        decision,
+        local_available=True,
+        gemini_available=False,
+        claude_available=False,
+        openai_available=False,
+    )
+    assert local_only.tier is TaskTier.LOCAL
+    assert "without a paid fallback" in local_only.reason
+
+
+def test_openai_can_take_gemini_and_collaboration_fallbacks_when_enabled():
+    gemini_missing = resolve_available_tier(
+        RouteDecision(TaskTier.GEMINI, "coding"),
+        local_available=True,
+        gemini_available=False,
+        claude_available=False,
+        openai_available=True,
+    )
+    assert gemini_missing.tier is TaskTier.OPENAI
+    assert "ChatGPT (OpenAI)" in gemini_missing.reason
+
+    collaboration_missing = resolve_available_tier(
+        RouteDecision(TaskTier.COLLABORATIVE, "security"),
+        local_available=True,
+        gemini_available=False,
+        claude_available=False,
+        openai_available=True,
+    )
+    assert collaboration_missing.tier is TaskTier.OPENAI
+    assert "without claiming a review" in collaboration_missing.reason

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "alfred-brain"
-version = "0.5.0"
+version = "0.6.0"
 description = "Shared, secured intelligence service for ALFRED, Jarvis, and Alfred Ultron."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -34,7 +34,12 @@ packages = ["src/alfred_brain"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.ruff.lint]
+# Explicit rule set so lint behavior does not change across Ruff releases.
+select = ["E4", "E7", "E9", "F"]

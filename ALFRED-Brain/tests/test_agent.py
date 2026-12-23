@@ -80,7 +80,8 @@ async def test_agent_can_search_only_passed_saved_memories():
         ],
     )
     assert result.text == "You prefer concise technical summaries."
-    assert '"concise technical summaries"' in provider.calls[1]["user_message"]
+    assert "concise technical summaries" in provider.calls[1]["user_message"]
+    assert "hiking" not in provider.calls[1]["user_message"]
 
 
 @pytest.mark.asyncio

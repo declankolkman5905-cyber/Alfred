@@ -160,6 +160,6 @@ The skipped test needs a microphone.
 | `Hand/` | The tapping helper, a UI test |
 | `Tests/` | Tests |
 | `ULTRON/` | The safety kernel, before in the repository jarvis-ultron |
-| `ALFRED-Brain/` | ChatGPT's Python brain server, before in the repository ALFRED-. For reading only: it is not part of the iPhone app |
+| `ALFRED-Brain/` | ChatGPT's Python brain server, before in the repository ALFRED-. It can answer with a local model, Gemini, ChatGPT or Claude (cloud use is off by default and capped), and keeps saved memory and chat history. For now it runs on a computer and is not built into the iPhone app |
 | `docs/` | When Alfred asks before acting |
 | `tools/` | `hand.sh` starts the tapping helper. `icon.swift` draws the app icon. The GitHub build runs it (step "Make icon" in `.github/workflows/build.yml`); a build made as above has no icon until you do the same |

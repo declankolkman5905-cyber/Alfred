@@ -1,8 +1,49 @@
-"""Client authentication helpers."""
+"""Client authentication and lightweight in-process rate limiting helpers."""
 
+import math
 import secrets
+import threading
+import time
+from collections.abc import Callable
 
 from fastapi import Header, HTTPException, Request, status
+
+
+class ClientRateLimiter:
+    """Fixed-window per-client request limiter kept in process memory.
+
+    A limit of zero disables limiting. Counters are per worker process, so a
+    multi-worker deployment should also enforce limits at its reverse proxy.
+    """
+
+    def __init__(
+        self,
+        limit_per_minute: int,
+        *,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._limit = limit_per_minute
+        self._window = window_seconds
+        self._clock = clock
+        self._windows: dict[str, tuple[float, int]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, client_id: str) -> tuple[bool, int]:
+        """Return (allowed, retry_after_seconds) for one request from a client."""
+        if self._limit <= 0:
+            return True, 0
+        now = self._clock()
+        with self._lock:
+            window_start, count = self._windows.get(client_id, (now, 0))
+            if now - window_start >= self._window:
+                window_start, count = now, 0
+            count += 1
+            self._windows[client_id] = (window_start, count)
+        if count <= self._limit:
+            return True, 0
+        retry_after = max(1, math.ceil(self._window - (now - window_start)))
+        return False, retry_after
 
 
 def resolve_client_id(token: str, api_keys: dict[str, str]) -> str | None:
@@ -46,4 +87,14 @@ async def require_client(
             detail="Invalid credentials.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is not None:
+        allowed, retry_after = limiter.check(client_id)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many requests. Try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
     return client_id
