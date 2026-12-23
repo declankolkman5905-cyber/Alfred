@@ -69,6 +69,8 @@ final class Assistant: ObservableObject {
     var pilotOpen = false
     /// The pilot that waits or runs, so a spoken "stop" reaches it.
     weak var pilot: PilotController?
+    /// A run started aloud from another app: no sheet owns it, so it is held here until it is over.
+    private(set) var roamingPilot: PilotController?
     /// True while a pilot run owns the shared voice: wake words and spoken turns wait until it ends.
     private(set) var pilotActive = false
 
@@ -115,6 +117,10 @@ final class Assistant: ObservableObject {
     private(set) var backgroundCount = 0
     /// The prompt Alfred has asked aloud: what is heard next answers it.
     private var voiceAnswer: (id: UUID, spokenYes: Bool, again: Bool)?
+    /// The prompt asked aloud from another app: with nobody at the sheet, anything but a clear yes is a no.
+    private var aloudOnlyID: UUID?
+    /// How long such a question may stay open.
+    static let aloudLimit: TimeInterval = 45
 
     init() {
         Backup.finishInterrupted()   // before anything reads the files
@@ -147,6 +153,12 @@ final class Assistant: ObservableObject {
     func appBecameActive() {
         Forgetting.expire()
         LockButler.shared.appBecameActive()
+        // A run started from another app gets its sheet: the log, the confirmations and Stop are there.
+        if let run = roamingPilot, !pilotOpen {
+            homeAsked += 1
+            pilotRequest = PilotRequest(goal: run.goal, adopted: run)
+            return
+        }
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
         // Do not restart listening or begin a briefing while something is waiting for, or asking, the owner.
         if !runWaiting() && consentPrompt == nil && phase != .approving {
@@ -218,6 +230,12 @@ final class Assistant: ObservableObject {
     /// Whether a new prompt could be shown right now.
     private var canAsk: Bool {
         !DeviceLock.isLocked && UIApplication.shared.applicationState == .active && !pilotActive && consentContinuation == nil && consentPrompt == nil && !problemNoteOpen && !otherSheetOpen
+    }
+
+    /// Whether a question can be asked by voice alone, from another app.
+    var canAskAloud: Bool {
+        AppAway.isAway && !DeviceLock.isLocked && consentContinuation == nil && consentPrompt == nil && !problemNoteOpen && !otherSheetOpen
+            && !pilotOpen && !pilotActive && roamingPilot == nil && pilot?.waiting != true && voice.mode == .busy
     }
 
     /// Whether `requestConsent` would show its sheet now.
@@ -602,6 +620,25 @@ final class Assistant: ObservableObject {
     }
 
     // MARK: the screen pilot
+    /// Starts a run with no sheet in front, after a spoken yes. False if one is already held.
+    @discardableResult
+    func startRoaming(goal: String) -> Bool {
+        guard roamingPilot == nil else { return false }
+        let run = PilotController()
+        run.onOver = { [weak self, weak run] in
+            if self?.roamingPilot === run { self?.roamingPilot = nil }
+        }
+        roamingPilot = run
+        run.startWhenShared(goal: goal)
+        if !run.waiting { roamingPilot = nil }
+        return roamingPilot != nil
+    }
+
+    /// A run started aloud lets the reply to that request finish first: its start ends every question.
+    func mayBegin(_ run: PilotController) -> Bool {
+        run !== roamingPilot || (line.isIdle && voice.mode != .speaking)
+    }
+
     /// A pilot run starts: end any turn and keep the app alive in the background with silent audio. A wake-word
     /// microphone already running stays on; the pilotActive guards ignore it, so neither side's speech replaces the other's.
     func pilotBegan() {
@@ -947,8 +984,9 @@ final class Assistant: ObservableObject {
     /// approves only with `spokenYes`, which is for requests that need no Face ID.
     /// `endsTurn`: the asker stands down itself afterwards, so nothing that waited may come up before that.
     func requestConsent(title: String, message: String, approveTitle: String = "Allow", phase promptPhase: Phase = .reading,
-                        spokenYes: Bool = false, spoken: String? = nil, choice: ConsentChoice? = nil, endsTurn: Bool = false) async -> Bool {
-        guard canAsk, !pilotOpen else { return false }
+                        spokenYes: Bool = false, spoken: String? = nil, choice: ConsentChoice? = nil, endsTurn: Bool = false,
+                        aloudOnly: Bool = false) async -> Bool {
+        guard aloudOnly ? canAskAloud : (canAsk && !pilotOpen) else { return false }
 
         let requestID = UUID()
         let previousPhase = phase, t = turn
@@ -966,6 +1004,13 @@ final class Assistant: ObservableObject {
                 }
                 consentRequestID = requestID
                 consentContinuation = continuation
+                if aloudOnly {
+                    aloudOnlyID = requestID
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64(Self.aloudLimit * 1_000_000_000))
+                        self?.giveUpAloud(requestID)
+                    }
+                }
                 if voice.mode == .busy {
                     let how = spokenYes ? "Yes or no?" : "That needs your approval on screen, master."
                     askAloud("\(spoken ?? title) \(how)", id: requestID, spokenYes: spokenYes, again: true)
@@ -1018,7 +1063,14 @@ final class Assistant: ObservableObject {
         voice.speak(line) { [weak self] in
             guard let self = self, self.consentPrompt?.id == id else { return }
             self.voice.listenForCommand(timeout: 6)
+            if self.voice.mode != .command { self.giveUpAloud(id) }   // no microphone, so no answer can come
         }
+    }
+
+    /// A question asked from another app that will get no answer is a no. Back in Alfred, the sheet waits as usual.
+    private func giveUpAloud(_ id: UUID) {
+        guard aloudOnlyID == id, consentPrompt?.id == id, AppAway.isAway else { return }
+        resolveConsent(false, requestID: id)
     }
 
     private func heardAnswer(_ text: String, _ ask: (id: UUID, spokenYes: Bool, again: Bool)) {
@@ -1028,12 +1080,15 @@ final class Assistant: ObservableObject {
         if answer == false || (answer == true && ask.spokenYes) {
             addLog("you", text)
             Routines.shared.heardNo(text)
-            resolveConsent(answer == true, requestID: ask.id)
+            // A yes to a locked iPhone may be anyone's.
+            resolveConsent(answer == true && !(aloudOnlyID == ask.id && DeviceLock.isLocked), requestID: ask.id)
         } else if ask.again {
             let line = ask.spokenYes ? "Forgive me, master: yes or no?" : "That one needs your approval on screen, master."
             askAloud(line, id: ask.id, spokenYes: ask.spokenYes, again: false)
+        } else {
+            giveUpAloud(ask.id)
         }
-        // Still unclear: the sheet waits for a tap.
+        // Still unclear in Alfred: the sheet waits for a tap.
     }
 
     /// Heard while a sheet is up that Alfred is not asking about: only a clear "no" counts, all else is ignored.
@@ -1055,6 +1110,7 @@ final class Assistant: ObservableObject {
         guard voiceAnswer != nil || voice.mode == .command else { return }
         voiceAnswer = nil
         voice.hush()
+        if let id = aloudOnlyID { giveUpAloud(id) }
     }
 
     /// The voice engine has restarted or stopped: ends the turn that was cut short, but not one still at work.

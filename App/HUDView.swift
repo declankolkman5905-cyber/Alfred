@@ -279,6 +279,7 @@ struct HUDView: View {
     @State private var showPilot = false
     @State private var pilotGoal = ""
     @State private var pilotSharesFirst = false
+    @State private var pilotAdopted: PilotController?
 
     var body: some View {
         ZStack {
@@ -360,7 +361,7 @@ struct HUDView: View {
             }
         }
         // What waited for the pilot to close is presented once its sheet is gone.
-        .sheet(isPresented: $showPilot, onDismiss: { a.pilotOpen = false; a.runWaiting() }) { PilotView(initialGoal: pilotGoal, sharesFirst: pilotSharesFirst) }
+        .sheet(isPresented: $showPilot, onDismiss: { a.pilotOpen = false; a.runWaiting() }) { PilotView(initialGoal: pilotGoal, sharesFirst: pilotSharesFirst, existing: pilotAdopted) }
         .onAppear { openPilotRequest() }
         .onChange(of: a.pilotRequest) { _, _ in openPilotRequest() }
         .onChange(of: showPilot) { _, open in a.pilotOpen = open }
@@ -376,6 +377,7 @@ struct HUDView: View {
         guard !showPilot else { return }
         pilotGoal = request.goal
         pilotSharesFirst = request.sharesFirst
+        pilotAdopted = request.adopted
         showPilot = true
     }
 

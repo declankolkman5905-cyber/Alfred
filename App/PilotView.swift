@@ -3,7 +3,10 @@ import UltronKit
 
 /// The screen pilot: Jarvis watches the shared screen and guides the owner one step at a time.
 struct PilotView: View {
-    @StateObject private var pilot = PilotController()
+    @StateObject private var pilot: PilotController
+    /// An existing run is being shown; its confirmation waits until this sheet has arrived.
+    private let adopted: Bool
+    @State private var arrived = false
     /// A goal to prefill, such as one from the start_pilot tool.
     var initialGoal = ""
     /// Sharing is off: open iOS's sheet and begin once another app can be seen.
@@ -11,6 +14,13 @@ struct PilotView: View {
     @State private var goal = ""
     @State private var presses = 0
     @Environment(\.dismiss) private var dismiss
+
+    init(initialGoal: String = "", sharesFirst: Bool = false, existing: PilotController? = nil) {
+        self.initialGoal = initialGoal
+        self.sharesFirst = sharesFirst
+        adopted = existing != nil
+        _pilot = StateObject(wrappedValue: existing ?? PilotController())
+    }
 
     var body: some View {
         NavigationStack {
@@ -36,7 +46,7 @@ struct PilotView: View {
         }
         .tint(Theme.accent)
         .interactiveDismissDisabled(pilot.running)
-        .sheet(item: $pilot.confirmation) { request in
+        .sheet(item: !adopted || arrived ? $pilot.confirmation : .constant(nil)) { request in
             PilotConfirmView(request: request, allow: { pilot.allow(request.id) }, stop: { pilot.stop() })
                 .interactiveDismissDisabled()
                 // A sheet that goes away unanswered declines its own request only, never a newer one.
@@ -44,6 +54,8 @@ struct PilotView: View {
         }
         .onAppear {
             if goal.isEmpty { goal = initialGoal }
+            // A sheet opened over one that is still sliding up can be lost.
+            if adopted { DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { arrived = true } }
             if sharesFirst && !SharedScreen.state.isImpossible && !SharedScreen.state.isRunning {
                 pilot.startWhenShared(goal: goal)
                 // The pilot's own sheet has to be up before iOS's can open over it.

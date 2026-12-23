@@ -24,6 +24,7 @@ This request has seen no outside content and no picture, it is not a custom agen
 | A tool Alfred does not know | refused | refused |
 
 - With "Every time", everything that "runs" or "opens" above asks first, except stopping the share.
+- From another app the pilot starts only while the screen is shared, after a spoken yes.
 - The pilot begins only once it sees another app. While it runs, "Alfred, stop" ends it and "Alfred, stop sharing" ends the share too, even without internet. Every link, message, email, call or Shortcut it wants to open asks with the whole address shown, then Face ID.
 - Tapping for you is off until you switch it on, app by app. Even then he taps only while you share the screen, the iPhone is unlocked and the step passed the pilot's own rules. A step that needed your approval, a dangerous word, an alert, a password field, an unnamed spot (except a chess board) or a changed screen leaves the tap to you.
 - On the Lock Screen he shows fixed words only, never your question or his answer. Its Stop button works while locked, because stopping only does less.

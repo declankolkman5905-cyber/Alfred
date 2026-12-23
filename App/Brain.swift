@@ -427,6 +427,13 @@ enum DeviceLock {
     @MainActor static var isLocked: Bool { assumed ?? !UIApplication.shared.isProtectedDataAvailable }
 }
 
+/// Whether the owner is in another app.
+enum AppAway {
+    /// For tests. Not a TaskLocal: the end of a spoken line comes back outside the test's task.
+    @MainActor static var assumed: Bool?
+    @MainActor static var isAway: Bool { assumed ?? (UIApplication.shared.applicationState == .background) }
+}
+
 // MARK: - The agent loop: think → use tools → answer
 struct AgentOutcome {
     var text: String
