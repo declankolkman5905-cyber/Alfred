@@ -25,6 +25,7 @@ final class FocusShieldTests: XCTestCase {
 
         XCTAssertTrue(state.enqueue("Your next appointment is in an hour.", priority: .normal, now: start))
         XCTAssertFalse(state.enqueue("Your meeting starts in five minutes.", priority: .urgent, now: start))
+        XCTAssertFalse(state.enqueue("You asked me to read your calendar.", priority: .interactive, now: start))
         XCTAssertEqual(state.queuedLines, ["Your next appointment is in an hour."])
     }
 
