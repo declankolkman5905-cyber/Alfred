@@ -13,6 +13,8 @@ Alfred is a butler you talk to on your own iPhone (iOS 17 or newer). You speak o
 - Messages, emails and calls are prepared for you; you tap Send or confirm.
 - **First start:** a short guide through the key and permissions.
 - **Self-check** and **problem note** (Settings): what works and what needs you. The note is only sent if you send it.
+- **Outside the app** (Settings, off at first): he stands in a small window over other apps and on the Lock Screen with a Stop button. While he guides you on your shared screen, the window shows his hand on the spot.
+- **Tapping for you** (optional, off at first): with a helper started from your Mac he taps in the apps you choose. See [Let him tap](#let-him-tap-optional).
 - **Backup** (Settings): one file locked with your password (at least 8 characters). Keys are never in it.
 - **Change or delete** reminders and events, and finish reminders. Changes and deletions need a tap.
 - **"Undo that":** the last five things that can be undone, for 30 minutes. Sent messages and calls can't.
@@ -80,6 +82,19 @@ settings:
 
 Run `xcodegen generate --spec iphone.yml`, open `Jarvis.xcodeproj`, choose your team for the app and its two extensions, and press Run. If Xcode says the app ID `com.myjarvis.app` is taken, use your own ID in your local copy.
 
+## Let him tap (optional)
+
+An iPhone app can't tap in other apps. A UI test started from a Mac can, so the project has a small one, `Hand/`. The idea comes from [Stardive](https://github.com/DanielOu1208/stardive); no code of it is used.
+
+1. Install Alfred as above, with Developer Mode on. Keep the iPhone connected and unlocked.
+2. On the Mac, in the folder with `Jarvis.xcodeproj`: `sh tools/hand.sh`. Leave that window open.
+3. In Alfred: Settings, "Let Alfred tap for me", then choose the apps.
+
+- It taps one spot at a time, only for Alfred, only on this iPhone. It cannot type or swipe.
+- It leaves the tap to you when something says send, pay, delete, sign in or the like, when it can't tell what is there, or when the screen has changed.
+- While it runs, iOS shows that automation is running. Control-C on the Mac ends it. After restarting the iPhone, start it again.
+- It reads English words, so the iPhone and the apps must be in English.
+
 ## Test it
 
 Only in a simulator: the tests erase what Alfred knows, and will not compile for a real iPhone. Use the name of a simulator you have:
@@ -99,11 +114,12 @@ The skipped test needs a microphone.
 | --- | --- |
 | `App/` | The app; butler pictures in `App/Butler/` |
 | `Broadcast/` | Screen sharing extension |
-| `Widgets/` | "Ask Alfred" widget and timer countdown |
+| `Widgets/` | "Ask Alfred" widget, timer countdown and the butler on the Lock Screen |
+| `Hand/` | The tapping helper, a UI test |
 | `Tests/` | Tests |
 | `ULTRON/` | The kernel (submodule) |
 | `docs/` | When Alfred asks before acting |
-| `tools/` | `icon.swift` draws the app icon. The GitHub build runs it (step "Make icon" in `.github/workflows/build.yml`); a build made as above has no icon until you do the same |
+| `tools/` | `hand.sh` starts the tapping helper. `icon.swift` draws the app icon. The GitHub build runs it (step "Make icon" in `.github/workflows/build.yml`); a build made as above has no icon until you do the same |
 
 ## Known limits
 
@@ -111,4 +127,6 @@ The skipped test needs a microphone.
 - It is not proved that a free Apple ID may use the App Group that screen sharing needs.
 - iOS limits what runs in the background: routines can't start by themselves (you tap a notification), and listening can be interrupted by calls, Siri or iOS itself.
 - The microphone and speech recognition need your permission, and always-listening needs speech recognition on the iPhone.
+- The floating window, the Lock Screen butler and the tapping helper were tried in simulators only, not yet on an iPhone.
+- He appears outside the app only after you have opened him once; iOS ends the Lock Screen butler after 8 hours.
 - iPhone only.
