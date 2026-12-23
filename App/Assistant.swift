@@ -77,6 +77,7 @@ final class Assistant: ObservableObject {
     private(set) var pilotActive = false
 
     let voice = VoiceEngine()
+    let focusShield = FocusShieldController()
     let settings = Settings.shared
     /// The questions at work and waiting; the rule is written there.
     let line = QuestionLine()
@@ -85,6 +86,7 @@ final class Assistant: ObservableObject {
     /// What the request at work has done, and the same for the last one that was stopped.
     private var working: DoneActs?
     private var stopped: DoneActs?
+    private var pendingFocusShieldDigest: String?
     private var erasures = 0
     /// For "Erase everything": a question still ending then saves nothing afterwards.
     func forgetWhatWasDone() { stopped = nil; erasures += 1 }
@@ -139,6 +141,9 @@ final class Assistant: ObservableObject {
         }
         voice.onCommand = { [weak self] text in self?.heardCommand(text) }
         voice.onSilence = { [weak self] in self?.heardNothing() }
+        focusShield.onAutomaticStandDown = { [weak self] digest in
+            self?.receiveFocusShieldDigest(digest)
+        }
     }
 
     func boot() {
@@ -156,6 +161,7 @@ final class Assistant: ObservableObject {
     func appBecameActive() {
         Forgetting.expire()
         LockButler.shared.appBecameActive()
+        focusShield.appBecameActive()
         // A run started from another app gets its sheet: the log, the confirmations and Stop are there.
         if let run = roamingPilot, !pilotOpen {
             homeAsked += 1
@@ -173,6 +179,7 @@ final class Assistant: ObservableObject {
         }
         Task { await ButlerReminders.refreshSigningReminder() }
         OfflineBrain.shared.connectionChanged()
+        deliverPendingFocusShieldDigest()
     }
 
     /// Only a real trip to the background ends a prompt; Control Center or Face ID (.inactive) leaves it up.
@@ -313,6 +320,44 @@ final class Assistant: ObservableObject {
         guard line.isIdle else { phase = .thinking; return }
         shareAtName()   // after a request, never before it: an approval could not be shown under iOS's sheet
         phase = !pilotActive && voice.isRunning && (settings.alwaysListen || voice.mode == .command) ? .listening : .sleeping
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.deliverPendingFocusShieldDigest()
+        }
+    }
+
+    /// The expiry digest is kept until Alfred is in front, unlocked and between turns.
+    private func receiveFocusShieldDigest(_ digest: String) {
+        pendingFocusShieldDigest = digest
+        addLog(settings.name, digest)
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.deliverPendingFocusShieldDigest()
+        }
+    }
+
+    /// Called when the app returns or protected data becomes available.
+    func focusShieldAccessChanged() {
+        if let unlockedDigest = focusShield.releasePendingDigest() {
+            pendingFocusShieldDigest = unlockedDigest
+            addLog(settings.name, unlockedDigest)
+        }
+        deliverPendingFocusShieldDigest()
+    }
+
+    private func deliverPendingFocusShieldDigest() {
+        guard let digest = pendingFocusShieldDigest,
+              UIApplication.shared.applicationState == .active,
+              !DeviceLock.isLocked,
+              !pilotActive, !pilotOpen,
+              consentPrompt == nil, !problemNoteOpen, !otherSheetOpen,
+              line.isIdle,
+              voice.mode != .command, voice.mode != .speaking,
+              phase == .sleeping || phase == .listening else { return }
+
+        pendingFocusShieldDigest = nil
+        phase = .speaking
+        voice.speak(digest, priority: .urgent) { [weak self] in self?.standDown() }
     }
 
     // MARK: input
@@ -362,6 +407,39 @@ final class Assistant: ObservableObject {
         let words = Self.nameless(text), asked = goalAsked
         goalAsked = nil
         if words.contains("shar") || words.contains("screen") { shareNext = false }   // the request itself sees to it
+
+        if !OfflineBrain.shared.awaitsAnswer, let command = FocusShieldCommand.parse(text) {
+            greetNext = false
+            shareNext = false
+            switch command {
+            case .engage(let minutes):
+                switch focusShield.activate(minutes: minutes) {
+                case .started:
+                    let duration = minutes ?? FocusShieldState.defaultDurationMinutes
+                    return answer("Shield raised for \(duration) minutes, master. Only urgent matters get past the door.")
+                case .alreadyActive(let remaining):
+                    return answer("Shield is already up, master — \(remaining) minutes remaining.")
+                }
+            case .status:
+                return answer(focusShield.statusLine())
+            case .note(let note):
+                switch focusShield.queueNote(note) {
+                case .queued:
+                    return answer("Held for later, master. Back to work.")
+                case .inactive:
+                    return answer("The shield is down, master. I haven't held that note.")
+                case .full:
+                    return answer("Digest queue is full, master. All 50 notes are being kept.")
+                case .dropped:
+                    return answer("I couldn't keep that note, master. The digest is full.")
+                }
+            case .standDown:
+                return answer(focusShield.standDown() ?? "The shield is already down, master.")
+            case .badDuration:
+                return answer("Give me a duration between 1 and 240 minutes, master.")
+            }
+        }
+
         if let asked, Date().timeIntervalSince(asked) < 30 {
             if PilotWords.declines(words) { return answer("Very good, master.") }
             (greetNext, shareNext) = (false, false)
@@ -549,11 +627,15 @@ final class Assistant: ObservableObject {
     }
 
     /// A sentence of the app's own: always shown, and spoken unless something else is going on.
-    func tell(_ line: String) {
+    func tell(_ line: String, priority: FocusShieldPriority = .normal) {
+        if !pilotActive, focusShield.hold(line, priority: priority) {
+            addLog("system", "Focus Shield held a non-urgent update.")
+            return
+        }
         addLog(settings.name, line)
         guard !pilotActive, !pilotOpen, consentPrompt == nil, voice.mode != .command, phase == .listening || phase == .sleeping else { return }
         phase = .speaking
-        voice.speak(line) { [weak self] in self?.standDown() }
+        voice.speak(line, priority: priority) { [weak self] in self?.standDown() }
     }
 
     private func afterAgenda() {
@@ -1321,7 +1403,7 @@ final class Assistant: ObservableObject {
 
     func runBriefing() {
         // Not marked as given, so the owner still gets it.
-        guard !DeviceLock.isLocked else { briefingHeld = todayKey; tell(DeviceLock.line); return }
+        guard !DeviceLock.isLocked else { briefingHeld = todayKey; tell(DeviceLock.line, priority: .urgent); return }
         briefingHeld = nil
         UserDefaults.standard.set(todayKey, forKey: "lastBriefing")
         let topics = settings.newsTopics.isEmpty ? "the top stories" : settings.newsTopics
