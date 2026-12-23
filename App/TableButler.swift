@@ -268,11 +268,13 @@ final class TableButlerController: NSObject, ObservableObject, ARSCNViewDelegate
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self,
-                          TableButlerRules.mayStartAfterPermission(isVisible: self.isVisible,
-                                                                  permissionGranted: granted) else { return }
+                    guard let self, self.isVisible else { return }
+                    guard TableButlerRules.mayStartAfterPermission(isVisible: self.isVisible,
+                                                                  permissionGranted: granted) else {
+                        self.status = .cameraDenied
+                        return
+                    }
                     self.runTrackingSession(reset: true)
-                    if !granted { self.status = .cameraDenied }
                 }
             }
         case .denied, .restricted:
