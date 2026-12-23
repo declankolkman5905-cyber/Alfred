@@ -76,7 +76,7 @@ final class FocusShieldTests: XCTestCase {
 
         let digest = state.standDown(now: start) ?? ""
         XCTAssertTrue(digest.contains("26 non-urgent updates"))
-        XCTAssertTrue(digest.contains("2 more, master."))
+        XCTAssertTrue(digest.contains("23 more, master."))
         XCTAssertFalse(digest.contains("Update 0"))
     }
 
