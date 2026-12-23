@@ -83,7 +83,7 @@ The request itself, the recent turns of the conversation, what the tools read fo
 With no internet, no usable AI service or the free limit used up, Alfred reads whole, plain sentences himself. What he does goes through the same tools and the same table above. Cancelling a timer always asks. A question he cannot answer is kept only if you say yes, at most ten, on this iPhone; you ask or delete them under Memory.
 
 ## Deleting and keeping
-- Under Memory, one exchange, one day or one summary is deleted after a question. A summary that may hold the words goes whole; saved memories stay. A put-back copy or an exported backup may still hold them, and the question says so.
+- Under Memory, one exchange, one day or one summary is deleted after a question. A summary that may hold the words goes whole; saved memories stay. A put-back copy, an exported backup or a damaged file set aside may still hold them, and the question says so.
 - "Forget today's conversation" and "forget what I said about ..." show on a sheet what would go and need a tap. A spoken yes does not count.
 - "What do you remember about me" is answered on the iPhone, with no AI. On a locked iPhone it is refused.
 - "Keep conversations for" (until you delete them, unless you choose 7 days, 30 days or a year) removes older exchanges and summaries at start, on return and before each request.

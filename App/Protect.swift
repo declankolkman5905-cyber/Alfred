@@ -6,9 +6,11 @@ enum Protect {
         let name = url.lastPathComponent, folder = url.deletingLastPathComponent().lastPathComponent
         // Fixed spoken lines only, and they are played on a locked iPhone.
         if name == "lines" || folder == "lines" { return .completeUntilFirstUserAuthentication }
-        // Written on a locked iPhone too (an exchange asked by name, a question kept, research that ends late):
-        // unless-open lets a new file be made then, and still nothing closed can be read.
-        if ["memory.json", "history.json", "kept.json", "Reports"].contains(name) || folder == "Reports" || name.contains(".damaged.") {
+        // Read and added to on a locked iPhone (an exchange by Siri, a question kept). A closed file of the
+        // stricter classes can't be read then, and the words would be lost with the app.
+        if ["history.json", "kept.json"].contains(name) { return .completeUntilFirstUserAuthentication }
+        // Research can end late: unless-open lets a new report be made on a locked iPhone. Memories aren't used there.
+        if ["memory.json", "Reports"].contains(name) || folder == "Reports" || name.contains(".damaged.") {
             return .completeUnlessOpen
         }
         return .complete

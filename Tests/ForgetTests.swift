@@ -95,6 +95,39 @@ import XCTest
         XCTAssertEqual(mem.turns.map(\.u), ["hello"])
     }
 
+    func testAnExchangeStaysWhileOnlyTheMemoriesCannotBeOpened() {
+        put([], facts: [Fact(text: "Likes tea", date: Date())])
+        try? FileManager.default.removeItem(at: Files.root.appendingPathComponent("history.json"))
+        Files.reader = { url in
+            if url.lastPathComponent == "memory.json" { throw CocoaError(.fileReadNoPermission) }
+            return try Self.reader(url)
+        }
+        mem.reload()
+        mem.addTurn("first", "Done.", outside: false)
+        mem.addTurn("second", "Done.", outside: false)
+        XCTAssertEqual(mem.turns.map(\.u), ["first", "second"])
+        XCTAssertEqual(Files.read("history.json", as: [Turn].self)?.map(\.u), ["first", "second"])
+    }
+
+    func testAnOldSetAsideHistoryGoesWithTheRest() throws {
+        let url = Files.root.appendingPathComponent("history.damaged.json"), now = Date()
+        try Data("walrus".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: now - 8 * 86400], ofItemAtPath: url.path)
+        Forgetting.expire(now: now)
+        XCTAssertNotNil(bytes("history.damaged.json"), "until I delete them")
+        Settings.shared.keepDays = 30
+        Forgetting.expire(now: now)
+        XCTAssertNotNil(bytes("history.damaged.json"), "not old enough")
+        Settings.shared.keepDays = 7
+        Forgetting.expire(now: now)
+        XCTAssertNil(bytes("history.damaged.json"))
+    }
+
+    func testANoteThatCouldNotBeWrittenIsNotCalledSaved() {
+        Protect.writer = { _, _, _ in throw CocoaError(.fileWriteNoPermission) }
+        XCTAssertFalse(mem.saveNote("buy milk").hasPrefix("Saved"))
+    }
+
     func testAFileTheLockedIPhoneCannotReadIsNotTakenForEmpty() throws {
         put([turn("before", Date())], [summary("Earlier.", nil, nil)], facts: [Fact(text: "Likes tea", date: Date())])
         _ = mem.saveNote("first note")
@@ -130,9 +163,10 @@ import XCTest
         put([turn("a", Date())])
         _ = mem.saveNote("note")
         _ = kept.add("later")
-        for name in ["history.json", "memory.json", "kept.json"] {
-            XCTAssertEqual(written[name], [.atomic, .completeFileProtectionUnlessOpen], name)
+        for name in ["history.json", "kept.json"] {
+            XCTAssertEqual(written[name], [.atomic, .completeFileProtectionUntilFirstUserAuthentication], name)
         }
+        XCTAssertEqual(written["memory.json"], [.atomic, .completeFileProtectionUnlessOpen])
         XCTAssertEqual(written["Jarvis Notes.md"], [.atomic, .completeFileProtection])
         XCTAssertEqual(Protect.kind(Files.root.appendingPathComponent("Reports/a.md")), .completeUnlessOpen)
         XCTAssertEqual(Protect.kind(Files.root.appendingPathComponent("Agents/a.md")), .complete)
@@ -142,7 +176,7 @@ import XCTest
         // Files from before get the class too.
         var changed: [String: FileProtectionType] = [:]
         Protect.apply { changed[$0.lastPathComponent] = $1 }
-        XCTAssertEqual(changed["history.json"], .completeUnlessOpen)
+        XCTAssertEqual(changed["history.json"], .completeUntilFirstUserAuthentication)
         XCTAssertEqual(changed["Jarvis Notes.md"], .complete)
     }
 

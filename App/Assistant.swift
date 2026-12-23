@@ -94,7 +94,7 @@ final class Assistant: ObservableObject {
         _ = MemoryStore.shared   // marks older text with today's service before another can be chosen
         Protect.apply()
         OfflineTimers.prune()
-        Forgetting.expire()
+        Task { Forgetting.expire() }   // later: deleting reaches Assistant.shared, which is still being made here
         voice.onWake = { [weak self] in
             guard let self = self, self.consentPrompt == nil else { return }   // an open sheet keeps its phase
             // Never greet over speech (phase is still .speaking then) or during a pilot run.

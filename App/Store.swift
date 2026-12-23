@@ -476,13 +476,14 @@ final class MemoryStore: ObservableObject {
         let line = "- \(Date().formatted(date: .abbreviated, time: .shortened)): \(text.replacingOccurrences(of: "\n", with: " "))\n"
         // Notes that can't be opened are not empty: writing now would lose them.
         if FileManager.default.fileExists(atPath: notesURL.path), (try? Files.reader(notesURL)) == nil { return Forgetting.locked }
-        try? Protect.write(Data((notes() + line).utf8), to: notesURL)
+        do { try Protect.write(Data((notes() + line).utf8), to: notesURL) }
+        catch { return "I couldn't save that note, master. Please unlock your iPhone and ask me again." }
         return "Saved to your notes (Files app › Alfred › Jarvis Notes)."
     }
     func addTurn(_ u: String, _ a: String, outside: Bool, service: Provider? = nil, isPrivate: Bool? = nil, memories: Bool? = nil, local: Bool? = nil) {
+        refresh()   // first: it reads the file again, which would drop what isn't saved yet
         turns.append(Turn(u: String(u.prefix(800)), a: String(a.prefix(1500)), date: Date(), outside: outside, service: service?.rawValue,
                           isPrivate: isPrivate, local: local, memories: memories))
-        refresh()
         saveHistory()
     }
     func sessionTurns(gapMinutes: Double = 180, max: Int = 10) -> [Turn] {

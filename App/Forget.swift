@@ -17,7 +17,7 @@ struct Forgettable {
     nonisolated static let choices = [(0, "Until I delete them"), (7, "7 days"), (30, "30 days"), (365, "1 year")]
     /// Anything unknown keeps everything.
     nonisolated static func days(_ stored: Int) -> Int { [7, 30, 365].contains(stored) ? stored : 0 }
-    nonisolated static let copies = "A put-back copy or an exported backup may still hold these words."
+    nonisolated static let copies = "A put-back copy, an exported backup or a damaged file set aside may still hold these words."
     nonisolated static let locked = "Please unlock your iPhone first, master."
 
     private static var store: MemoryStore { MemoryStore.shared }
@@ -84,6 +84,15 @@ struct Forgettable {
         KeptQuestions.shared.refresh()
         let gone = expired(days: Settings.shared.keepDays, now: now)
         if !gone.isEmpty { delete(gone) }
+        removeOldDamagedHistory(now: now)
+    }
+
+    /// A set-aside history is never rewritten, so once it was last changed before the limit, all in it is too old.
+    private static func removeOldDamagedHistory(now: Date) {
+        let days = Self.days(Settings.shared.keepDays), url = Files.root.appendingPathComponent("history.damaged.json")
+        guard days > 0, let changed = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+              changed < now.addingTimeInterval(-Double(days) * 86400) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     // MARK: by voice
