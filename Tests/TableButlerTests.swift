@@ -77,12 +77,20 @@ final class TableButlerTests: XCTestCase {
         gate.setForeground(true)
 
         XCTAssertTrue(gate.claimPlacement(width: 0.35, depth: 0.28, isHorizontal: true))
+        XCTAssertTrue(gate.hasPlaced)
 
         // A second plane, or a later update, must not add another Alfred.
         XCTAssertFalse(gate.claimPlacement(width: 0.80, depth: 0.60, isHorizontal: true))
         XCTAssertFalse(gate.claimPlacement(width: 0.80, depth: 0.60, isHorizontal: false))
 
+        // Background pauses keep the placed figure's state; ending the view resets the next session.
+        gate.setForeground(false)
+        XCTAssertTrue(gate.hasPlaced)
+        gate.setForeground(true)
+        XCTAssertTrue(gate.hasPlaced)
+
         gate.endSession()
+        XCTAssertFalse(gate.hasPlaced)
         XCTAssertFalse(gate.claimPlacement(width: 0.80, depth: 0.60, isHorizontal: true))
     }
 }
