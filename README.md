@@ -6,6 +6,8 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 
 **Not yet tried on a real iPhone:** treat everything below as untested there.
 
+**Security:** This repository is public, so its source can be cloned. Never commit API keys, passwords, signing material, private data or production backups. See [SECURITY.md](SECURITY.md) for the threat model, reporting process and deployment requirements.
+
 ## What you can say
 
 | You say | He does |
