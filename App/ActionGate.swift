@@ -110,6 +110,8 @@ enum ConsentPolicy {
                                                   "play_music", "open_app", "deep_research", "share_screen", "stop_sharing"]
     private static let contactTools: Set<String> = ["send_message", "send_email", "call"]
     private static let webTools: Set<String> = ["web_search", "get_news", "read_webpage"]
+    /// The only actions that still run on a locked iPhone: they show and change nothing the owner has saved.
+    private static let whileLocked: Set<String> = ["set_timer", "set_alarm", "create_reminder", "flashlight"]
 
     /// `mode` is Settings.approvalMode: anything but "smart" asks every time. Unknown tools fail closed.
     static func decide(_ tool: String, _ f: OriginFacts, mode: String) -> ConsentDecision {
@@ -138,9 +140,11 @@ enum ConsentPolicy {
         if tainted { return .askWithOwnerCheck }
         if tool == "deep_research" && f.privateData { return .ask }
         if contactTools.contains(tool) && f.followsOutside { return .ask }
-        if reversible.contains(tool) || contactTools.contains(tool) { return smart ? .run : .ask }
+        if reversible.contains(tool) || contactTools.contains(tool) {
+            return smart && (!f.locked || whileLocked.contains(tool)) ? .run : .ask
+        }
         // Nothing is seen before the owner taps Start Broadcast; that tap is the approval. The goal must be the owner's own idea.
-        if tool == "start_pilot" && smart && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts && !f.privateInHistory && !f.privateData { return .run }
+        if tool == "start_pilot" && smart && !f.locked && f.sharingOff && !f.followsOutside && !f.outsideInHistory && !f.personalText && !f.contacts && !f.privateInHistory && !f.privateData { return .run }
         if ["forget", "run_shortcut", "open_url", "run_agent", "start_pilot", "list_agents",
             "change_reminder", "delete_reminder", "change_event", "delete_event"].contains(tool) { return .ask }
         return .askWithOwnerCheck
@@ -148,8 +152,9 @@ enum ConsentPolicy {
 
     /// Whether an answer may repeat other people's words. One given without any tool can only re-tell the
     /// conversation, so it keeps the mark of the answer before it.
+    /// On a locked iPhone the question itself may be a stranger's.
     static func carriesOthersWords(_ f: OriginFacts, usedTools: Bool) -> Bool {
-        f.outsideContent || f.image || f.personalText || (f.followsOutside && !usedTools)
+        f.locked || f.outsideContent || f.image || f.personalText || (f.followsOutside && !usedTools)
     }
 
     /// Marks a queued phone action. `preapproved` (open with no sheet) is only ever set for a `.run`.

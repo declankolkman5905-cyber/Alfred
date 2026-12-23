@@ -58,8 +58,25 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 - A phone call, Siri or an alarm stops him asking aloud. The sheet stays for a tap.
 - If you leave Alfred, the sheet closes. That does not count as a no. A message, link or other action he was about to open waits and is shown again. For anything else, ask again.
 - If Alfred is not on the screen he cannot ask. He says "I need you to open Alfred to approve that". If another question or the pilot is open, he says to ask again in a moment. The log says "waited", not "declined".
-- Pressing Stop, or saying it, drops an action he had waiting.
-- On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. He then gets no memories and nothing of what was said before, and does not read out the agenda or look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen. Memories cannot be saved or deleted either. He says to unlock it first. Questions, news, timers and new reminders still work, and so does the weather where the iPhone is or in a place you name, never in your saved home city. iOS counts an iPhone as locked from about ten seconds after it locks. Without a passcode iOS never counts as locked.
+- Pressing Stop, or saying it to an unlocked iPhone, drops an action he had waiting.
+- On a locked iPhone, Siri or his name still reach him, but anyone could be speaking. The section below says what he then does.
+
+## Whose iPhone it is
+A voice is not an identity: Alfred does not know who is speaking. What counts is whether the iPhone is unlocked, and for the riskiest things Face ID.
+
+Locked:
+- He gets no memories, no names of your helper Shortcuts and nothing of what was said before. He does not read out the agenda, look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen, or use a photo you picked (it is dropped, and he says so). He says to unlock it first.
+- Still working: questions, news, sums, stopping the screen share, and the weather where the iPhone is or in a place you name, never in your saved home city. He can also change his own manner and stop or start listening for his name.
+- Timers, alarms, new reminders and the flashlight work too while approval is "Only when it matters"; with "Every time" he refuses them until you unlock. A timer or alarm set then is Alfred's own notification, even if you have a helper Shortcut for it.
+- Everything else waits or is refused: saving or deleting memories and notes, calendar events, research, copying. A message, call, app, music or route waits until you open Alfred, and then a sheet asks you, with either setting.
+- The countdown on the Lock Screen says "Timer", not the name you gave it. When a timer or alarm rings, the notification does carry its name; iOS hides that while locked unless you set Show Previews to Always.
+- What a locked iPhone was asked counts afterwards as other people's words.
+- iOS counts an iPhone as locked from about ten seconds after it locks. Without a passcode iOS never counts as locked. What you asked just before locking it is still answered.
+
+Unlocked, in another person's hand or with another person speaking:
+- They can do what you can: hear the agenda and memories, read the chats, reports and notes (also in the Files app), tap yes on a sheet, delete memories and change most settings.
+- They can't open the action log, make or restore a backup, or approve anything that needs Face ID, unless they know your passcode. A message or email still needs a tap on Send, and he never reads out a saved key.
+- So lock the iPhone before you hand it over or leave it.
 
 ## Undo
 "Undo that" puts back one of the last five things Alfred did, for thirty minutes; the list is in memory only and it works without internet. Reminders, events, timers, alarms, memories and notes each show a sheet naming what will be put back (a spoken yes counts only for timers and alarms). A change of tone or of tutor mode goes back at once, as it was made at once. What has been changed since is left alone. Messages, calls, opened apps and web questions can't be undone, and he says so. A change to a repeating series can't be undone either. On a locked iPhone only tone and tutor mode go back, and he does not list anything.
@@ -106,6 +123,7 @@ Only the owner starts these, in Settings, and each needs Face ID or the passcode
 - App/Brain.swift: when a screen picture is attached, and what an agent may use
 - App/Assistant.swift: requestConsent, spoken answers and waiting actions
 - App/HUDView.swift: the sheet
+- App/Brain.swift, DeviceLock: whether the iPhone is locked, the one check every way in uses; Tests/LockedEntrancesTests.swift
 - App/ActionLog.swift: the log
 - App/Undo.swift: undo; Tests/UndoTests.swift
 - App/Backup.swift and App/BackupView.swift: backup and restore; Tests/BackupTests.swift

@@ -21,9 +21,10 @@ private struct Countdown: View {
 struct TimerLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TimerActivityAttributes.self) { context in
+            // This one stands on the Lock Screen, for anyone to read; the label shows in the Dynamic Island.
             HStack {
                 Image(systemName: "timer").foregroundStyle(.yellow)
-                Text(context.attributes.label).font(.headline).lineLimit(1)
+                Text(TimerWords.lockScreen).font(.headline).lineLimit(1)
                 Spacer()
                 Countdown(end: context.state.endDate, isStale: context.isStale)
                     .font(.title2)
@@ -32,7 +33,7 @@ struct TimerLiveActivity: Widget {
             .activityBackgroundTint(.black.opacity(0.8))
             .activitySystemActionForegroundColor(.white)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Timer \(context.attributes.label)")
+            .accessibilityLabel(TimerWords.lockScreen)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {

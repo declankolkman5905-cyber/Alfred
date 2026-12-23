@@ -42,11 +42,10 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
-            // The Ask Alfred widget opens alfred://listen. Anything else is ignored.
-            guard url.scheme == "alfred", url.host == "listen",
-                  url.path.isEmpty || url.path == "/", url.query == nil else { return }
-            Assistant.shared.faceTap()
+            if Assistant.asksToListen(url) { Assistant.shared.faceTap() }
         }
+        // iOS may say only now that the iPhone is unlocked; what waited for that comes up.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in assistant.runWaiting() }
     }
 }
 
@@ -91,6 +90,11 @@ struct ConsentApprovalSheet: View {
 }
 
 extension Assistant {
+    /// The Ask Alfred widget opens alfred://listen. Any other link is ignored: it could come from anyone.
+    static func asksToListen(_ url: URL) -> Bool {
+        url.scheme == "alfred" && url.host == "listen" && (url.path.isEmpty || url.path == "/") && url.query == nil
+    }
+
     /// What tapping Alfred's face does: stop a busy turn, otherwise listen. The widget URL uses it too,
     /// sometimes before the app is active, so it never refuses an open sheet or drops a waiting action.
     func faceTap() {

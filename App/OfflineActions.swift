@@ -33,6 +33,7 @@ import SwiftUI
         offered = nil
         guard fresh(o.at) else { return nil }
         if Assistant.spokenAnswer(text) == true || Self.agreed.contains(plain) {
+            if DeviceLock.isLocked { return DeviceLock.line }
             return KeptQuestions.shared.add(o.question) ? "Kept, master. You'll find it under Memory."
                 : "I already keep ten questions, master. Delete one under Memory first."
         }
@@ -121,7 +122,7 @@ import SwiftUI
             if DeviceLock.isLocked { return say(DeviceLock.line) }
             let all = KeptQuestions.shared.items
             return say(all.isEmpty ? "I'm keeping no questions, master." : "I kept these, master: " + all.map(\.text).joined(separator: "; ") + ".")
-        case .timeLeft: return say(OfflineTimers.left())
+        case .timeLeft: return say(OfflineTimers.left(names: !DeviceLock.isLocked))
         case .cancelTimer(let label, let all): return say(await cancelTimer(label, all))
         case .memories: return say(await memories(env(words)))
         case .battery:
@@ -253,12 +254,12 @@ import SwiftUI
 
     /// Cancelling deletes something of the owner's, so it always asks, whatever the setting.
     private func cancelTimer(_ label: String?, _ all: Bool) async -> String {
+        if DeviceLock.isLocked { return DeviceLock.line }
         let running = OfflineTimers.running()
         if running.isEmpty { return "I have no timer of mine running, master. A Clock timer is cancelled in Clock." }
         let chosen = label.map { l in running.filter { $0.label.lowercased() == l } } ?? running
         if chosen.isEmpty { return "I have no timer by that name, master." }
         if chosen.count > 1 && !all { return "You have \(chosen.count) timers like that, master. Say “cancel all timers”, or name one." }
-        if DeviceLock.isLocked { return DeviceLock.line }
         guard Assistant.shared.canShowPrompt else { return "I need you to open Alfred to approve that, master." }
         let list = chosen.map { "\($0.label), ending \($0.end.formatted(date: .omitted, time: .shortened))" }.joined(separator: "\n")
         let yes = await Assistant.shared.requestConsent(title: chosen.count == 1 ? "Cancel this timer?" : "Cancel these timers?",
@@ -304,14 +305,15 @@ enum OfflineTimers {
         await LiveTimer.end(at: timer.end)
     }
 
-    static func left(now: Date = Date()) -> String {
+    /// `names`: a label can be private ("clinic"), so a locked iPhone tells only the times.
+    static func left(now: Date = Date(), names: Bool = true) -> String {
         let all = running(now: now)
         if all.isEmpty { return "I have no timer of mine running, master." }
         return all.map { t in
             let s = max(1, Int(t.end.timeIntervalSince(now).rounded(.up)))
             let parts = [(s / 3600, "hour"), (s / 60 % 60, "minute"), (s % 60, "second")].filter { $0.0 > 0 }
                 .map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " ")
-            return "\(t.label): \(parts) left"
+            return "\(names ? t.label : TimerWords.lockScreen): \(parts) left"
         }.joined(separator: "; ") + ", master."
     }
 }

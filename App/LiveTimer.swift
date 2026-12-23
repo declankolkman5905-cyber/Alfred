@@ -19,7 +19,7 @@ enum LiveTimer {
     static let longestSeconds: TimeInterval = 8 * 3600
     static let longestLabel = 40
 
-    /// One line, trimmed, capped. Falls back to "Timer". The label is shown on the Lock Screen.
+    /// One line, trimmed, capped. Falls back to "Timer". The Dynamic Island shows it, the Lock Screen does not.
     static func cleanLabel(_ raw: String) -> String {
         let oneLine = raw.components(separatedBy: .newlines).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
