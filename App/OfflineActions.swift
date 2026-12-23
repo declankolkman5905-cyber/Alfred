@@ -59,8 +59,20 @@ import SwiftUI
         return await handle(text, problem: nil)
     }
 
+    /// No app may open another one on a locked iPhone, and Spotify's rules let no other assistant play by voice. Siri may do both.
+    private func siriPlays(_ text: String) -> String? {
+        guard DeviceLock.isLocked, !awaitsAnswer, !Tutor.shared.quizzing else { return nil }
+        let words = OfflineParser.lead(text, Settings.shared.wakeList + [Settings.shared.name.lowercased()])
+        guard let m = OfflineParser.matches("(?:play|put on) (?:me )?(?:some )?(.+?)(?: (?:on|in|with|from|using) (spotify|apple music))?(?:,? (?:please|for me|now))*", words),
+              OfflineParser.matches("(?:(?:a|the|another) )?(?:game|games|chess|checkers|quiz|video|movie|next|previous)\\b.*|(?:it|that|this)(?: again)?", m[1]) == nil
+        else { return nil }
+        let app = m[2].lowercased() == "apple music" ? "Apple Music" : "Spotify"
+        return "I can't open \(app) while your iPhone is locked, master. Say: Hey Siri, play \(m[1]) on \(app)."
+    }
+
     /// His own brain first, then `ai` while there is internet and a usable service.
     func turn(_ text: String, photo: Bool, ai: () async throws -> AgentOutcome) async throws -> AgentOutcome {
+        if !photo, let line = siriPlays(text) { return AgentOutcome(text: line, actions: []) }
         var problem: String?
         if !offline() {
             if !photo, let own = await everyday(text) { return own }

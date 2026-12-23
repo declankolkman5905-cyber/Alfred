@@ -186,6 +186,30 @@ import XCTest
         XCTAssertEqual(quizzed, "From the AI.", "nor in a quiz")
     }
 
+    func testOnALockedIPhoneHeGivesTheSentenceForSiri() async throws {
+        let brain = OfflineBrain.shared, was = brain.offline, tutor = Tutor.shared, before = (tutor.tutoring, tutor.quizzing)
+        brain.offline = { false }
+        defer { brain.offline = was; tutor.put(tutoring: before.0, quizzing: before.1) }
+        tutor.end()
+        func ask(_ words: String, locked: Bool = true) async throws -> String {
+            try await DeviceLock.$assumed.withValue(locked) {
+                try await brain.turn(words, photo: false) { AgentOutcome(text: "From the AI.", actions: []) }.text
+            }
+        }
+        for (words, song) in [("Play Sly and the Family Stone", "Sly and the Family Stone on Spotify"),
+                              ("Alfred, play Everyday People on Spotify, please.", "Everyday People on Spotify"),
+                              ("put on some jazz", "jazz on Spotify"), ("play Abbey Road on Apple Music", "Abbey Road on Apple Music")] {
+            let said = try await ask(words)
+            XCTAssertTrue(said.hasSuffix("Say: Hey Siri, play \(song)."), said)
+            let open = try await ask(words, locked: false)
+            XCTAssertEqual(open, "From the AI.", words)
+        }
+        for words in ["play a game of chess", "play the next song", "play it again", "who plays on Everyday People"] {
+            let said = try await ask(words)
+            XCTAssertEqual(said, "From the AI.", words)
+        }
+    }
+
     func testWithoutAKeyHeStillDoesSums() async {
         let said = await answer("what is 6 times 7")
         XCTAssertEqual(said, "That's 42, master.")

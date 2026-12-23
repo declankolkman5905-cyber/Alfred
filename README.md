@@ -15,6 +15,7 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 | "Alfred, set a timer for 5 minutes" | Sets it himself, without an AI |
 | "Alfred, pilot" | Asks what to do, then guides you on your shared screen, and taps if you set that up |
 | "Alfred, pilot and play the next song" | Begins right away |
+| "Play Sly and the Family Stone" | Opens Spotify or Apple Music at the results; you tap play. On a locked iPhone he tells you the sentence for Siri instead: "Hey Siri, play Sly and the Family Stone on Spotify" |
 | "Undo that" | Takes back one of the last five things that can be undone |
 | "Stop" | Stops. While he is talking, use the Stop button or tap his picture |
 
@@ -91,6 +92,7 @@ While he waits for his name, speech recognition is off until there is sound, and
 - The microphone and speech recognition need your permission, and always-listening needs speech recognition on the iPhone.
 - The floating window, the Lock Screen butler and the tapping helper were tried in simulators only, not yet on an iPhone.
 - He appears outside the app only after you have opened him once; iOS ends the Lock Screen butler after 8 hours.
+- He can't start music on a locked iPhone. iOS lets no app open another one there, and [Spotify's rules](https://developer.spotify.com/policy) forbid other assistants to control it by voice. Siri may.
 - No app may start screen sharing by itself: you tap Start each time.
 - The tapping helper has to be started from a Mac, and again after each restart of the iPhone.
 - His own brain and the tapping helper understand English only.
