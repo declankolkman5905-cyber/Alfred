@@ -205,6 +205,7 @@ struct SettingsView: View {
 
                 WhoAnswersSection()
                 VoiceSettingsSection()
+                HandSettingsSection()
                 SpendingSection()
                 UsageTodaySection()
                 SayingsSection()
