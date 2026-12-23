@@ -640,6 +640,13 @@ struct VoiceSettingsSection: View {
                 .onChange(of: s.alwaysListen) { _, on in
                     if on { Assistant.shared.voice.start() } else { Assistant.shared.voice.stop(); Assistant.shared.voiceSettled() }
                 }
+            if FloatingButler.isSupported {
+                Section {
+                    Toggle("Float over other apps", isOn: $s.floatButler)
+                } footer: {
+                    Text("When you leave me, a small window with me stays on the screen. While you share your screen and I guide you, my hand shows where to tap. You do the tapping.")
+                }
+            }
             Toggle("Keep listening after questions", isOn: $s.followUp)
             Toggle("Tea greeting when I say Alfred", isOn: $s.teaGreeting)
             Picker("Voice engine", selection: $s.voiceEngine) {
