@@ -45,7 +45,7 @@ Alfred is a butler you talk to on your own iPhone (iOS 17 or newer). You speak o
 - Read your memories, calendar or contacts aloud on a locked iPhone.
 - Put keys, message text, names or addresses in his action log.
 
-He does not recognise voices. In other hands, an unlocked iPhone can hear your agenda, read your chats and tap yes, so lock it. Some things, like backup and the action log, still need Face ID or your passcode. All the rules are in [docs/CONSENT_MODEL.md](docs/CONSENT_MODEL.md).
+While he waits for his name, speech recognition is off until there is sound, and off again after three quiet seconds. He does not recognise voices. In other hands, an unlocked iPhone can hear your agenda, read your chats and tap yes, so lock it. Some things, like backup and the action log, still need Face ID or your passcode. All the rules are in [docs/CONSENT_MODEL.md](docs/CONSENT_MODEL.md).
 
 ## What stays on the iPhone, and what leaves
 

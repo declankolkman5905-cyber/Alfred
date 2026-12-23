@@ -206,8 +206,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         guard isRunning else { mode = .off; return }
         if Settings.shared.alwaysListen {
             mode = .wake
-            heard = ""
-            startTask()
+            rest()
         } else {
             stop()
         }
@@ -228,21 +227,73 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     // MARK: audio in
-    private func feed(_ buffer: AVAudioPCMBuffer) {
+    private var gate = SpeechGate()
+    private var resting = false
+    /// The last second of sound while nothing is recognized, in memory only, so that "Alfred" is not cut off at the start.
+    private(set) var before: [(buffer: AVAudioPCMBuffer, seconds: Double)] = []
+    /// He waits for his name with speech recognition off.
+    var isResting: Bool { lock.lock(); defer { lock.unlock() }; return resting }
+
+    func feed(_ buffer: AVAudioPCMBuffer) {
+        let rms = Self.loudness(buffer), seconds = Double(buffer.frameLength) / max(1, buffer.format.sampleRate)
         lock.lock()
+        let was = gate.open, talking = gate.hears(rms ?? 1, for: seconds)
         let req = accepting ? request : nil
+        if req == nil, let kept = Self.copy(buffer) {
+            before.append((kept, seconds))
+            while before.count > 1, before.reduce(0, { $0 + $1.seconds }) > 1 { before.removeFirst() }
+        }
+        let begins = resting && talking, ends = !resting && was && !talking
+        if begins { resting = false }
         lock.unlock()
         req?.append(buffer)
+        if begins { DispatchQueue.main.async { self.soundBegan() } }
+        if ends { DispatchQueue.main.async { self.soundEnded() } }
         levelTick += 1
-        guard levelTick % 3 == 0, let ch = buffer.floatChannelData?[0] else { return }
+        guard levelTick % 3 == 0, let rms else { return }
+        let lvl = min(1, rms * 14)
+        DispatchQueue.main.async { self.level = self.isRunning ? self.level * 0.5 + lvl * 0.5 : 0 }   // may land just after stop()
+    }
+
+    private static func loudness(_ buffer: AVAudioPCMBuffer) -> Float? {
         let n = Int(buffer.frameLength)
-        guard n > 0 else { return }
+        guard n > 0, let ch = buffer.floatChannelData?[0] else { return nil }
         var sum: Float = 0
         var i = 0
         while i < n { sum += ch[i] * ch[i]; i += 4 }
-        let rms = sqrt(sum / Float(max(1, n / 4)))
-        let lvl = min(1, rms * 14)
-        DispatchQueue.main.async { self.level = self.isRunning ? self.level * 0.5 + lvl * 0.5 : 0 }   // may land just after stop()
+        return sqrt(sum / Float(max(1, n / 4)))
+    }
+
+    private static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let from = buffer.floatChannelData, let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+              let to = copy.floatChannelData else { return nil }
+        copy.frameLength = buffer.frameLength
+        for c in 0..<Int(buffer.format.channelCount) { to[c].update(from: from[c], count: Int(buffer.frameLength)) }
+        return copy
+    }
+
+    private func soundBegan() {
+        guard mode == .wake, isRunning, !isResting else { return }
+        startTask()
+    }
+
+    private func soundEnded() {
+        guard mode == .wake, isRunning else { return }
+        rest()
+    }
+
+    /// Waits for his name without speech recognition: only the loudness counts until someone may be talking.
+    private func rest() {
+        if let rec = recognizer, rec.isAvailable, !rec.supportsOnDeviceRecognition { pauseForPrivacy(); return }
+        stopTask()
+        generation += 1   // the ended task's last word must not start the next one
+        heard = ""
+        lock.lock(); before = []; resting = true; lock.unlock()
+    }
+
+    private func pauseForPrivacy() {
+        problem = "This iPhone can't recognize speech offline, so always-listening is paused to keep your audio private. Use the Talk button or Siri."
+        stop()
     }
 
     private func startTask() {
@@ -253,13 +304,15 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         if rec.supportsOnDeviceRecognition {
             req.requiresOnDeviceRecognition = true
         } else if mode == .wake {
-            problem = "This iPhone can't recognize speech offline, so always-listening is paused to keep your audio private. Use the Talk button or Siri."
-            stop()
+            pauseForPrivacy()
             return
         }
         req.taskHint = .dictation
         req.contextualStrings = Settings.shared.wakeList + [Settings.shared.name]
-        lock.lock(); request = req; accepting = true; lock.unlock()
+        lock.lock()
+        if mode == .wake { before.forEach { req.append($0.buffer) } }
+        (before, request, accepting) = ([], req, true)
+        lock.unlock()
         generation += 1
         let gen = generation
         task = rec.recognitionTask(with: req) { [weak self] result, error in
@@ -283,7 +336,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     private func scheduleRestart(_ delay: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self = self, self.mode == .wake, self.isRunning else { return }
+            guard let self = self, self.mode == .wake, self.isRunning, !self.isResting else { return }
             self.startTask()
         }
     }
