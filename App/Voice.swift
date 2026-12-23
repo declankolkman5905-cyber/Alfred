@@ -435,7 +435,18 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     // MARK: audio out
     /// `cached` is for a fixed line said often (the tea greeting): a cloud voice's audio is kept in the
     /// Caches folder per (engine, voice, text), so after the first time it starts with no network trip.
-    func speak(_ text: String, cached: Bool = false, then done: (() -> Void)? = nil) {
+    func speak(_ text: String, cached: Bool = false,
+               priority: FocusShieldPriority = .interactive,
+               then done: (() -> Void)? = nil) {
+        let held = MainActor.assumeIsolated {
+            !Assistant.shared.pilotActive && Assistant.shared.focusShield.hold(text, priority: priority)
+        }
+        if held {
+            // The caller's state machine still completes; only the non-urgent spoken line is deferred.
+            DispatchQueue.main.async { done?() }
+            return
+        }
+
         MainActor.assumeIsolated { Assistant.shared.keepSpeakingAction() }   // a reply cut off here never completes
         stopTask()
         if !isRunning { try? configureSession() }
