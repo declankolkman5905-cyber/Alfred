@@ -142,7 +142,7 @@ enum SelfCheck {
         case .ready?: add("ultron", "ULTRON", "key", .good, "The owner key is in place.")
         case .needsReset?: add("ultron", "ULTRON", "key", .needsYou, "Reset the owner key in Settings, under Owner key.")
         case .notSetUp?: add("ultron", "ULTRON", "key", .needsYou, "There is no owner key yet. Close Alfred, open him again, then check again.")
-        case .unavailable?: add("ultron", "ULTRON", "key", .broken, "The owner key can't be reached. Install me again from your Mac, the same way as last time.")
+        case .unavailable?: add("ultron", "ULTRON", "key", .broken, "The owner key can't be reached. Install me again from SideStore, the same way as last time.")
         case nil: add("ultron", "ULTRON", "key", .cantTell, "I can't tell how ULTRON is doing.")
         }
 
@@ -244,8 +244,8 @@ enum SelfCheck {
 
     private static func screen(_ s: ShareState?) -> (CheckState, String) {
         switch s {
-        case .noExtension?: return (.broken, "Alfred Screen was left out. Install me from your Mac again, as last time, with app extensions.")
-        case .noFolder?: return (.broken, "No shared folder for screen pictures. Install me again from your Mac, as last time.")
+        case .noExtension?: return (.broken, "Alfred Screen was left out. Install me from SideStore again, as last time, with app extensions.")
+        case .noFolder?: return (.broken, "No shared folder for screen pictures. Install me again from SideStore, as last time.")
         case .never?, .ended?: return (.offByChoice, "Installed, but not sharing. Tap Screen when you want me to look.")
         case .starting?: return (.cantTell, "Sharing is just starting. Check again in a moment.")
         case .noPicture?: return (.needsYou, "No picture reaches me. Stop sharing, then start it again.")
@@ -258,11 +258,11 @@ enum SelfCheck {
 
     private static func signing(_ left: TimeInterval?) -> (CheckState, String) {
         guard let left else { return (.cantTell, "I can't read when my signature ends.") }
-        if left <= 0 { return (.broken, "My signature has ended. Install me again from your Mac, the same way as last time.") }
+        if left <= 0 { return (.broken, "My signature has ended. Install or refresh me in SideStore.") }
         let days = Int(left / 86_400)
-        if days == 0 { return (.needsYou, "My signature ends within a day. Install me again from your Mac, the same way as last time.") }
+        if days == 0 { return (.needsYou, "My signature ends within a day. Refresh me in SideStore.") }
         let count = "\(days) more day\(days == 1 ? "" : "s")"
-        if days == 1 { return (.needsYou, "Only \(count). Install me again from your Mac soon, the same way as last time.") }
+        if days == 1 { return (.needsYou, "Only \(count). Refresh me in SideStore soon.") }
         return (.good, "Signed for \(count).")
     }
 
