@@ -480,4 +480,15 @@ import XCTest
             XCTAssertEqual(run.outcome, ShareState.ended.line)
         }
     }
+
+    func testEveryRunEndingHasTheRightDeckState() {
+        XCTAssertEqual(PilotController.ending(for: .done(summary: "Done"), stopped: false), .finished)
+        XCTAssertEqual(PilotController.ending(for: .stopped, stopped: false), .stopped)
+        XCTAssertEqual(PilotController.ending(for: .declined, stopped: false), .stopped)
+        XCTAssertEqual(PilotController.ending(for: .stepCap, stopped: false), .failed)
+        XCTAssertEqual(PilotController.ending(for: .refused(reason: "blocked"), stopped: false), .failed)
+        XCTAssertEqual(PilotController.ending(for: .failed(reason: "no screen"), stopped: false), .failed)
+        XCTAssertEqual(PilotController.ending(for: .failed(reason: "x"), stopped: true), .stopped, "Stop wins")
+        XCTAssertEqual(PilotController.ending(for: .done(summary: "x"), stopped: true), .stopped, "Stop wins")
+    }
 }
