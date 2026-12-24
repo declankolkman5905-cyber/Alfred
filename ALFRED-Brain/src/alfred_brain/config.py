@@ -2,11 +2,14 @@
 from functools import lru_cache
 import ipaddress
 import json
+import re
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from alfred_brain.schemas import USER_ID_PATTERN
 
 
 class Settings(BaseSettings):
@@ -41,6 +44,12 @@ class Settings(BaseSettings):
     api_keys_json: SecretStr = Field(
         default="{}",
         validation_alias=AliasChoices("ALFRED_API_KEYS_JSON", "api_keys_json"),
+    )
+    client_user_ids_json: SecretStr = Field(
+        default="{}",
+        validation_alias=AliasChoices(
+            "ALFRED_CLIENT_USER_IDS_JSON", "client_user_ids_json"
+        ),
     )
     database_path: str = "./data/alfred.db"
     max_context_messages: int = Field(default=12, ge=0, le=100)
@@ -93,11 +102,55 @@ class Settings(BaseSettings):
             raise ValueError("Each client application must use a unique API key.")
         return parsed
 
+    @property
+    def client_user_ids(self) -> dict[str, str]:
+        """Return the configured client-name -> owner user ID binding map."""
+        try:
+            data: Any = json.loads(self.client_user_ids_json.get_secret_value())
+        except json.JSONDecodeError as exc:
+            raise ValueError("ALFRED_CLIENT_USER_IDS_JSON must contain a JSON object.") from exc
+
+        if not isinstance(data, dict):
+            raise ValueError("ALFRED_CLIENT_USER_IDS_JSON must contain a JSON object.")
+
+        parsed: dict[str, str] = {}
+        for client, user_id in data.items():
+            if not isinstance(client, str) or not isinstance(user_id, str):
+                raise ValueError(
+                    "Each owner binding must map a client name to a string user ID."
+                )
+            if client not in {"alfred", "jarvis", "ultron"}:
+                raise ValueError("Client names must be one of: alfred, jarvis, ultron.")
+            if not 1 <= len(user_id) <= 128 or not re.fullmatch(USER_ID_PATTERN, user_id):
+                raise ValueError(
+                    "Owner user IDs must be 1 to 128 characters from letters, digits, "
+                    "and . _ : @ / - with no spaces."
+                )
+            if "@" in user_id:
+                raise ValueError("Owner user IDs must not be email addresses or contain @.")
+            parsed[client] = user_id
+        return parsed
+
     def validate_runtime(self) -> None:
         """Fail startup when client authentication or a pinned provider is misconfigured."""
-        if not self.client_api_keys:
+        api_keys = self.client_api_keys
+        if not api_keys:
             raise ValueError(
                 "ALFRED_API_KEYS_JSON must configure at least one client key before startup."
+            )
+
+        owner_bindings = self.client_user_ids
+        unbound = sorted(set(api_keys) - set(owner_bindings))
+        if unbound:
+            raise ValueError(
+                "ALFRED_CLIENT_USER_IDS_JSON must bind every configured client key to one "
+                f"owner user ID: {', '.join(unbound)}."
+            )
+        orphaned = sorted(set(owner_bindings) - set(api_keys))
+        if orphaned:
+            raise ValueError(
+                "ALFRED_CLIENT_USER_IDS_JSON names clients without a configured API key: "
+                f"{', '.join(orphaned)}."
             )
 
         if self.local_provider_backend == "ollama":
