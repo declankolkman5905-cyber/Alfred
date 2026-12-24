@@ -10,6 +10,7 @@ struct JarvisApp: App {
         WindowGroup {
             RootView()
                 .preferredColorScheme(.dark)
+                .modifier(FeatureLinkHost())
         }
     }
 }
@@ -23,6 +24,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Assistant.shared.boot()
         FloatingLink.start()
         ButlerTalk.action = { Assistant.shared.faceTap() }
+        AlfredPilotEntry.action = { Assistant.shared.openPilotFromLockScreen() }
+        AlfredBriefingEntry.action = { Assistant.shared.deliverLockScreenBriefing() }
         UltronHost.shared.start()
         CrashReports.shared.start()
         Task { @MainActor in ArrivalBriefManager.shared.setup() }

@@ -127,6 +127,7 @@ targets:
       - path: App/ButlerActivity.swift
       - path: App/ButlerStop.swift
       - path: App/ButlerTalk.swift
+      - path: App/FeatureIntents.swift
     info:
       path: Widgets/Info.plist
       properties:
