@@ -30,6 +30,7 @@ def _settings(tmp_path, **overrides) -> tuple[Settings, str]:
     api_key = "j" * 64
     values = {
         "api_keys_json": json.dumps({"jarvis": api_key}),
+        "client_user_ids_json": json.dumps({"jarvis": "test-user"}),
         "gemini_api_key": "g" * 64,
         "anthropic_api_key": "a" * 64,
         "openai_api_key": "o" * 64,

@@ -77,8 +77,9 @@ experiment, not a guarantee. An older Intel Mac may also be too slow or memory-c
 ## Install and run
 
 1. Use Python 3.12 or newer.
-2. Copy `.env.example` to `.env` and create at least one high-entropy client bearer key in
-   `ALFRED_API_KEYS_JSON`.
+2. Copy `.env.example` to `.env`, create at least one high-entropy client bearer key in
+   `ALFRED_API_KEYS_JSON`, and bind every configured client to one owner user ID in
+   `ALFRED_CLIENT_USER_IDS_JSON`. Startup fails while any client key is unbound.
 3. Select and install one local backend using the instructions above.
 4. Install project dependencies and run the API:
 
@@ -139,7 +140,8 @@ Every client request must include:
 
 `POST /v1/chat` accepts `user_id`, `conversation_id`, `message`, optional `memory_scope`,
 and an optional provider override: `auto`, `local`, `gemini`, `claude`, `openai` (alias
-`chatgpt`), or `collaborative`. A disabled or exhausted cloud provider is rejected rather than
+`chatgpt`), or `collaborative`. `user_id` must equal the owner user ID bound to the client
+key in `ALFRED_CLIENT_USER_IDS_JSON`; any other value returns `403`. A disabled or exhausted cloud provider is rejected rather than
 used unexpectedly. The server adds an explainable task plan and allows at most
 `AGENT_MAX_TOOL_CALLS` local tool round trips (default 2, maximum 3); any additional Gemini,
 Anthropic, or OpenAI model round trip is reserved against the same monthly request cap.

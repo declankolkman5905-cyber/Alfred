@@ -5,6 +5,7 @@
 - Bearer authentication with a distinct configured key for each client application.
 - Startup validation rejects an empty client-key map, unknown client identities, and a missing credential for the configured default provider.
 - Server-derived client identity; clients cannot spoof another app in the request.
+- Owner identity is server-bound: `ALFRED_CLIENT_USER_IDS_JSON` maps each configured client key to the single owner `user_id` it may act for. Startup fails when a client key has no binding, when a binding names an unknown client, when a binding names a client without a key, or when the value is not a valid pseudonymous ID. Chat, saved-memory, and conversation routes reject any other caller-supplied `user_id` with `403` before storage or provider budgets are touched, and always use the bound value for lookups.
 - Constant-time comparison for configured API key values; client secrets must be unique, at least 32 characters, printable ASCII values, and generated from a cryptographically secure random source, and non-ASCII bearer tokens are rejected.
 - Local SQLite database files are created with owner-only (0600) permissions on POSIX systems.
 - Request validation and bounded message/context/output sizes.
@@ -27,11 +28,11 @@
 
 ### Identity boundary
 
-Client bearer keys authenticate the calling application, not the individual end user. The service accepts a pseudonymous `user_id` from that trusted client backend; therefore, each client must derive it from its own authenticated user session and must never pass through an arbitrary user ID supplied by a browser or mobile caller. Cross-client shared memory is only safe when all clients use a consistent, server-derived pseudonymous identity and enforce the user’s sharing consent.
+Client bearer keys authenticate the calling application. Each client is also bound to one owner `user_id` by server configuration (`ALFRED_CLIENT_USER_IDS_JSON`). The service accepts a `user_id` from that client only when it equals the bound value and rejects any other value with `403`; the bound value, not the caller's value, is used for every storage lookup. Clients that should share memories must be configured with the same owner `user_id`. Use a pseudonymous value, never an email address or other direct identifier.
 
 ## Required before public/production deployment
 
-1. Derive `user_id` server-side in every client from its authenticated end-user session; do not trust browser/mobile-supplied IDs.
+1. Set `ALFRED_CLIENT_USER_IDS_JSON` so every client key is bound to a pseudonymous owner `user_id`, and keep each client key on its own trusted backend. If a deployment must serve more than one end user per client key, add a verifiable per-user assertion before exposing the API to them.
 2. Put the service behind HTTPS and a trusted reverse proxy.
 3. Store API keys in a deployment secret manager; never in source control or client-side code.
 4. Ensure the hosting platform injects `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, and/or `OPENAI_API_KEY` at runtime. GitHub repository secrets are not automatically available to a separate hosting environment.
