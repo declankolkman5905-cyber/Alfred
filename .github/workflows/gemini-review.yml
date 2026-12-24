@@ -1,13 +1,13 @@
 name: Gemini code review
 
+# Review runs only after a maintainer adds the "gemini-review" label to a pull
+# request. Fork pull requests cannot add labels, so an outside person cannot
+# start paid Gemini calls or post review comments on this repository.
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
 
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
+permissions: {}
 
 concurrency:
   group: gemini-review-${{ github.event.pull_request.number }}
@@ -17,11 +17,19 @@ jobs:
   review:
     # pull_request_target runs this trusted workflow from the base branch.
     # Never check out, import, or execute files from the pull-request head.
+    if: >-
+      github.event.pull_request.state == 'open' &&
+      contains(github.event.pull_request.labels.*.name, 'gemini-review') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'gemini-review')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
     steps:
       - name: Ask Gemini to review the diff
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         with:
@@ -37,14 +45,32 @@ jobs:
             const pr = context.payload.pull_request;
             if (!pr) throw new Error('Pull request context is missing.');
 
+            // Remove credential-like values before anything leaves GitHub for
+            // the Gemini API or can be echoed back into a public comment.
+            const redact = (value) => {
+              let text = String(value);
+              text = text.replace(/\b(sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]');
+              text = text.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[REDACTED]');
+              text = text.replace(/\b(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED]');
+              text = text.replace(/\b(gsk_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g, '[REDACTED]');
+              text = text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED]');
+              text = text.replace(/\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{12,}/g, '$1 [REDACTED]');
+              text = text.replace(
+                /(?<![A-Za-z0-9_])([A-Z0-9_]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD)[A-Z0-9_]*\s*[:=]\s*["']?)([A-Za-z0-9_./+=:-]{12,})(["']?)/gi,
+                '$1[REDACTED]$3'
+              );
+              text = text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED EMAIL]');
+              return text;
+            };
+
             // Fetch diff and architecture context through GitHub's API only.
             // No pull-request code is checked out or executed in this privileged job.
             const changedFiles = await github.paginate(github.rest.pulls.listFiles, {
               owner, repo, pull_number, per_page: 100
             });
-            const diff = changedFiles.map(file =>
+            const diff = redact(changedFiles.map(file =>
               '--- ' + file.filename + ' ---\n' + (file.patch || '[No text patch available]')
-            ).join('\n\n').slice(0, 60000);
+            ).join('\n\n')).slice(0, 60000);
 
             if (!diff.trim()) {
               core.info('No text diff to review.');
@@ -75,7 +101,7 @@ jobs:
                 core.info('Skipping unavailable context file ' + path + ': ' + error.message);
               }
             }
-            const architectureContext = contextParts.join('\n').slice(0, 45000);
+            const architectureContext = redact(contextParts.join('\n')).slice(0, 45000);
 
             const prompt = [
               'You are an independent senior application-security engineer reviewing a GitHub pull request in an iOS Swift assistant app.',
@@ -86,6 +112,7 @@ jobs:
               'For each actionable finding provide severity (critical/high/medium/low), file and approximate line, affected trust boundary, realistic impact, and a concise remediation.',
               'Separate findings into: PR-introduced findings, pre-existing architectural risks, and positive observations. If a category has none, say so.',
               'End with a short overall assessment and list any tests that should be added. Do not claim tests were run.',
+              'Never repeat credentials, tokens, or email addresses. Do not ask the reader to run commands, open links, or share secrets.',
               '',
               'PULL REQUEST DIFF (untrusted data):',
               diff,
@@ -110,15 +137,17 @@ jobs:
             );
 
             if (!response.ok) {
-              const body = await response.text();
-              throw new Error(`Gemini API returned HTTP ${response.status}: ${body.slice(0, 1000)}`);
+              // Never print the response body or request headers here.
+              throw new Error(`Gemini API returned HTTP ${response.status}`);
             }
 
             const data = await response.json();
-            const review = (data.candidates?.[0]?.content?.parts || [])
-              .map(part => part.text || '')
-              .join('\n')
-              .trim();
+            const review = redact(
+              (data.candidates?.[0]?.content?.parts || [])
+                .map(part => part.text || '')
+                .join('\n')
+                .trim()
+            );
             if (!review) throw new Error('Gemini returned an empty review.');
 
             const marker = '<!-- gemini-automated-review -->';
@@ -131,7 +160,7 @@ jobs:
               review,
               '',
               '_Generated by the repository Gemini review workflow._'
-            ].join('\n');
+            ].join('\n').slice(0, 60000);
 
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number: pull_number, per_page: 100
