@@ -165,9 +165,9 @@ final class Assistant: ObservableObject {
         guard !pilotActive else { return }   // pilotEnded() runs these once the run is over
         // Do not restart listening or begin a briefing while something is waiting for, or asking, the owner.
         if !runWaiting() && consentPrompt == nil && phase != .approving {
-            if settings.alwaysListen && micReady && !voice.isRunning {
+            if settings.alwaysListen && micReady && !voice.isListening {
                 voice.start()
-                phase = .listening
+                if voice.mode != .speaking { phase = .listening }
             }
             if !ownerTalks && pendingAction == nil { briefingIfDue() }   // runWaiting() is also false while either holds
         }
