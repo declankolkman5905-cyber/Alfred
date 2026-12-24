@@ -41,7 +41,7 @@ enum PhoneQuestion {
 /// The guide shown at the very first start: which page it is on, and whether the start still waits for it.
 @MainActor final class FirstStart: ObservableObject {
     static let shared = FirstStart()
-    static let pages = 6
+    static let pages = 7
     static let doneKey = "firstStartDone", pageKey = "firstStartPage"
     static let keyPage = URL(string: "https://aistudio.google.com/apikey")!
 
@@ -274,8 +274,8 @@ struct FirstStartView: View {
     @Environment(\.openURL) private var openURL
     @State private var keyDraft = ""
 
-    static let titles = ["At your service, master", "My brain", "Hearing you", "Notifications", "Name and voice", "Try it"]
-    private static let pictures = ["standby", "thinking", "listening", "tray", "yes", "yes"]
+    static let titles = ["At your service, master", "My brain", "Hearing you", "Notifications", "Name and voice", "On your Lock Screen", "Try it"]
+    private static let pictures = ["standby", "thinking", "listening", "tray", "yes", "yes", "yes"]
 
     var body: some View {
         ZStack {
@@ -314,6 +314,7 @@ struct FirstStartView: View {
             line("I am Alfred, your butler on this iPhone. You talk or type, and I help.")
             line("What I remember, your notes and your keys are kept on this iPhone. What you ask goes to the AI service you choose, with any saved memories that help. You can stop sharing memories in Settings.")
             line("I ask for calendar, reminders, contacts, photos, camera and location only when you first need them.")
+            line("On a locked iPhone I keep private things back. Lock Screen buttons wait until you unlock.")
         case 1:
             brain
         case 2:
@@ -335,6 +336,10 @@ struct FirstStartView: View {
             Slider(value: $s.speechRate, in: 0.35...0.65).frame(minHeight: 44).accessibilityLabel("Speaking speed")
             plain("Hear my voice") { Assistant.shared.previewVoice() }
             line("I wake to these words: \(s.wakeWords). Settings has more voices.")
+        case 5:
+            line("To add me to the Lock Screen, touch and hold the Lock Screen, tap Customize, then Lock Screen, then Add Widgets. Choose “Ask Alfred” or “Alfred Feature”.")
+            line("For Control Center, open Control Center, tap +, then Add a Control and choose “Talk to Alfred”.")
+            line("From the Lock Screen, iOS opens me only after Face ID or your passcode. Private things wait until you unlock.")
         default:
             line(first.hearing == .granted && s.alwaysListen ? "Say my name, then one of these. You can also type."
                  : "Type one of these on my screen.")
