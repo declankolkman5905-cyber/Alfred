@@ -87,6 +87,7 @@ struct PilotDeckView: View {
                 )
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(deckBackground)
         .overlay(cornerBrackets)
@@ -289,7 +290,7 @@ private struct PilotReticle: View {
                     .rotationEffect(.degrees(-angle * 0.65))
                 Circle()
                     .trim(from: 0, to: 0.24)
-                    .stroke(Theme.accent.opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [3, 5]))
+                    .stroke(Theme.accent.opacity(0.32), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [3, 5]))
                     .rotationEffect(.degrees(angle * 1.7))
                 crosshair
                 Rectangle()
