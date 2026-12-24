@@ -5,7 +5,7 @@ import XCTest
 /// Backup and restore: what goes in, that nothing unchecked comes out, and that a restore is all or nothing.
 @MainActor
 final class BackupTests: XCTestCase {
-    private let password = "correct horse"
+    private let password = "correct horse battery staple"
     private let day = Date(timeIntervalSince1970: 1_780_000_000)
     private let mem = MemoryStore.shared
     private let s = Settings.shared
@@ -169,8 +169,12 @@ final class BackupTests: XCTestCase {
 
     func testPasswords() {
         XCTAssertNotNil(Backup.problem("1234567", "1234567"))
-        XCTAssertNotNil(Backup.problem("12345678", "12345679"))
-        XCTAssertNil(Backup.problem("12345678", "12345678"))
+        XCTAssertNotNil(Backup.problem("12345678", "12345678"))
+        XCTAssertNotNil(Backup.problem("123456789012345", "123456789012345"))
+        XCTAssertNotNil(Backup.problem("1234567890123456", "1234567890123457"))
+        XCTAssertNil(Backup.problem("1234567890123456", "1234567890123456"))
+        XCTAssertEqual(refusal { try Backup.seal(other(), password: "12345678") }, .weakPassword,
+                       "The encryption primitive enforces the policy even when called outside the UI.")
     }
 
     // MARK: the checks
@@ -231,6 +235,19 @@ final class BackupTests: XCTestCase {
 
         let ticked = try await Backup.make(password: password, home: true, keys: []).contents
         XCTAssertEqual(ticked.home?.city, "Gotham")
+    }
+
+    func testShortSavedCredentialsAreStillRemovedFromBackups() async throws {
+        try settle()
+        let key = "K3yX9pQ2"
+        mem.facts.append(Fact(text: "A short synthetic credential: \(key)", date: day))
+        mem.save()
+
+        let made = try await Backup.make(password: password, home: false, keys: [key])
+        let opened = try Backup.open(made.file, password: password)
+        let text = String(decoding: try JSONEncoder().encode(opened), as: UTF8.self)
+        XCTAssertFalse(text.contains(key))
+        XCTAssertTrue(text.contains("(key removed)"))
     }
 
     func testNothingIsMadeOrRestoredWithoutTheOwner() async throws {
