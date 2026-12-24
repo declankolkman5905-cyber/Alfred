@@ -273,13 +273,29 @@ final class Settings: ObservableObject {
 
 /// The internal label stays "jarvis" on purpose so keys you already saved keep working.
 enum Keychain {
+    /// API credentials remain usable by background work after first unlock, but do not migrate to another device.
+    static let credentialAccessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
     static func get(_ account: String) -> String {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
                                 kSecAttrAccount as String: account, kSecReturnData as String: true,
-                                kSecMatchLimit as String: kSecMatchLimitOne]
+                                kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return "" }
-        return String(data: data, encoding: .utf8) ?? ""
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let item = out as? [String: Any],
+              let data = item[kSecValueData as String] as? Data else { return "" }
+        let value = String(data: data, encoding: .utf8) ?? ""
+
+        // Existing versions stored provider/voice keys as migratable AfterFirstUnlock items.
+        // Upgrade those items in place on their next successful read; do not delete first, so a
+        // failed update leaves the old credential usable rather than losing it.
+        if account.hasPrefix("key.") {
+            let current = item[kSecAttrAccessible as String] as? String
+            if current != (credentialAccessibility as String), !value.isEmpty {
+                _ = set(account, value, accessible: credentialAccessibility)
+            }
+        }
+        return value
     }
     /// Whether a secret is saved, without ever reading it: the query asks for no data.
     static func has(_ account: String) -> Bool {
@@ -290,7 +306,7 @@ enum Keychain {
     static let changed = Notification.Name("jarvis.keychain.changed")
     /// False when the value could not be written.
     @discardableResult
-    static func set(_ account: String, _ value: String, accessible: CFString = kSecAttrAccessibleAfterFirstUnlock) -> Bool {
+    static func set(_ account: String, _ value: String, accessible: CFString = credentialAccessibility) -> Bool {
         defer { NotificationCenter.default.post(name: changed, object: nil) }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "jarvis",
                                    kSecAttrAccount as String: account]
