@@ -77,6 +77,7 @@ A sheet shows exactly what will happen. You can tap, or say yes or no when he as
 A voice is not an identity: Alfred does not know who is speaking. What counts is whether the iPhone is unlocked, and for the riskiest things Face ID.
 
 Locked:
+- Lock Screen and Control Center controls open Alfred only after you unlock the iPhone. iOS asks for Face ID or your passcode first. A Lock Screen widget shows only short updates, never memories, calendar events, names or messages.
 - He gets no memories, no names of your helper Shortcuts and nothing of what was said before. He does not read out the agenda, look up the calendar, reminders, contacts, your location, memories, the clipboard or the screen, or use a photo you picked (it is dropped, and he says so). He says to unlock it first.
 - Still working: questions, news, sums, stopping the screen share, and the weather where the iPhone is or in a place you name, never in your saved home city. He can also change his own manner and stop or start listening for his name.
 - Timers, alarms, new reminders and the flashlight work too while approval is "Only when it matters"; with "Every time" he refuses them until you unlock. A timer or alarm set then is Alfred's own notification, even if you have a helper Shortcut for it.
