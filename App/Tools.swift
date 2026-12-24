@@ -121,9 +121,17 @@ enum Tools {
         let settings = Settings.shared
         // Safety: only contact people when the user actually asked to.
         if ["send_message", "send_email", "call"].contains(name) {
-            let asked = ([env.userText] + MemoryStore.shared.sessionTurns(max: 2).map { $0.u }).joined(separator: " ")
-            if asked.range(of: "\\b(text|message|msg|sms|imessage|whatsapp|email|e-mail|mail|call|phone|ring|facetime|tell|send|reply|respond|know)\\b", options: [.regularExpression, .caseInsensitive]) == nil {
-                return "Not done: the user didn't ask to contact anyone. Only message, email or call people when the user explicitly asks."
+            let asked = env.userText
+            let explicitlyRequested = asked.range(
+                of: #"\b(send|text|message|sms|whatsapp|email|e-mail|call|phone|ring|facetime|reply|respond)\b"#,
+                options: [.regularExpression, .caseInsensitive]
+            ) != nil
+            let explicitlyDenied = asked.range(
+                of: #"\b(don't|do not|never|stop)\b.{0,30}\b(send|text|message|email|call|phone|ring|facetime)\b"#,
+                options: [.regularExpression, .caseInsensitive]
+            ) != nil
+            if !explicitlyRequested || explicitlyDenied {
+                return "Not done: contact actions require a clear, affirmative request in the user's current message."
             }
         }
         switch name {
@@ -131,14 +139,14 @@ enum Tools {
             return env.hasImage ? "The image is attached to the user's message. Look at it." : "No screen image is available. Ask the user to turn on screen sharing in Jarvis, or take a screenshot and ask again."
         case "remember": return MemoryStore.shared.remember(s(a, "fact"))
         case "forget": return MemoryStore.shared.forget(s(a, "about"))
-        case "search_memory": return MemoryStore.shared.search(s(a, "query"))
+        case "search_memory": return untrusted("long-term memory search", MemoryStore.shared.search(s(a, "query")))
         case "save_note": return MemoryStore.shared.saveNote(s(a, "text"))
         case "web_search": return untrusted("web search", await Web.search(s(a, "query")))
         case "get_news": return untrusted("news", await Web.news(s(a, "topic")))
         case "read_webpage": return untrusted("web page", await Web.readPage(s(a, "url")))
         case "deep_research": return untrusted("research report", await Research.run(s(a, "question")))
-        case "list_agents": return CustomAgents.all().map { "- \($0.name): \($0.instructions.prefix(120))" }.joined(separator: "\n")
-        case "run_agent": return await CustomAgents.run(s(a, "name"), task: s(a, "task"))
+        case "list_agents": return untrusted("custom agent definitions", CustomAgents.all().map { "- \($0.name): \($0.instructions.prefix(120))" }.joined(separator: "\n"))
+        case "run_agent": return untrusted("custom agent output", await CustomAgents.run(s(a, "name"), task: s(a, "task")))
         case "get_weather":
             var here: (lat: Double, lon: Double, label: String)? = nil
             if s(a, "place").isEmpty, let loc = await LocationService.shared.current() {
@@ -218,13 +226,30 @@ enum Tools {
             return queue(env, "https://music.apple.com/search?term=\(urlEncode(q))", "Apple Music opens to results for \(q); the user taps play")
         case "run_shortcut":
             let nm = s(a, "name"), low = nm.lowercased()
-            let ok = settings.helpers.contains { $0.name.lowercased() == low } || (nm.count > 2 && env.userText.lowercased().contains(low))
-            return ok ? queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs") : "For safety I only run shortcuts listed as helpers, or ones the user named out loud."
+            let userText = env.userText
+            let explicitlyAsked = userText.localizedCaseInsensitiveContains(nm) &&
+                userText.range(of: #"\b(run|execute|launch|start|use)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            let explicitlyDenied = userText.range(
+                of: #"\b(don't|do not|never|stop)\b.{0,30}\b(run|execute|launch|start|use)\b"#,
+                options: [.regularExpression, .caseInsensitive]
+            ) != nil
+            let isConfigured = settings.helpers.contains { $0.name.lowercased() == low }
+            guard !nm.isEmpty, isConfigured, explicitlyAsked, !explicitlyDenied else {
+                return "Not done: run a configured shortcut only when the user's own request names it and explicitly asks to run it."
+            }
+            return queue(env, shortcutLink(nm, s(a, "input")), "the \"\(nm)\" shortcut runs")
         case "copy_to_clipboard":
             let t = s(a, "text")
             await MainActor.run { UIPasteboard.general.string = t }
             return "Copied."
         case "read_clipboard":
+            let explicitlyAsked = env.userText.range(
+                of: #"(read|show|check|inspect).{0,40}(clipboard|pasteboard)|(what's on|what is on|what did i copy).{0,30}(clipboard|pasteboard)"#,
+                options: [.regularExpression, .caseInsensitive]
+            ) != nil
+            guard explicitlyAsked else {
+                return "Not done: only read clipboard contents when the user's own request explicitly asks to inspect the clipboard."
+            }
             let t = await MainActor.run { UIPasteboard.general.string ?? "" }
             return t.isEmpty ? "The clipboard is empty or isn't text." : untrusted("clipboard", String(t.prefix(4000)))
         case "flashlight":
