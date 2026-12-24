@@ -8,6 +8,9 @@ import UserNotifications
 /// confirmation, speech and links. The decisions (parsing, risk, step cap) live in PilotRun.
 @MainActor
 final class PilotController: ObservableObject {
+    /// How the last run ended, for the pilot deck and the outcome banner.
+    enum Ending: Equatable { case finished, stopped, failed }
+
     /// A high-risk step waiting for the owner's Allow or Stop.
     struct Confirmation: Identifiable {
         let id = UUID()
@@ -24,6 +27,7 @@ final class PilotController: ObservableObject {
     @Published private(set) var spoken: String?
     @Published private(set) var running = false { didSet { FloatingLink.changed() } }
     @Published private(set) var outcome: String?
+    @Published private(set) var ending: Ending?
     @Published var confirmation: Confirmation? { didSet { LockButler.shared.refresh() } }
     /// A step needs the owner, who is still in another app.
     var needsOwner = false { didSet { LockButler.shared.refresh() } }
@@ -69,6 +73,7 @@ final class PilotController: ObservableObject {
         self.goal = goal
         waiting = true
         outcome = nil
+        ending = nil
         Assistant.shared.pilot = self
         let asked = Date()
         Assistant.shared.voice.beginKeepAlive() // iOS would suspend Alfred when the owner goes to the other app.
@@ -98,6 +103,7 @@ final class PilotController: ObservableObject {
                 } else {
                     let line = SharedScreen.isLive ? ShareState.onlyAlfred : SharedScreen.state.line
                     self.outcome = line
+                    self.ending = .failed
                     self.onOver?()
                     Task { @MainActor in
                         // The owner may be in the other app, waiting for him to begin.
@@ -123,6 +129,7 @@ final class PilotController: ObservableObject {
         entries = []
         spoken = nil
         outcome = nil
+        ending = nil
         problem = nil
         ownerAway = false
         unanswered = false
@@ -148,6 +155,8 @@ final class PilotController: ObservableObject {
             shareWait?.cancel()
             shareWait = nil
             waiting = false
+            ending = .stopped
+            outcome = "Stopped. Nothing more will happen."
             Assistant.shared.voice.endKeepAlive()
             onOver?()
             return
@@ -169,9 +178,20 @@ final class PilotController: ObservableObject {
         confirmation = nil
         Self.clearNotification(Self.notificationID)
         Self.clearNotification(Self.confirmNotificationID)
+        ending = Self.ending(for: result, stopped: stopFlag.isStopped)
         outcome = Self.describe(result, stopped: stopFlag.isStopped, ownerAway: ownerAway,
                                 unanswered: unanswered, problem: problem)
         onOver?()
+    }
+
+    /// Maps how a run ended to the three states the pilot deck shows.
+    nonisolated static func ending(for result: PilotOutcome, stopped: Bool) -> Ending {
+        if stopped { return .stopped }
+        switch result {
+        case .done: return .finished
+        case .stopped, .declined: return .stopped
+        case .stepCap, .refused, .failed: return .failed
+        }
     }
 
     private func sayFarewell(_ result: PilotOutcome) async {
