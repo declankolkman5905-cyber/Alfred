@@ -23,7 +23,19 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     private var engine = AVAudioEngine()
     private var keepAliveEngine: AVAudioEngine?
-    private var keepAliveObserver: NSObjectProtocol?
+    private var keepAliveObservers: [NSObjectProtocol] = []
+    private var keepAliveWanted = false
+    private var keepAliveRetry: DispatchWorkItem?
+    private var keepAliveTries = 0
+    /// Gaps between tries to restart the silent audio that keeps the app awake in the background.
+    static let keepAliveDelays: [TimeInterval] = [1, 2, 4, 8, 15, 15, 15, 15, 15, 15]
+    /// A start that failed (a call just ended, the hardware changed) is tried again later.
+    private var retryWork: DispatchWorkItem?
+    private var retryTries = 0
+    /// Always-listening stopped on purpose because this iPhone can't recognize speech on the device.
+    private var privacyPaused = false
+    /// How long to wait before each new try after a call or a hardware change; about two minutes in all.
+    static let retryDelays: [TimeInterval] = [1, 2, 4, 8, 15, 15, 15, 15, 15, 15, 15, 15]
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -77,6 +89,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         nc.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(mediaReset(_:)), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        nc.addObserver(self, selector: #selector(engineChanged(_:)), name: .AVAudioEngineConfigurationChange, object: nil)
         nc.addObserver(self, selector: #selector(voicesChanged), name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
         findButler()
     }
@@ -95,19 +108,34 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         try s.setActive(true)
     }
 
+    /// The microphone is meant to be on, and its audio engine is really running.
+    var isListening: Bool { isRunning && engine.isRunning }
+
     /// Starts the microphone. If "always listen" is on, it waits for one of your wake words.
     /// `forCommand`: a question follows at once. Waiting for a wake word first would switch the microphone off
     /// again on a phone that can't recognize speech offline.
     @discardableResult
     func start(forCommand: Bool = false) -> Bool {
-        if isRunning { return true }
+        if isRunning && engine.isRunning { return true }
+        if isRunning {
+            // The iPhone stopped the engine without telling him (not every stop sends a notification).
+            stopTask()
+            rebuildEngine()
+            isRunning = false
+            mode = .off
+        }
         guard microphone else { problem = "No microphone available."; return false }
+        privacyPaused = false
         do {
             try configureSession()
             recognizer = SFSpeechRecognizer(locale: Locale(identifier: Settings.shared.language)) ?? SFSpeechRecognizer()
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0 else { problem = "No microphone available."; return false }
+            guard format.sampleRate > 0 else {
+                problem = "No microphone available."
+                failed(forCommand)
+                return false
+            }
             if !tapInstalled {
                 input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in self?.feed(buffer) }
                 tapInstalled = true
@@ -116,15 +144,51 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             try engine.start()
             isRunning = true
             problem = ""
+            cancelRetries()
             if Settings.shared.alwaysListen && !forCommand && mode != .speaking { resume() }   // speech resumes it when it ends
             return true
         } catch {
             problem = "Microphone error: \(error.localizedDescription)"
+            failed(forCommand)
             return false
         }
     }
 
+    /// A fresh engine and tap: after a hardware change or a failed start the old one may never work again.
+    private func rebuildEngine() {
+        engine.stop()
+        engine = AVAudioEngine()
+        tapInstalled = false
+    }
+
+    /// Clears the way for a new try and, for always-listening, tries again later. During a call iOS refuses the session.
+    private func failed(_ forCommand: Bool) {
+        rebuildEngine()
+        isRunning = false
+        mode = .off
+        guard Settings.shared.alwaysListen, !forCommand, !privacyPaused, retryTries < Self.retryDelays.count else { return }
+        let delay = Self.retryDelays[retryTries]
+        retryTries += 1
+        retryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isRunning, Settings.shared.alwaysListen, !self.privacyPaused else { return }
+            self.retryWork = nil
+            if self.start() {
+                MainActor.assumeIsolated { Assistant.shared.voiceSettled() }
+            }
+        }
+        retryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelRetries() {
+        retryWork?.cancel()
+        retryWork = nil
+        retryTries = 0
+    }
+
     func stop() {
+        cancelRetries()
         abandonSpeech()
         stopTask()
         synth.stopSpeaking(at: .immediate)
@@ -133,22 +197,39 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         isRunning = false
         level = 0
         mode = .off
-        // A pilot run's keep-alive engine still needs the session active.
-        if keepAliveEngine == nil {
+        // A pilot run's keep-alive still needs the session active, even while it is being restarted.
+        if !keepAliveWanted {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
     // MARK: keep-alive (screen pilot)
     /// Keeps the app running in the background (UIBackgroundModes audio) without the microphone, by playing silence.
+    /// A call, a hardware change or a failed start is recovered, so a run in another app (or behind the Lock Screen) goes on.
     func beginKeepAlive() {
-        if keepAliveEngine != nil { return }
-        do {
-            try configureSession()
-        } catch {
-            problem = "Audio session error: \(error.localizedDescription)"
-            return
-        }
+        guard !keepAliveWanted else { return }
+        keepAliveWanted = true
+        keepAliveTries = 0
+        let nc = NotificationCenter.default
+        keepAliveObservers = [
+            nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
+                guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                self?.restartKeepAlive(after: 0.2)
+            },
+            nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] notification in
+                guard let self, let changed = notification.object as? AVAudioEngine, changed === self.keepAliveEngine else { return }
+                self.restartKeepAlive(after: 0.2)
+            },
+            nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.restartKeepAlive(after: 0.2)
+            }
+        ]
+        if !startKeepAlive() { retryKeepAlive() }
+    }
+
+    /// Builds the engine that plays silence. A fresh one each time: after a hardware change the old one may never work again.
+    private func makeKeepAliveEngine() -> AVAudioEngine {
         let kaEngine = AVAudioEngine()
         let sourceNode = AVAudioSourceNode { _, _, _, audioBufferList -> OSStatus in
             let count = Int(audioBufferList.pointee.mNumberBuffers)
@@ -164,38 +245,62 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         kaEngine.attach(sourceNode)
         kaEngine.connect(sourceNode, to: kaEngine.mainMixerNode, format: kaEngine.mainMixerNode.outputFormat(forBus: 0))
         kaEngine.prepare()
+        return kaEngine
+    }
+
+    private func startKeepAlive() -> Bool {
+        do {
+            try configureSession()
+        } catch {
+            problem = "Audio session error: \(error.localizedDescription)"
+            return false
+        }
+        let kaEngine = makeKeepAliveEngine()
         do {
             try kaEngine.start()
         } catch {
             problem = "Keep-alive error: \(error.localizedDescription)"
-            return
+            return false
         }
+        keepAliveRetry?.cancel()
+        keepAliveRetry = nil
+        keepAliveTries = 0
         keepAliveEngine = kaEngine
-        keepAliveObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
-            guard let self,
-                  let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: raw),
-                  type == .ended,
-                  self.keepAliveEngine != nil else { return }
-            do {
-                try self.configureSession()
-                self.keepAliveEngine?.stop()
-                self.keepAliveEngine?.prepare()
-                try self.keepAliveEngine?.start()
-            } catch {
-                self.problem = "Keep-alive restart error: \(error.localizedDescription)"
-            }
+        return true
+    }
+
+    /// Throws away the stopped engine and starts a new one, now or a little later.
+    private func restartKeepAlive(after delay: TimeInterval) {
+        guard keepAliveWanted else { return }
+        keepAliveEngine?.stop()
+        keepAliveEngine = nil
+        keepAliveRetry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.keepAliveWanted else { return }
+            self.keepAliveRetry = nil
+            if !self.startKeepAlive() { self.retryKeepAlive() }
         }
+        keepAliveRetry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func retryKeepAlive() {
+        guard keepAliveWanted, keepAliveTries < Self.keepAliveDelays.count else { return }
+        let delay = Self.keepAliveDelays[keepAliveTries]
+        keepAliveTries += 1
+        restartKeepAlive(after: delay)
     }
 
     func endKeepAlive() {
-        guard let kaEngine = keepAliveEngine else { return }
-        if let observer = keepAliveObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        kaEngine.stop()
+        guard keepAliveWanted || keepAliveEngine != nil || !keepAliveObservers.isEmpty else { return }
+        keepAliveWanted = false
+        keepAliveRetry?.cancel()
+        keepAliveRetry = nil
+        keepAliveTries = 0
+        keepAliveObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        keepAliveObservers = []
+        keepAliveEngine?.stop()
         keepAliveEngine = nil
-        keepAliveObserver = nil
         if !isRunning {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -203,6 +308,14 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     /// Goes back to waiting for a wake word (or stops the mic if always-listen is off).
     func resume() {
+        if isRunning && !engine.isRunning {
+            // iOS stopped the engine quietly: build a new one before waiting for the name.
+            stopTask()
+            rebuildEngine()
+            isRunning = false
+            start()
+            return
+        }
         guard isRunning else { mode = .off; return }
         if Settings.shared.alwaysListen {
             mode = .wake
@@ -296,6 +409,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     private func pauseForPrivacy() {
         problem = "This iPhone can't recognize speech offline, so always-listening is paused to keep your audio private. Use the Talk button or Siri."
+        privacyPaused = true
         stop()
     }
 
@@ -344,18 +458,39 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         }
     }
 
+    /// What taking one partial transcript did.
+    enum TranscriptStep: Equatable { case none, woke, command, ignore }
+
+    /// Takes one partial transcript while waiting for his name or for the command.
+    /// Nothing is shown until the wake word is said; after it, only the words of the command are shown.
+    @discardableResult
+    func takeTranscript(_ text: String) -> TranscriptStep {
+        switch mode {
+        case .wake:
+            guard let m = wakeMatch(text) else { return .none }
+            wakeOffset = m.end
+            wakeWord = m.word
+            mode = .command
+            commandText = after(text, m.end)
+            heard = commandText
+            return .woke
+        case .command:
+            wakeOffset = commandStart(text, from: wakeOffset)
+            commandText = after(text, wakeOffset)
+            heard = commandText
+            return .command
+        default:
+            return .ignore
+        }
+    }
+
     private func handle(_ result: SFSpeechRecognitionResult?, _ error: Error?, _ gen: Int) {
         guard gen == generation else { return }
         if let r = result {
             let text = r.bestTranscription.formattedString
-            heard = text
             switch mode {
             case .wake:
-                if let m = wakeMatch(text) {
-                    wakeOffset = m.end
-                    wakeWord = m.word
-                    mode = .command
-                    commandText = after(text, m.end)
+                if takeTranscript(text) == .woke {
                     onWake?()
                     armSilence(commandText.isEmpty ? 2.5 : 1.4)
                 } else if text.count > 220 {
@@ -363,8 +498,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
                     return
                 }
             case .command:
-                wakeOffset = commandStart(text, from: wakeOffset)
-                commandText = after(text, wakeOffset)
+                takeTranscript(text)
                 armSilence(commandText.isEmpty ? 2.5 : 1.4)
             default:
                 break
@@ -654,7 +788,6 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     func audioPlayerDecodeErrorDidOccur(_ p: AVAudioPlayer, error: Error?) {
         DispatchQueue.main.async {
             guard p === self.player else { return }
-            p.stop()
             self.player = nil
             guard let reply = self.cloudReply else { self.afterSpeech(); return }
             self.cloudReply = nil
@@ -749,25 +882,29 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
                 return
             }
             // The microphone went with them; the iPhone's own needs a fresh engine.
-            self.engine.stop()
-            self.engine = AVAudioEngine()
-            self.tapInstalled = false
+            self.restartEngine()
+        }
+    }
+    /// iOS changed the sound hardware (a Bluetooth device came or went, the sample rate changed): it stops the engine.
+    /// Without this he stayed silent for good.
+    @objc private func engineChanged(_ n: Notification) {
+        DispatchQueue.main.async {
+            guard (n.object as? AVAudioEngine) === self.engine, self.isRunning else { return }
             self.restartEngine()
         }
     }
     @objc private func mediaReset(_ n: Notification) {
         DispatchQueue.main.async {
-            self.engine = AVAudioEngine()
-            self.tapInstalled = false
             self.restartEngine()
         }
     }
     func restartEngine() {
-        let wasOn = isRunning || Settings.shared.alwaysListen
+        let wasOn = isRunning || (Settings.shared.alwaysListen && !privacyPaused)
+        cancelRetries()
         abandonSpeech()
         stopCloud()
         stopTask()
-        engine.stop()
+        rebuildEngine()
         isRunning = false
         mode = .off
         if wasOn { start() }
