@@ -51,4 +51,28 @@ import XCTest
         try await play(0.0005, 3.2)
         XCTAssertTrue(voice.isResting, "quiet again")
     }
+
+    func testWordsAreNotShownBeforeHisNameIsSaid() {
+        let voice = VoiceEngine(), was = Settings.shared.alwaysListen
+        defer { voice.isRunning = false; voice.resume(); Settings.shared.alwaysListen = was }
+        Settings.shared.alwaysListen = true
+        voice.isRunning = true
+        voice.resume()
+        // Someone talking to another person: nothing shows.
+        XCTAssertEqual(voice.takeTranscript("hello there, how are you"), .none)
+        XCTAssertEqual(voice.heard, "")
+        // His name is said: only the command shows, and it goes on updating.
+        XCTAssertEqual(voice.takeTranscript("hello there Alfred what time is it"), .woke)
+        XCTAssertEqual(voice.mode, .command)
+        XCTAssertEqual(voice.heard, "what time is it")
+        XCTAssertEqual(voice.takeTranscript("hello there Alfred what time is it now"), .command)
+        XCTAssertEqual(voice.heard, "what time is it now")
+    }
+
+    func testAStartThatFailsIsTriedAgainWithGrowingGaps() {
+        let delays = VoiceEngine.retryDelays
+        XCTAssertTrue(delays.count >= 3)
+        XCTAssertEqual(delays.first, 1, "a call can keep the session busy for a moment")
+        XCTAssertTrue(zip(delays, delays.dropFirst()).allSatisfy { $0 <= $1 }, "never faster than before")
+    }
 }

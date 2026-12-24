@@ -45,12 +45,15 @@ final class FeatureRouter: ObservableObject {
     func open(_ link: AlfredLink) {
         switch link {
         case .talk:
-            Assistant.shared.listenNow()
+            // The same as the Talk button and the Talk control: listen at once, with no greeting in the way.
+            Assistant.shared.listenNow(greet: false)
         case .pilot:
             Assistant.shared.openPilotFromLockScreen()
         case .briefing:
             Assistant.shared.deliverLockScreenBriefing()
         case .memory, .reports, .settings:
+            // The pages show private data, so they wait until the iPhone is unlocked.
+            guard !DeviceLock.isLocked else { Assistant.shared.tell(DeviceLock.line); return }
             // Like the camera and photo sheets: no question or consent prompt is shown over this sheet.
             Assistant.shared.otherSheetOpen = true
             sheet = link
@@ -104,15 +107,31 @@ private struct AlfredLinkSheet: View {
 }
 
 extension Assistant {
-    /// The Pilot tile opens the real Pilot sheet, prefilled, and lets iOS's own share sheet start when needed.
+    /// The Pilot tile and control open the real Pilot sheet, prefilled, or show the run already going.
+    /// A control may run while the app is still coming to the front, so it waits for that first.
     func openPilotFromLockScreen() {
-        let sharing = SharedScreen.state.isRunning
-        pilotRequest = .init(goal: "Guide me on this screen.", sharesFirst: !sharing)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.waitUntilActive()
+            guard !self.pilotOpen else { return }
+            if let run = self.roamingPilot {
+                self.pilotRequest = PilotRequest(goal: run.goal, adopted: run)
+                return
+            }
+            guard !self.pilotActive else { return }
+            let sharing = SharedScreen.state.isRunning
+            self.pilotRequest = .init(goal: "Guide me on this screen.", sharesFirst: !sharing)
+        }
     }
 
-    /// Uses the app's real morning-briefing path: it checks the lock, marks the briefing as given,
-    /// uses the owner's news topics, and speaks through the same run as the Briefing button.
+    /// Uses the real morning-briefing path: it checks the lock, marks the briefing as given, uses the owner's
+    /// news topics, and speaks through the same run as the Briefing button. From a Lock Screen control iOS opens
+    /// the app (asking for Face ID or the passcode) first, so this waits until the app is really in front.
     func deliverLockScreenBriefing() {
-        runBriefing()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.waitUntilActive()
+            self.runBriefing()
+        }
     }
 }
