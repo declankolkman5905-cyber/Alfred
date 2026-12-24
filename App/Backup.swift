@@ -4,7 +4,7 @@ import CryptoKit
 
 /// Why a backup could not be made, opened or put in place. Fixed sentences: nothing from the file is ever in them.
 enum BackupError: LocalizedError, Equatable {
-    case notABackup, newer, cannotOpen, damaged, tooBig, notOld, ownFolder, inCloud, changed, notSaved, halfway, nothingEarlier
+    case notABackup, newer, cannotOpen, damaged, tooBig, notOld, ownFolder, inCloud, changed, notSaved, weakPassword, halfway, nothingEarlier
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +18,7 @@ enum BackupError: LocalizedError, Equatable {
         case .inCloud: return "Part of that is still in iCloud, master. Please download it in Files, then try again."
         case .changed: return "Something changed while I was working, master, so I left everything as it was. Please try again."
         case .notSaved: return "I could not save it, master, so I left everything as it was."
+        case .weakPassword: return "Please choose a backup password of at least \(Backup.minPassword) characters, master."
         case .halfway: return "I was interrupted, master. Please close me and open me again; I will put everything back."
         case .nothingEarlier: return "There is nothing earlier to put back, master."
         }
@@ -126,11 +127,16 @@ enum Backup {
     static let version: UInt16 = 1
     static let rounds: UInt32 = 600_000
     static let headerBytes = 42
-    static let minPassword = 8
+    /// Backups are portable encrypted files, so their password has no online retry limit.
+    static let minPassword = 16
+    /// Keep redacting saved credentials even when a test or provider issues a shorter key.
+    static let minSecretLength = 8
 
     /// What is wrong with a new password, or nil.
     static func problem(_ password: String, _ again: String) -> String? {
-        if password.count < minPassword { return "Please use at least \(minPassword) characters, master." }
+        if password.precomposedStringWithCanonicalMapping.count < minPassword {
+            return "Please use at least \(minPassword) characters, master."
+        }
         return password == again ? nil : "The two passwords are not the same, master."
     }
 
@@ -144,6 +150,7 @@ enum Backup {
     }
 
     static func seal(_ contents: BackupContents, password: String) throws -> Data {
+        guard password.precomposedStringWithCanonicalMapping.count >= minPassword else { throw BackupError.weakPassword }
         try check(contents)
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         let plain = try encoder.encode(contents)
@@ -351,7 +358,7 @@ enum Backup {
     /// The finished file. `keys` pasted into a chat, a memory or a note are cut out of it.
     @MainActor static func make(password: String, home: Bool, keys: [String] = savedKeys()) async throws -> (file: Data, contents: BackupContents) {
         var c = try await here(home: home)
-        let secrets = keys.filter { $0.count >= minPassword }
+        let secrets = keys.filter { $0.count >= minSecretLength }
         if !secrets.isEmpty {
             c.rewrite { text in secrets.reduce(text) { $0.replacingOccurrences(of: $1, with: "(key removed)") } }
         }
