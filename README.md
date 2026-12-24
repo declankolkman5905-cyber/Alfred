@@ -6,6 +6,21 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 
 **Not yet tried on a real iPhone:** treat everything below as untested there.
 
+## Download on your iPhone (no Xcode)
+
+[Open the latest release on your iPhone](https://github.com/declankolkman5905-cyber/Alfred/releases/latest) and download **Jarvis.ipa**. Sign in with your GitHub account if GitHub asks. Every push to `main` or `freecode/pilot-deck` builds a new `Jarvis.ipa` on GitHub Actions and replaces that download. You do not need a Mac or Xcode for the download.
+
+**One-time setup (free):** Apple will not install an unsigned app by itself. Install [SideStore](https://sidestore.io) once using a computer and cable ([SideStore guide](https://docs.sidestore.io/docs/installation/prerequisites)). After that, you do not need a computer.
+
+**Install or update from the iPhone:**
+
+1. Open SideStore and connect LocalDevVPN.
+2. On the iPhone, copy this link into Safari to install in one tap: `sidestore://install?url=https%3A%2F%2Fgithub.com%2Fdeclankolkman5905-cyber%2FAlfred%2Freleases%2Flatest%2Fdownload%2FJarvis.ipa`
+3. If the link does not open SideStore: download `Jarvis.ipa` from the release page, tap the file, choose **Share**, then **SideStore**, and tap **Install**.
+4. SideStore signs Alfred with your free Apple ID. Open SideStore before 7 days pass and refresh. A new build installs over the old app and keeps your data.
+
+**If the download does not build:** open GitHub Actions and check **Build Alfred**. A private repository can stop when its Actions billing limit is reached. A public repository gets free macOS build minutes and needs no GitHub sign-in on the phone.
+
 ## What you can say
 
 | You say | He does |
@@ -55,7 +70,7 @@ iOS 17 runs on the iPhone XS, XR and newer. Not for iPad, Mac or Apple Watch.
 - Listens for "Alfred" (also "Jarvis" or "Ultron") unless you switch always-listening off, or use the Talk button, Siri or the "Ask Alfred" widget. On iOS 18 and later there is also a "Talk to Alfred" button for the Lock Screen, Control Center and the Action button.
 - Timers and alarms (say which are set, or cancel them; he asks first), reminders, calendar, weather, news, web search, research reports, directions, music, apps, your Shortcuts, photos you show him and, if you share it, your screen.
 - Messages, emails and calls are prepared for you; you tap Send or confirm.
-- **First start:** a short guide through the key and permissions.
+- **First start:** a short guide through the key, permissions and Lock Screen controls.
 - **Self-check** and **problem note** (Settings): what works and what needs you. The note is only sent if you send it.
 - **Outside the app** (Settings, off at first): he stands in a small window over other apps and on the Lock Screen with a Stop button. While he guides you on your shared screen, the window shows his hand on the spot. Say "Alfred, pilot" in the other app and he asks what to do, or "Alfred, pilot and play the next song" and he begins. "Alfred" alone, said while you look at him, opens the iPhone's sharing sheet and pours the tea; you tap Start yourself, and a switch in the voice settings turns this off.
 - **Tapping for you** (optional, off at first): with a helper started from your Mac he taps in the apps you choose. See [Let him tap](#let-him-tap-optional).
@@ -76,6 +91,7 @@ iOS 17 runs on the iPhone XS, XR and newer. Not for iPad, Mac or Apple Watch.
 - Change or delete your reminders or events without a tap.
 - Treat text from a web page, calendar entry or picture as your order. It is marked as data, and after it risky actions ask. An AI can still be fooled, so read the sheet.
 - Read your memories, calendar or contacts aloud on a locked iPhone.
+- Run a Lock Screen or Control Center button on a locked iPhone: iOS asks for Face ID or your passcode before Alfred opens. A Lock Screen widget shows only short updates.
 - Put keys, message text, names or addresses in his action log.
 
 While he waits for his name, speech recognition is off until there is sound, and off again after three quiet seconds. He does not recognise voices. In other hands, an unlocked iPhone can hear your agenda, read your chats and tap yes, so lock it. Some things, like backup and the action log, still need Face ID or your passcode. All the rules are in [docs/CONSENT_MODEL.md](docs/CONSENT_MODEL.md).
@@ -89,7 +105,7 @@ While he waits for his name, speech recognition is off until there is sound, and
 ## What does not work
 
 - iOS 16 and older: not compatible.
-- With a free Apple ID the app runs for 7 days, then you install it again from a computer.
+- Apple will not install an unsigned app by itself. The free route needs SideStore: one computer setup with a cable, then installs and refreshes work on the iPhone alone. With a free Apple ID the app stops after 7 days until SideStore refreshes it. A paid Apple Developer account avoids the 7-day limit.
 - It is not proved that a free Apple ID may use the App Group that screen sharing needs.
 - iOS limits what runs in the background: routines can't start by themselves (you tap a notification), and listening can be interrupted by calls, Siri or iOS itself.
 - The microphone and speech recognition need your permission, and always-listening needs speech recognition on the iPhone.
@@ -101,15 +117,26 @@ While he waits for his name, speech recognition is off until there is sound, and
 - His own brain and the tapping helper understand English only.
 - How well he hears his name from across a room is not known yet.
 
+## Optional Brain server on a computer
+
+The iPhone app works without it. `ALFRED-Brain/` can run on a computer with a local model or server-side keys. Bind every client key to one owner ID in `.env`:
+
+```sh
+ALFRED_API_KEYS_JSON='{"alfred":"<a random key of at least 32 characters>"}'
+ALFRED_CLIENT_USER_IDS_JSON='{"alfred":"owner-1"}'
+```
+
+Client names are `alfred`, `jarvis` or `ultron`. Use a pseudonymous user ID, never an email address. A request for any other `user_id` gets `403`. Startup fails if a client key has no binding. Details are in [ALFRED-Brain/docs/API_CONTRACT.md](ALFRED-Brain/docs/API_CONTRACT.md) and [ALFRED-Brain/docs/SECURITY.md](ALFRED-Brain/docs/SECURITY.md).
+
 ## The key you need
 
 One free Google Gemini key from [aistudio.google.com/apikey](https://aistudio.google.com/apikey). The guide asks for it. On the free tier Google may use what you send, and people there may read it. A key with billing switched on can cost money, and Alfred cannot tell.
 
 Optional: a free Groq key from [console.groq.com/keys](https://console.groq.com/keys), under Settings, AI brain. Groq gets a plain question only when Gemini is used up. For a second opinion it also gets your last question and answer, unless they were private. As with Gemini, a Groq account with billing switched on can cost money, and Alfred cannot tell.
 
-## Build it
+## Build it on a Mac (optional)
 
-You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup) and Python 3. ULTRON, the safety engine, is in this repository.
+You do not need this to put Alfred on your iPhone. Use it only to build the code yourself. You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup) and Python 3. ULTRON, the safety engine, is in this repository.
 
 ```sh
 sh ULTRON/scripts/install_dependencies.sh
@@ -169,5 +196,11 @@ The skipped test needs a microphone.
 | `Tests/` | Tests |
 | `ULTRON/` | The safety kernel, before in the repository jarvis-ultron |
 | `ALFRED-Brain/` | ChatGPT's Python brain server, before in the repository ALFRED-. It can answer with a local model, Gemini, ChatGPT or Claude (cloud use is off by default and capped), and keeps saved memory and chat history. For now it runs on a computer and is not built into the iPhone app |
-| `docs/` | When Alfred asks before acting |
+| `docs/` | When Alfred asks before acting, troubleshooting, and the device test checklist |
 | `tools/` | `hand.sh` starts the tapping helper. `icon.swift` draws the app icon. The GitHub build runs it (step "Make icon" in `.github/workflows/build.yml`); a build made as above has no icon until you do the same |
+
+## More help
+
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Device test checklist](docs/DEVICE_TEST_CHECKLIST.md)
+- [Contributing](CONTRIBUTING.md)
