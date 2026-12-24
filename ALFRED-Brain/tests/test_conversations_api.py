@@ -25,6 +25,7 @@ def _settings(tmp_path) -> tuple[Settings, dict[str, dict[str, str]]]:
     ultron_key = "u" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": jarvis_key, "ultron": ultron_key}),
+        client_user_ids_json=json.dumps({"jarvis": "test-user", "ultron": "test-user"}),
         database_path=str(tmp_path / "conversations.db"),
     )
     return settings, {
@@ -123,7 +124,7 @@ def test_conversation_list_messages_and_delete_are_owner_scoped(tmp_path, monkey
         remaining = client.get("/v1/conversations?user_id=test-user", headers=jarvis).json()
         assert [item["conversation_id"] for item in remaining] == ["conversation-two"]
 
-        # Another user's conversations are untouched.
+        # A client cannot act as a different user, so another user's data stays unreachable.
         other_user = _chat(
             client,
             jarvis,
@@ -131,11 +132,18 @@ def test_conversation_list_messages_and_delete_are_owner_scoped(tmp_path, monkey
             "Other user message",
             user_id="different-user",
         )
-        assert other_user.status_code == 200
+        assert other_user.status_code == 403
         assert client.get(
             "/v1/conversations?user_id=different-user",
             headers=jarvis,
-        ).json()[0]["conversation_id"] == "conversation-one"
+        ).status_code == 403
+        remaining_for_owner = client.get(
+            "/v1/conversations?user_id=test-user",
+            headers=jarvis,
+        ).json()
+        assert [item["conversation_id"] for item in remaining_for_owner] == [
+            "conversation-two"
+        ]
 
 
 def test_shared_conversation_visibility_requires_explicit_opt_in(tmp_path, monkeypatch) -> None:

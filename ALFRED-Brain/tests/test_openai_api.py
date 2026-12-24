@@ -29,6 +29,7 @@ def make_settings(tmp_path, **overrides) -> tuple[Settings, str]:
     api_key = "j" * 64
     values = {
         "api_keys_json": json.dumps({"jarvis": api_key}),
+        "client_user_ids_json": json.dumps({"jarvis": "test-user"}),
         "openai_api_key": "o" * 64,
         "openai_enabled": True,
         "openai_monthly_request_limit": 10,
