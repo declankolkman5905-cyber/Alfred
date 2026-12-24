@@ -35,6 +35,20 @@ If a real credential is found in source control, history, an artifact, a log, or
 - Keep backups encrypted, protect encryption passwords, and test restore and deletion procedures.
 - Keep provider access disabled unless explicitly needed, capped, and configured outside source control.
 
+## Recommended GitHub repository rules
+
+The repository ruleset should protect both `main` and the integration branch used for releases. In addition to deletion and non-fast-forward protection, configure:
+
+- Require a pull request before changes reach protected branches; do not allow direct pushes.
+- Require at least one independent approval and CODEOWNERS review for changes under `.github/`, `ALFRED-Brain/`, `ULTRON/`, and security-sensitive iOS code.
+- Dismiss stale approvals and require approval of the latest push.
+- Require passing checks for CodeQL, Gitleaks/history scanning, Python lint and tests, pip-audit, and Cargo audit before merging.
+- Require signed commits where contributors can support them.
+- Keep bypass empty or limited to a documented break-glass role; do not give routine automation bypass.
+- Keep secret scanning and push protection enabled, and enable private vulnerability reporting.
+
+A CODEOWNERS file alone does not enforce review. The corresponding ruleset must require code-owner approval. Likewise, adding a workflow does not make its result a merge requirement until its check is configured as required in the ruleset.
+ 
 ## Current known limitations
 
 The ALFRED Brain service authenticates a calling application with a bearer key. Its API models also accept a caller-supplied pseudonymous `user_id`; the deployment must place it behind a trusted end-user authentication layer or the service must add a verifiable user-identity assertion before it is exposed to multiple users. See [ALFRED Brain security notes](ALFRED-Brain/docs/SECURITY.md).
