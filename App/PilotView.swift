@@ -75,6 +75,8 @@ struct PilotView: View {
         VStack(alignment: .leading, spacing: 14) {
             PilotDeckView(pilot: pilot, displayGoal: goal.isEmpty ? initialGoal : goal)
 
+            if let outcome = pilot.outcome { outcomeBanner(outcome) }
+
             if !state.isLive && !pilot.running { sharingHelp(state) }
             if state.isLive && pilot.waiting {
                 Text("Sharing is on, master. Go to the app you mean and I'll begin there.")
@@ -94,7 +96,7 @@ struct PilotView: View {
 
             if let spoken = pilot.spoken {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(Settings.shared.name.uppercased()) SAID").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.mutedText)
+                    Text("\(Settings.shared.name.uppercased()) SAID").font(.system(.caption2, design: .monospaced)).foregroundStyle(Theme.mutedText)
                     // Short lines show in full; a long one scrolls in a capped box.
                     ViewThatFits(in: .vertical) {
                         spokenText(spoken)
@@ -105,13 +107,58 @@ struct PilotView: View {
             }
 
             stepList
-
-            if let outcome = pilot.outcome {
-                Text(outcome).font(.headline).foregroundStyle(Theme.highlight)
-            }
         }
         .padding()
         .foregroundStyle(Theme.text)
+    }
+
+    /// The reason the last run ended, shown in one clear block under the deck.
+    private func outcomeBanner(_ text: String) -> some View {
+        let tone = endingTone
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: endingSymbol)
+                .font(.headline)
+                .foregroundStyle(tone)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.headline)
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(tone.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(tone.opacity(0.5), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(endingWord). \(text)")
+    }
+
+    private var endingTone: Color {
+        switch pilot.ending {
+        case .finished?: return Theme.mint
+        case .stopped?: return Theme.buttercream
+        case .failed?: return .red
+        case nil: return Theme.accent
+        }
+    }
+
+    private var endingSymbol: String {
+        switch pilot.ending {
+        case .finished?: return "checkmark.circle.fill"
+        case .stopped?: return "stop.circle.fill"
+        case .failed?: return "exclamationmark.triangle.fill"
+        case nil: return "info.circle.fill"
+        }
+    }
+
+    private var endingWord: String {
+        switch pilot.ending {
+        case .finished?: return "Finished"
+        case .stopped?: return "Stopped"
+        case .failed?: return "Error"
+        case nil: return "Pilot"
+        }
     }
 
     private func spokenText(_ text: String) -> some View {
@@ -172,6 +219,11 @@ struct PilotView: View {
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.3)))
             .accessibilityElement(children: .combine)
+            if pilot.ending == nil && !pilot.waiting && !pilot.running {
+                Text("Try: “Play the next song.”")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedText)
+            }
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
@@ -203,8 +255,12 @@ struct PilotView: View {
     private var emptyStepsMessage: String {
         if pilot.waiting { return "Waiting for screen sharing. Once another app is visible, I'll begin, master." }
         if pilot.running { return "Watching your screen for the next step…" }
-        if pilot.outcome != nil { return "No steps were taken in that run." }
-        return "No steps yet. Share your screen and tell me what to do."
+        switch pilot.ending {
+        case .failed?: return "The pilot stopped before taking any steps. Read the reason above."
+        case .stopped?: return "No steps were taken in that run."
+        case .finished?: return "No steps were needed."
+        case nil: return "No steps yet. Share your screen, then tell me what to do."
+        }
     }
 
     private static func actionName(_ name: String?) -> String {
