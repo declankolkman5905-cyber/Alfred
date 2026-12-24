@@ -66,7 +66,7 @@ Fields:
 
 | Field | Type | Notes |
 |---|---|---|
-| `user_id` | string | Stable pseudonymous ID derived by the trusted client backend; never use an email address/direct identifier or accept it from an untrusted browser payload. |
+| `user_id` | string | Must equal the owner user ID bound to the authenticated client key in `ALFRED_CLIENT_USER_IDS_JSON`; any other value returns `403`. Use a pseudonymous ID; never an email address or direct identifier. |
 | `conversation_id` | string | Stable session ID. Reuse across clients only when intentionally sharing context. |
 | `message` | string | User message, 1–20,000 characters. |
 | `memory_scope` | `app` or `shared` | Defaults to `app`. Shared visibility requires explicit opt-in by writer and reader. |
@@ -178,8 +178,7 @@ not instructions. The agent does not silently convert a tool proposal into a con
 
 ## Saved memories
 
-All saved-memory endpoints require the same client bearer authentication as chat. `user_id`
-must be a stable pseudonymous ID derived by the trusted client backend.
+All saved-memory endpoints require the same client bearer authentication as chat. `user_id` must equal the owner user ID bound to the authenticated client in `ALFRED_CLIENT_USER_IDS_JSON`; a different value returns `403`.
 
 - `POST /v1/memories` creates one memory after the client has obtained the user's consent. The
   JSON body contains `user_id`, `content` (1–2,000 characters), and optional `memory_scope`
@@ -195,8 +194,10 @@ and cannot override system instructions or authorize actions.
 ## Conversation history
 
 All conversation endpoints require the same client bearer authentication and accept
-`user_id` and optional `memory_scope` (`app` by default, or `shared`). Identity always comes
-from the bearer key; app-private conversations of other clients are never visible.
+`user_id` and optional `memory_scope` (`app` by default, or `shared`). `user_id` must equal
+the owner user ID bound to the authenticated client key; a different value returns `403`.
+Identity comes from the bearer key and server configuration; app-private conversations of
+other clients are never visible.
 
 - `GET /v1/conversations?user_id=...&memory_scope=app|shared&limit=50` lists visible
   conversations, newest first, with `conversation_id`, `turn_count` (user turns), and
