@@ -13,6 +13,12 @@ struct PilotDeckView: View {
         if pilot.confirmation != nil { return .needsYou }
         if pilot.waiting { return .acquiring }
         if pilot.running { return .guiding }
+        switch pilot.ending {
+        case .failed?: return .failed
+        case .stopped?: return .stopped
+        case .finished?: return .finished
+        case nil: break
+        }
         if pilot.outcome != nil { return .finished }
         return .ready
     }
@@ -31,7 +37,7 @@ struct PilotDeckView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 Label("PILOT DECK", systemImage: "viewfinder")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
                     .tracking(1.5)
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
@@ -49,43 +55,19 @@ struct PilotDeckView: View {
                     Text(goal)
                         .font(.headline)
                         .foregroundStyle(Theme.highlight)
-                        .lineLimit(2)
+                        .lineLimit(3)
                         .minimumScaleFactor(0.8)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(status.detail)
                         .font(.caption)
                         .foregroundStyle(Theme.mutedText)
-                        .lineLimit(3)
+                        .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
                     readouts
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if let spoken = pilot.spoken, !spoken.isEmpty {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "quote.opening")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                        .padding(.top, 1)
-                    Text(spoken)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.backgroundTop.opacity(0.72))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Theme.accent.opacity(0.22), lineWidth: 1)
-                )
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -98,7 +80,7 @@ struct PilotDeckView: View {
 
     private var accessibilityValue: String {
         let riskWord = risk?.rawValue ?? "none yet"
-        return "\(status.accessibility). \(goal). \(pilot.entries.count) steps. Risk \(riskWord)."
+        return "\(status.accessibility). \(goal). Step \(pilot.entries.count) of at most \(PilotRun.stepLimit). Risk \(riskWord)."
     }
 
     private var statusBadge: some View {
@@ -107,7 +89,7 @@ struct PilotDeckView: View {
                 .fill(status.tint)
                 .frame(width: 7, height: 7)
             Text(status.title)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(.system(.caption2, design: .monospaced, weight: .bold))
                 .tracking(0.9)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -121,7 +103,7 @@ struct PilotDeckView: View {
 
     private var readouts: some View {
         HStack(spacing: 16) {
-            readout(label: "STEPS", value: String(format: "%02d", pilot.entries.count), tint: Theme.accent)
+            readout(label: "STEPS", value: String(format: "%02d/%02d", pilot.entries.count, PilotRun.stepLimit), tint: Theme.accent)
             readout(label: "RISK", value: risk?.rawValue.uppercased() ?? "—", tint: riskTint)
         }
     }
@@ -138,11 +120,11 @@ struct PilotDeckView: View {
     private func readout(label: String, value: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                .font(.system(.caption2, design: .monospaced, weight: .semibold))
                 .tracking(1.1)
                 .foregroundStyle(Theme.mutedText)
             Text(value)
-                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .font(.system(.footnote, design: .monospaced, weight: .bold))
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
@@ -199,7 +181,7 @@ struct PilotDeckView: View {
 }
 
 private enum PilotDeckStatus {
-    case ready, acquiring, guiding, needsYou, finished
+    case ready, acquiring, guiding, needsYou, finished, stopped, failed
 
     var title: String {
         switch self {
@@ -207,7 +189,9 @@ private enum PilotDeckStatus {
         case .acquiring: return "ACQUIRING"
         case .guiding: return "GUIDING"
         case .needsYou: return "NEEDS YOU"
-        case .finished: return "LOGGED"
+        case .finished: return "DONE"
+        case .stopped: return "STOPPED"
+        case .failed: return "ERROR"
         }
     }
 
@@ -218,6 +202,8 @@ private enum PilotDeckStatus {
         case .guiding: return "eye"
         case .needsYou: return "exclamationmark.shield"
         case .finished: return "checkmark.seal"
+        case .stopped: return "stop.circle"
+        case .failed: return "exclamationmark.triangle"
         }
     }
 
@@ -227,7 +213,9 @@ private enum PilotDeckStatus {
         case .acquiring: return Theme.thinking
         case .guiding: return Theme.mint
         case .needsYou: return Theme.warning
-        case .finished: return Theme.mutedText
+        case .finished: return Theme.mint
+        case .stopped: return Theme.buttercream
+        case .failed: return .red
         }
     }
 
@@ -242,7 +230,11 @@ private enum PilotDeckStatus {
         case .needsYou:
             return "A high-risk step is waiting for Allow or Stop. Nothing happens until you choose."
         case .finished:
-            return "The last run is logged below. Give a new goal when you're ready."
+            return "Finished. The steps below show what I did."
+        case .stopped:
+            return "Stopped. Nothing more will happen."
+        case .failed:
+            return "The pilot stopped with a problem. The reason is below."
         }
     }
 
@@ -252,7 +244,9 @@ private enum PilotDeckStatus {
         case .acquiring: return "Waiting for screen sharing"
         case .guiding: return "Guiding you"
         case .needsYou: return "Needs your approval"
-        case .finished: return "Last run finished"
+        case .finished: return "Finished"
+        case .stopped: return "Stopped"
+        case .failed: return "Stopped with a problem"
         }
     }
 }
