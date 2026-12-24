@@ -80,6 +80,7 @@ def test_runtime_configuration_requires_at_least_one_client_key() -> None:
 def test_runtime_configuration_requires_the_default_provider_key() -> None:
     settings = Settings(
         api_keys_json='{"jarvis":"' + ("j" * 64) + '"}',
+        client_user_ids_json='{"jarvis":"test-user"}',
         default_provider="gemini",
         gemini_enabled=True,
         gemini_monthly_request_limit=10,
@@ -91,6 +92,7 @@ def test_runtime_configuration_requires_the_default_provider_key() -> None:
 def test_runtime_configuration_accepts_configured_claude_default() -> None:
     settings = Settings(
         api_keys_json='{"jarvis":"' + ("j" * 64) + '"}',
+        client_user_ids_json='{"jarvis":"test-user"}',
         anthropic_api_key="a" * 64,
         anthropic_enabled=True,
         anthropic_monthly_request_limit=10,
@@ -101,21 +103,25 @@ def test_runtime_configuration_accepts_configured_claude_default() -> None:
 
 def test_openai_enablement_requires_key_limit_and_enabled_flag() -> None:
     client_keys = '{"jarvis":"' + ("j" * 64) + '"}'
+    client_users = '{"jarvis":"test-user"}'
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
         Settings(
             api_keys_json=client_keys,
+            client_user_ids_json=client_users,
             openai_enabled=True,
             openai_monthly_request_limit=10,
         ).validate_runtime()
     with pytest.raises(ValueError, match="OPENAI_MONTHLY_REQUEST_LIMIT"):
         Settings(
             api_keys_json=client_keys,
+            client_user_ids_json=client_users,
             openai_api_key="o" * 64,
             openai_enabled=True,
         ).validate_runtime()
     with pytest.raises(ValueError, match="OPENAI_ENABLED"):
         Settings(
             api_keys_json=client_keys,
+            client_user_ids_json=client_users,
             openai_api_key="o" * 64,
             default_provider="openai",
         ).validate_runtime()
@@ -123,21 +129,26 @@ def test_openai_enablement_requires_key_limit_and_enabled_flag() -> None:
 
 def test_openai_base_url_must_be_https_or_loopback() -> None:
     client_keys = '{"jarvis":"' + ("j" * 64) + '"}'
+    client_users = '{"jarvis":"test-user"}'
     with pytest.raises(ValueError, match="OPENAI_BASE_URL"):
         Settings(
             api_keys_json=client_keys,
+            client_user_ids_json=client_users,
             openai_base_url="http://example.com/v1",
         ).validate_runtime()
     with pytest.raises(ValueError, match="OPENAI_BASE_URL"):
         Settings(
             api_keys_json=client_keys,
+            client_user_ids_json=client_users,
             openai_base_url="https://user:pass@example.com/v1",
         ).validate_runtime()
     Settings(
         api_keys_json=client_keys,
+        client_user_ids_json=client_users,
         openai_base_url="http://127.0.0.1:8080/v1",
     ).validate_runtime()
     Settings(
         api_keys_json=client_keys,
+        client_user_ids_json=client_users,
         openai_base_url="https://api.openai.com/v1",
     ).validate_runtime()

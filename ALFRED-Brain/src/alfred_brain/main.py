@@ -19,7 +19,7 @@ from fastapi import (
 )
 
 from alfred_brain.agent import AgentBudgetExceeded, AgentEngine
-from alfred_brain.auth import ClientRateLimiter, require_client
+from alfred_brain.auth import ClientRateLimiter, require_client, resolve_owner_user_id
 from alfred_brain.config import Settings, get_settings
 from alfred_brain.memory import MemoryStore
 from alfred_brain.providers.base import ChatProvider, ProviderResult
@@ -212,6 +212,16 @@ app = FastAPI(
 )
 
 
+def _owner_user_id(request: Request, client_app: str, supplied_user_id: str) -> str:
+    """Return the server-bound owner identity for an authenticated client."""
+    settings: Settings = request.app.state.settings
+    return resolve_owner_user_id(
+        client_app=client_app,
+        supplied_user_id=supplied_user_id,
+        client_user_ids=settings.client_user_ids,
+    )
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     """Attach a server-generated request ID and log timing without message content."""
@@ -255,10 +265,11 @@ async def create_memory(
 ) -> MemoryResponse:
     """Save a user-approved memory under the authenticated application identity."""
     memory: MemoryStore = request.app.state.memory
+    user_id = _owner_user_id(request, client_app, payload.user_id)
     try:
         saved = await memory.add_memory(
             client_app=client_app,
-            user_id=payload.user_id,
+            user_id=user_id,
             content=payload.content,
             memory_scope=payload.memory_scope,
         )
@@ -283,6 +294,7 @@ async def list_memories(
 ) -> list[MemoryResponse]:
     """List memories visible to this app and user under the requested scope."""
     memory: MemoryStore = request.app.state.memory
+    user_id = _owner_user_id(request, client_app, user_id)
     items = await memory.get_memories(
         client_app=client_app,
         user_id=user_id,
@@ -302,6 +314,7 @@ async def list_conversations(
 ) -> list[ConversationSummary]:
     """List this app's conversations for a user, newest first."""
     memory: MemoryStore = request.app.state.memory
+    user_id = _owner_user_id(request, client_app, user_id)
     items = await memory.list_conversations(
         client_app=client_app,
         user_id=user_id,
@@ -325,6 +338,7 @@ async def conversation_messages(
 ) -> list[ConversationMessage]:
     """Read the stored messages of one conversation, oldest first."""
     memory: MemoryStore = request.app.state.memory
+    user_id = _owner_user_id(request, client_app, user_id)
     items = await memory.get_conversation_messages(
         client_app=client_app,
         user_id=user_id,
@@ -344,6 +358,7 @@ async def delete_conversation(
 ) -> Response:
     """Delete the messages and working summary this app stored for one conversation."""
     memory: MemoryStore = request.app.state.memory
+    user_id = _owner_user_id(request, client_app, user_id)
     await memory.delete_conversation(
         client_app=client_app,
         user_id=user_id,
@@ -361,6 +376,7 @@ async def delete_memory(
 ) -> Response:
     """Delete a saved memory only for the app and user that created it."""
     memory: MemoryStore = request.app.state.memory
+    user_id = _owner_user_id(request, client_app, user_id)
     deleted = await memory.delete_memory(
         client_app=client_app,
         user_id=user_id,
@@ -500,6 +516,7 @@ async def chat(
     settings: Settings = request.app.state.settings
     providers: dict[str, ChatProvider] = request.app.state.providers
     memory: MemoryStore = request.app.state.memory
+    owner_user_id = _owner_user_id(request, client_app, payload.user_id)
     usage = await memory.get_provider_usage()
 
     gemini_available = (
@@ -628,21 +645,21 @@ async def chat(
 
     history = await memory.get_context(
         client_app=client_app,
-        user_id=payload.user_id,
+        user_id=owner_user_id,
         conversation_id=payload.conversation_id,
         memory_scope=payload.memory_scope,
         limit=settings.max_context_messages,
     )
     saved_memories = await memory.retrieve_memories(
         client_app=client_app,
-        user_id=payload.user_id,
+        user_id=owner_user_id,
         memory_scope=payload.memory_scope,
         query=payload.message,
         limit=settings.max_context_memories,
     )
     working_summary = await memory.get_working_summary(
         client_app=client_app,
-        user_id=payload.user_id,
+        user_id=owner_user_id,
         conversation_id=payload.conversation_id,
         memory_scope=payload.memory_scope,
     )
@@ -724,7 +741,7 @@ async def chat(
 
     await memory.append_turn(
         client_app=client_app,
-        user_id=payload.user_id,
+        user_id=owner_user_id,
         conversation_id=payload.conversation_id,
         user_message=payload.message,
         assistant_message=reply,
@@ -734,7 +751,7 @@ async def chat(
     try:
         await memory.update_working_summary(
             client_app=client_app,
-            user_id=payload.user_id,
+            user_id=owner_user_id,
             conversation_id=payload.conversation_id,
             memory_scope=payload.memory_scope,
             user_message=payload.message,

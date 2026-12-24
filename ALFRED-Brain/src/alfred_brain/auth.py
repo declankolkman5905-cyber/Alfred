@@ -98,3 +98,30 @@ async def require_client(
                 headers={"Retry-After": str(retry_after)},
             )
     return client_id
+
+
+def resolve_owner_user_id(
+    *,
+    client_app: str,
+    supplied_user_id: str,
+    client_user_ids: dict[str, str],
+) -> str:
+    """Return the owner user ID bound to the authenticated client.
+
+    The bearer key authenticates the client application. The application may
+    act only for the owner user ID configured for that client, so a supplied
+    value that differs is rejected before any storage or provider budget is
+    touched.
+    """
+    bound_user_id = client_user_ids.get(client_app)
+    if bound_user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Client identity is not bound to an owner user ID.",
+        )
+    if not secrets.compare_digest(supplied_user_id, bound_user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The supplied user_id is not allowed for this client.",
+        )
+    return bound_user_id

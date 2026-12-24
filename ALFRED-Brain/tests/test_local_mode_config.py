@@ -4,6 +4,7 @@ from alfred_brain.config import Settings
 def test_local_only_runtime_needs_no_cloud_provider_keys():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         default_provider="auto",
     )
     settings.validate_runtime()
@@ -17,6 +18,7 @@ def test_local_only_runtime_needs_no_cloud_provider_keys():
 def test_local_can_be_pinned_as_default_without_cloud_credentials():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         default_provider="local",
     )
     settings.validate_runtime()
@@ -25,6 +27,7 @@ def test_local_can_be_pinned_as_default_without_cloud_credentials():
 def test_cloud_defaults_remain_opt_in_for_automatic_collaboration():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
     )
     assert settings.default_provider == "auto"
     assert settings.claude_collaboration_enabled is False
@@ -33,6 +36,7 @@ def test_cloud_defaults_remain_opt_in_for_automatic_collaboration():
 def test_enabling_collaboration_requires_anthropic_provider_opt_in():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         claude_collaboration_enabled=True,
     )
     try:
@@ -47,6 +51,7 @@ def test_enabling_collaboration_requires_anthropic_provider_opt_in():
 def test_cloud_keys_alone_do_not_enable_paid_providers():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         gemini_api_key="g" * 64,
         anthropic_api_key="c" * 64,
     )
@@ -58,6 +63,7 @@ def test_cloud_keys_alone_do_not_enable_paid_providers():
 def test_enabled_gemini_requires_positive_monthly_limit():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         gemini_api_key="g" * 64,
         gemini_enabled=True,
         gemini_monthly_request_limit=0,
@@ -73,6 +79,7 @@ def test_enabled_gemini_requires_positive_monthly_limit():
 def test_enabled_anthropic_requires_positive_monthly_limit():
     settings = Settings(
         api_keys_json='{"alfred":"a' + ("a" * 63) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         anthropic_api_key="c" * 64,
         anthropic_enabled=True,
         anthropic_monthly_request_limit=0,
@@ -88,6 +95,7 @@ def test_enabled_anthropic_requires_positive_monthly_limit():
 def test_local_llama_backend_can_be_selected_without_cloud_keys():
     settings = Settings(
         api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         local_provider_backend="llama_cpp",
         llama_cpp_model_path="./models/local.gguf",
         llama_cpp_n_threads=2,
@@ -102,6 +110,7 @@ def test_local_llama_backend_can_be_selected_without_cloud_keys():
 def test_ollama_backend_rejects_remote_endpoint_by_default():
     settings = Settings(
         api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         ollama_base_url="https://example.com:11434",
     )
     try:
@@ -115,6 +124,7 @@ def test_ollama_backend_rejects_remote_endpoint_by_default():
 def test_ollama_backend_accepts_local_loopback_endpoint():
     settings = Settings(
         api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
         ollama_base_url="http://127.0.0.1:11434",
     )
     settings.validate_runtime()
@@ -124,6 +134,7 @@ def test_ollama_backend_accepts_local_loopback_endpoint():
 def test_agent_tool_calls_default_to_two_and_are_bounded():
     settings = Settings(
         api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+        client_user_ids_json='{"alfred":"owner"}',
     )
     assert settings.agent_max_tool_calls == 2
 
@@ -135,5 +146,6 @@ def test_agent_tool_call_limit_is_capped():
     with pytest.raises(ValidationError):
         Settings(
             api_keys_json='{"alfred":"' + ("a" * 64) + '"}',
+            client_user_ids_json='{"alfred":"owner"}',
             agent_max_tool_calls=4,
         )

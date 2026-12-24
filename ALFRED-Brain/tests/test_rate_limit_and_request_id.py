@@ -12,6 +12,7 @@ def _settings(tmp_path, **overrides) -> tuple[Settings, dict[str, dict[str, str]
     ultron_key = "u" * 64
     values = {
         "api_keys_json": json.dumps({"jarvis": jarvis_key, "ultron": ultron_key}),
+        "client_user_ids_json": json.dumps({"jarvis": "test-user", "ultron": "test-user"}),
         "database_path": str(tmp_path / "rate-limit.db"),
     }
     values.update(overrides)

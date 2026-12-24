@@ -33,6 +33,7 @@ def api_client(tmp_path, monkeypatch):
     api_key = "j" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": api_key}),
+        client_user_ids_json=json.dumps({"jarvis": "test-user"}),
         gemini_api_key="g" * 64,
         anthropic_api_key="a" * 64,
         gemini_enabled=True,
@@ -96,6 +97,7 @@ def test_requested_provider_without_key_returns_503(tmp_path, monkeypatch) -> No
     api_key = "j" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": api_key}),
+        client_user_ids_json=json.dumps({"jarvis": "test-user"}),
         gemini_api_key="g" * 64,
         gemini_enabled=True,
         gemini_monthly_request_limit=10,
@@ -430,6 +432,7 @@ def test_shared_saved_memories_require_writer_and_reader_opt_in(tmp_path, monkey
     ultron_key = "u" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": jarvis_key, "ultron": ultron_key}),
+        client_user_ids_json=json.dumps({"jarvis": "same-user", "ultron": "same-user"}),
         gemini_api_key="g" * 64,
         database_path=str(tmp_path / "shared-memory-api.db"),
     )
@@ -489,6 +492,7 @@ def test_cloud_credentials_alone_do_not_enable_paid_providers(tmp_path, monkeypa
     api_key = "j" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": api_key}),
+        client_user_ids_json=json.dumps({"jarvis": "test-user"}),
         gemini_api_key="g" * 64,
         anthropic_api_key="a" * 64,
         openai_api_key="o" * 64,
@@ -514,11 +518,11 @@ def test_cloud_credentials_alone_do_not_enable_paid_providers(tmp_path, monkeypa
         )
         assert openai_response.status_code == 503
 
-
 def test_automatic_cloud_budget_exhaustion_routes_back_to_local(tmp_path, monkeypatch) -> None:
     api_key = "j" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": api_key}),
+        client_user_ids_json=json.dumps({"jarvis": "test-user"}),
         gemini_api_key="g" * 64,
         gemini_enabled=True,
         gemini_monthly_request_limit=1,
@@ -558,6 +562,7 @@ def test_explicit_cloud_provider_returns_429_when_budget_is_exhausted(tmp_path, 
     api_key = "j" * 64
     settings = Settings(
         api_keys_json=json.dumps({"jarvis": api_key}),
+        client_user_ids_json=json.dumps({"jarvis": "test-user"}),
         gemini_api_key="g" * 64,
         gemini_enabled=True,
         gemini_monthly_request_limit=1,
@@ -612,6 +617,7 @@ def test_status_reports_llama_cpp_backend(tmp_path, monkeypatch) -> None:
     api_key = "l" * 64
     settings = Settings(
         api_keys_json=json.dumps({"alfred": api_key}),
+        client_user_ids_json=json.dumps({"alfred": "test-user"}),
         local_provider_backend="llama_cpp",
         llama_cpp_model_path="./models/test.gguf",
         database_path=str(tmp_path / "llama-status.db"),
