@@ -53,11 +53,14 @@ struct PilotView: View {
                 .onDisappear { pilot.resolveConfirmation(request.id, allowed: false) }
         }
         .onAppear {
+            let seed = goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? initialGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+                : goal
             if goal.isEmpty { goal = initialGoal }
             // A sheet opened over one that is still sliding up can be lost.
             if adopted { DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { arrived = true } }
             if sharesFirst && !SharedScreen.state.isImpossible && !SharedScreen.state.isRunning {
-                pilot.startWhenShared(goal: goal)
+                pilot.startWhenShared(goal: seed)
                 // The pilot's own sheet has to be up before iOS's can open over it.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     presses += 1
@@ -70,6 +73,8 @@ struct PilotView: View {
 
     private func content(_ state: ShareState) -> some View {
         VStack(alignment: .leading, spacing: 14) {
+            PilotDeckView(pilot: pilot, displayGoal: goal.isEmpty ? initialGoal : goal)
+
             if !state.isLive && !pilot.running { sharingHelp(state) }
             if state.isLive && pilot.waiting {
                 Text("Sharing is on, master. Go to the app you mean and I'll begin there.")
@@ -151,25 +156,55 @@ struct PilotView: View {
         .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.warning.opacity(0.5)))
     }
 
-    private var stepList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
-                ForEach(pilot.entries, id: \.step) { entry in
-                    HStack(spacing: 10) {
-                        Text("\(entry.step)").font(.system(.callout, design: .monospaced)).frame(width: 24, alignment: .trailing)
-                        Text(Self.actionName(entry.action)).font(.callout)
-                        Spacer()
-                        Text(entry.risk?.rawValue ?? "–").font(.caption).foregroundStyle(Self.riskColor(entry.risk))
-                        Text(entry.decision.rawValue).font(.caption).foregroundStyle(Theme.mutedText)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
+    @ViewBuilder private var stepList: some View {
+        if pilot.entries.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: emptyStepsSymbol)
+                    .font(.title3)
+                    .foregroundStyle(Theme.accent.opacity(0.85))
+                Text(emptyStepsMessage)
+                    .font(.callout)
+                    .foregroundStyle(Theme.mutedText)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .center)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.3)))
+            .accessibilityElement(children: .combine)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(pilot.entries, id: \.step) { entry in
+                        HStack(spacing: 10) {
+                            Text("\(entry.step)").font(.system(.callout, design: .monospaced)).frame(width: 24, alignment: .trailing)
+                            Text(Self.actionName(entry.action)).font(.callout)
+                            Spacer()
+                            Text(entry.risk?.rawValue ?? "–").font(.caption).foregroundStyle(Self.riskColor(entry.risk))
+                            Text(entry.decision.rawValue).font(.caption).foregroundStyle(Theme.mutedText)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 160, maxHeight: .infinity)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.3)))
         }
-        .frame(minHeight: 160, maxHeight: .infinity)
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 14).stroke(Theme.accent.opacity(0.3)))
+    }
+
+    private var emptyStepsSymbol: String {
+        if pilot.waiting { return "rectangle.dashed.badge.record" }
+        if pilot.running { return "eye" }
+        return "list.number"
+    }
+
+    private var emptyStepsMessage: String {
+        if pilot.waiting { return "Waiting for screen sharing. Once another app is visible, I'll begin, master." }
+        if pilot.running { return "Watching your screen for the next step…" }
+        if pilot.outcome != nil { return "No steps were taken in that run." }
+        return "No steps yet. Share your screen and tell me what to do."
     }
 
     private static func actionName(_ name: String?) -> String {
