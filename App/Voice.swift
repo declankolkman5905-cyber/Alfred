@@ -788,6 +788,7 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     func audioPlayerDecodeErrorDidOccur(_ p: AVAudioPlayer, error: Error?) {
         DispatchQueue.main.async {
             guard p === self.player else { return }
+            p.stop()
             self.player = nil
             guard let reply = self.cloudReply else { self.afterSpeech(); return }
             self.cloudReply = nil
