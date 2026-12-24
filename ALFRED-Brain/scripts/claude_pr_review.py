@@ -30,13 +30,24 @@ Return a concise Markdown report suitable for a GitHub pull-request comment.
 """
 
 SECRET_PATTERNS = (
-    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{12,}\b"),
+    # Provider/API keys and common cloud tokens.
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    # Authorization headers and PEM private-key blocks.
+    re.compile(r"(?i)(\bBearer\s+)([A-Za-z0-9._~+/-]{20,})(\b)"),
     re.compile(
-        r"(?im)^([ \t]*(?:[A-Z0-9_]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD)"
-        r"[A-Z0-9_]*)[ \t]*[:=][ \t]*[\"']?)([A-Za-z0-9_./+=:-]{20,})([\"']?)"
+        r"(?is)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)(.*?)(-----END [A-Z0-9 ]*PRIVATE KEY-----)"
     ),
+    # Redact even short values when the key name identifies a credential.
+    re.compile(
+        r"""(?i)(\b[A-Z0-9_]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY)[A-Z0-9_]*\b["']?[ \t]*[:=][ \t]*["']?)([^\s"',;]+)(["']?)"""
+    ),
+    # PR diffs may include developer/customer email addresses; do not send them to the model.
+    re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE),
 )
 
 
