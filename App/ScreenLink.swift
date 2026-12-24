@@ -70,8 +70,8 @@ enum ShareState: Equatable {
         let how = "Tap Screen in Alfred, choose Alfred Screen, then Start Broadcast, called Start Sharing on iOS 27."
         let instead = "Until then, take a screenshot and ask me about it."
         switch self {
-        case .noExtension: return "I can't watch your screen, master: this install left out Alfred Screen. Install me again from your Mac, the same way as last time, and keep the app extensions. \(instead)"
-        case .noFolder: return "I can't watch your screen, master: this install has no shared folder for Alfred Screen to leave its pictures in. Install me again from your Mac, the same way as last time. \(instead)"
+        case .noExtension: return "I can't watch your screen, master: this install left out Alfred Screen. Install me again from SideStore, the same way as last time, and keep the app extensions. \(instead)"
+        case .noFolder: return "I can't watch your screen, master: this install has no shared folder for Alfred Screen to leave its pictures in. Install me again from SideStore, the same way as last time. \(instead)"
         case .never: return "Your screen isn't being shared, master. \(how) If the red mark goes out at once, iPhone won't run Alfred Screen on this install; take a screenshot and ask me about it."
         case .starting: return "Screen sharing is just starting, master. Give it a moment."
         case .noPicture: return "Sharing is on, master, but iPhone is sending me no picture. A phone call can cause that. Stop sharing, then start it again."
