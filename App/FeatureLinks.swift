@@ -51,6 +51,8 @@ final class FeatureRouter: ObservableObject {
         case .briefing:
             Assistant.shared.deliverLockScreenBriefing()
         case .memory, .reports, .settings:
+            // Like the camera and photo sheets: no question or consent prompt is shown over this sheet.
+            Assistant.shared.otherSheetOpen = true
             sheet = link
         }
     }
@@ -68,7 +70,7 @@ struct FeatureLinkHost: ViewModifier {
                     FeatureRouter.shared.open(url)
                 }
             }
-            .sheet(item: $router.sheet) { link in
+            .sheet(item: $router.sheet, onDismiss: { Assistant.shared.otherSheetClosed() }) { link in
                 AlfredLinkSheet(link: link)
                     .preferredColorScheme(.dark)
             }
@@ -108,10 +110,9 @@ extension Assistant {
         pilotRequest = .init(goal: "Guide me on this screen.", sharesFirst: !sharing)
     }
 
-    /// Uses the same everyday answer path as Ask Alfred, so no new or paid service is introduced.
+    /// Uses the app's real morning-briefing path: it checks the lock, marks the briefing as given,
+    /// uses the owner's news topics, and speaks through the same run as the Briefing button.
     func deliverLockScreenBriefing() {
-        Task { @MainActor in
-            _ = await answer("What does my day look like?", speak: true)
-        }
+        runBriefing()
     }
 }
