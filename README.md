@@ -8,7 +8,7 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 
 ## Download on your iPhone (no Xcode)
 
-[Open the latest release on your iPhone](https://github.com/declankolkman5905-cyber/Alfred/releases/latest) and download **Jarvis.ipa**. Sign in with your GitHub account if GitHub asks. Every push to `main` or `freecode/pilot-deck` builds a new `Jarvis.ipa` on GitHub Actions and replaces that download. You do not need a Mac or Xcode for the download.
+[Open the latest release on your iPhone](https://github.com/declankolkman5905-cyber/Alfred/releases/latest) and download **Jarvis.ipa**. Sign in with your GitHub account if GitHub asks. Every push to `main` or `freecode/pilot-deck` is set to build a new `Jarvis.ipa` on GitHub Actions and replace that download. **Check the release date and the newest Build Alfred run first:** if the run failed, the release is an older build. You do not need a Mac or Xcode for the download.
 
 **One-time setup (free):** Apple will not install an unsigned app by itself. Install [SideStore](https://sidestore.io) once using a computer and cable ([SideStore guide](https://docs.sidestore.io/docs/installation/prerequisites)). After that, you do not need a computer.
 
@@ -19,7 +19,19 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 3. If the link does not open SideStore: download `Jarvis.ipa` from the release page, tap the file, choose **Share**, then **SideStore**, and tap **Install**.
 4. SideStore signs Alfred with your free Apple ID. Open SideStore before 7 days pass and refresh. A new build installs over the old app and keeps your data.
 
-**If the download does not build:** open GitHub Actions and check **Build Alfred**. A private repository can stop when its Actions billing limit is reached. A public repository gets free macOS build minutes and needs no GitHub sign-in on the phone.
+**If the download does not build:** open GitHub Actions and check **Build Alfred**. A private repository can stop when its Actions billing limit is reached. Use the free Codemagic build below, or make the repository public for free macOS build minutes and no GitHub sign-in on the phone.
+
+### Free build with Codemagic
+
+Codemagic's free plan builds a private repository on a macOS M2 machine. It needs no card and gives 250 minutes a month. Each build must stay under 60 minutes.
+
+1. On your phone or computer, open [codemagic.io](https://codemagic.io) and sign in with GitHub.
+2. Add the `Alfred` repository. Allow Codemagic to read it when GitHub asks.
+3. Let Codemagic use the file `codemagic.yaml` in the repository, then tap **Start new build** and choose **Alfred unsigned IPA**.
+4. When the build is green, download the artifact **Jarvis.ipa** and its `Jarvis.ipa.sha256` file.
+5. Tap `Jarvis.ipa` on the iPhone, choose **Share**, then **SideStore**, and tap **Install**. Or open SideStore and choose the downloaded file.
+
+Codemagic keeps build artifacts for 30 days. Start a new build before the old one expires.
 
 ## What you can say
 
