@@ -22,8 +22,12 @@ workflows:
             exit 1
           fi
 
-      - name: Build UltronFFI.xcframework
+      - name: Install Rust when missing
         script: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          . "$HOME/.cargo/env"
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
           cd ULTRON
           sh scripts/build_xcframework.sh
