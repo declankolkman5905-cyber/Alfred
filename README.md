@@ -6,32 +6,20 @@ Alfred is a butler you talk to on your own iPhone. You speak or type, he answers
 
 **Not yet tried on a real iPhone:** treat everything below as untested there.
 
-## Download on your iPhone (no Xcode)
+## Install on your iPhone
 
-[Open the latest release on your iPhone](https://github.com/declankolkman5905-cyber/Alfred/releases/latest) and download **Jarvis.ipa**. Sign in with your GitHub account if GitHub asks. Every push to `main` or `freecode/pilot-deck` is set to build a new `Jarvis.ipa` on GitHub Actions and replace that download. **Check the release date and the newest Build Alfred run first:** if the run failed, the release is an older build. You do not need a Mac or Xcode for the download.
+Every push to `main` or `freecode/pilot-deck` builds a new `Jarvis.ipa` on GitHub Actions and replaces the download on the [latest release](https://github.com/declankolkman5905-cyber/Alfred/releases/latest). The repository is public, so these builds use free macOS minutes. **Check the release date and the newest Build Alfred run first:** if the run failed, the release is an older build.
 
-**One-time setup (free):** Apple will not install an unsigned app by itself. Install [SideStore](https://sidestore.io) once using a computer and cable ([SideStore guide](https://docs.sidestore.io/docs/installation/prerequisites)). After that, you do not need a computer.
+**Install with Xcode (free Apple ID):** The release IPA is unsigned, and Xcode cannot install an unsigned IPA. To install from Xcode, follow [Build it on a Mac](#build-it-on-a-mac-optional) below: make `iphone.yml`, run `xcodegen generate --spec iphone.yml`, open `Jarvis.xcodeproj`, choose your team, connect your iPhone and press Run. Xcode signs the app with your free Apple ID and installs it on the iPhone. With a free Apple ID the app stops after 7 days, so press Run again to refresh. Keep `iphone.yml` local and never commit it.
 
-**Install or update from the iPhone:**
+**Install the release IPA with SideStore (free):** [Open the latest release](https://github.com/declankolkman5905-cyber/Alfred/releases/latest) and download **Jarvis.ipa**. Apple will not install an unsigned app by itself, so install [SideStore](https://sidestore.io) once first ([SideStore guide](https://docs.sidestore.io/docs/installation/prerequisites)).
 
 1. Open SideStore and connect LocalDevVPN.
 2. On the iPhone, copy this link into Safari to install in one tap: `sidestore://install?url=https%3A%2F%2Fgithub.com%2Fdeclankolkman5905-cyber%2FAlfred%2Freleases%2Flatest%2Fdownload%2FJarvis.ipa`
 3. If the link does not open SideStore: download `Jarvis.ipa` from the release page, tap the file, choose **Share**, then **SideStore**, and tap **Install**.
 4. SideStore signs Alfred with your free Apple ID. Open SideStore before 7 days pass and refresh. A new build installs over the old app and keeps your data.
 
-**If the download does not build:** open GitHub Actions and check **Build Alfred**. A private repository can stop when its Actions billing limit is reached. Use the free Codemagic build below, or make the repository public for free macOS build minutes and no GitHub sign-in on the phone.
-
-### Free build with Codemagic
-
-Codemagic's free plan builds a private repository on a macOS M2 machine. It needs no card and gives 250 minutes a month. Each build must stay under 60 minutes.
-
-1. On your phone or computer, open [codemagic.io](https://codemagic.io) and sign in with GitHub.
-2. Add the `Alfred` repository. Allow Codemagic to read it when GitHub asks.
-3. Let Codemagic use the file `codemagic.yaml` in the repository, then tap **Start new build** and choose **Alfred unsigned IPA**.
-4. When the build is green, download the artifact **Jarvis.ipa** and its `Jarvis.ipa.sha256` file.
-5. Tap `Jarvis.ipa` on the iPhone, choose **Share**, then **SideStore**, and tap **Install**. Or open SideStore and choose the downloaded file.
-
-Codemagic keeps build artifacts for 30 days. Start a new build before the old one expires.
+**If the download does not build:** open GitHub Actions and check **Build Alfred**. The build log is saved as an artifact. Send me the log if it fails.
 
 ## What you can say
 
@@ -112,12 +100,12 @@ While he waits for his name, speech recognition is off until there is sound, and
 
 **Kept on the iPhone:** memories, chats, notes, reports, routines and the action log. Keys are kept in the iPhone's Keychain. Private files use iOS file protection; some can be read while locked after the first unlock. Notes, reports, chats and memories also show in the Files app.
 
-**Leaves:** your question, recent turns, what Alfred looked up for it, pictures, what to call you and your Shortcut names go to the AI service. Saved memories and older chats go too unless you switch sharing off. Searches, web pages, news and weather (with your location, if you allow it) go to web services. A cloud voice gets the words it speaks. Speech is turned into text on the iPhone where it can be; where it can't, always-listening pauses, and Talk may send audio to Apple.
+**Leaves:** your question, recent turns, what Alfred looked up for it, pictures, what to call you and your Shortcut names go to the AI service. Saved memories and older chats go too unless you switch sharing off. Searches, web pages, news and weather (with your location, if you allow it) go to web services. A cloud voice gets the words it speaks. Speech is turned into text on the iPhone where it can; where it can't, always-listening pauses, and Talk may send audio to Apple.
 
 ## What does not work
 
 - iOS 16 and older: not compatible.
-- Apple will not install an unsigned app by itself. The free route needs SideStore: one computer setup with a cable, then installs and refreshes work on the iPhone alone. With a free Apple ID the app stops after 7 days until SideStore refreshes it. A paid Apple Developer account avoids the 7-day limit.
+- Apple will not install an unsigned app by itself. The free routes are SideStore (one computer setup with a cable, then refreshes work on the iPhone alone) or Xcode on a Mac (press Run to install and refresh). With a free Apple ID the app stops after 7 days until SideStore refreshes it or you run it from Xcode again. A paid Apple Developer account avoids the 7-day limit.
 - It is not proved that a free Apple ID may use the App Group that screen sharing needs.
 - iOS limits what runs in the background: routines can't start by themselves (you tap a notification), and listening can be interrupted by calls, Siri or iOS itself.
 - The microphone and speech recognition need your permission, and always-listening needs speech recognition on the iPhone.
@@ -148,7 +136,7 @@ Optional: a free Groq key from [console.groq.com/keys](https://console.groq.com/
 
 ## Build it on a Mac (optional)
 
-You do not need this to put Alfred on your iPhone. Use it only to build the code yourself. You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup) and Python 3. ULTRON, the safety engine, is in this repository.
+Use this to install Alfred on your iPhone with Xcode, or to build the code yourself. You need a Mac with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust (rustup) and Python 3. ULTRON, the safety engine, is in this repository.
 
 ```sh
 sh ULTRON/scripts/install_dependencies.sh

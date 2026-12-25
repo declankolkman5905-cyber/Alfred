@@ -98,21 +98,19 @@ jobs:
         run: |
           TAG="build-${BRANCH//\//-}"
           REPO_PATH="${GITHUB_REPOSITORY//\//%2F}"
-          SIDE_URL="sidestore://install?url=https%3A%2F%2Fgithub.com%2F${REPO_PATH}%2Freleases%2Flatest%2Fdownload%2FJarvis.ipa"
           SHA256=$(shasum -a 256 Jarvis.ipa | awk '{print $1}')
           if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes --cleanup-tag; fi
           NOTES=$(cat <<EOF
-Built from the $BRANCH branch, commit ${GITHUB_SHA:0:7}. No Xcode needed.
+Built from the $BRANCH branch, commit ${GITHUB_SHA:0:7}. The repository is public, so GitHub Actions builds it for free.
 
-## Install on your iPhone
-1. Open this release on your iPhone: https://github.com/${GITHUB_REPOSITORY}/releases/latest
-2. Tap Jarvis.ipa to download it.
-3. Open the file in SideStore (or Share, then SideStore) and tap Install.
+## Install the IPA with SideStore
+1. Download Jarvis.ipa from this release.
+2. Open the file in SideStore (or Share, then SideStore) and tap Install.
 
-Already have SideStore? Copy this link into Safari on the iPhone to install in one tap:
-$SIDE_URL
+## Install with Xcode (free Apple ID)
+This IPA is unsigned, and Xcode cannot install an unsigned IPA. To install from Xcode, clone the repository and follow README.md > Build it on a Mac: make iphone.yml, run xcodegen generate --spec iphone.yml, open Jarvis.xcodeproj, choose your team and press Run.
 
-Apple does not install an unsigned app by itself. SideStore is free and signs Alfred with your free Apple ID for 7 days. After the one-time SideStore setup, new builds install from the iPhone only.
+Apple does not install an unsigned app by itself. SideStore signs the IPA with your free Apple ID for 7 days. Xcode signs and installs the app directly for 7 days; press Run again to refresh.
 
 SHA-256: $SHA256
 EOF
