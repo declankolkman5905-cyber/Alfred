@@ -814,6 +814,8 @@ enum Agent {
                                          ("\\*\\*|__|[*_~]", ""), ("\\s*\\n+\\s*", " "), ("\\s{2,}", " ")]
         for (p, r) in rules { t = t.replacingOccurrences(of: p, with: r, options: .regularExpression) }
         t = String(t.unicodeScalars.filter { !($0.properties.isEmojiPresentation || ($0.value >= 0x1F000 && $0.value <= 0x1FAFF)) })
+        // Removing an emoji can leave two spaces behind; collapse them again before speaking.
+        t = t.replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

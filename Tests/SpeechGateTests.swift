@@ -69,6 +69,25 @@ import XCTest
         XCTAssertEqual(voice.heard, "what time is it now")
     }
 
+    func testARevisedTranscriptKeepsTheStartOfTheCommand() {
+        let voice = VoiceEngine(), was = Settings.shared.alwaysListen
+        defer { voice.isRunning = false; voice.resume(); Settings.shared.alwaysListen = was }
+        Settings.shared.alwaysListen = true
+        voice.isRunning = true
+        voice.resume()
+        // The recognizer adds words before his name: the command start moves with them instead of cutting words.
+        XCTAssertEqual(voice.takeTranscript("hello there Alfred what time is it"), .woke)
+        XCTAssertEqual(voice.heard, "what time is it")
+        XCTAssertEqual(voice.takeTranscript("okay hello there Alfred what time is it now"), .command)
+        XCTAssertEqual(voice.heard, "what time is it now")
+        // His name said again inside the command must not reset or cut what was said.
+        voice.resume()
+        XCTAssertEqual(voice.takeTranscript("hello there Alfred what did Alfred say"), .woke)
+        XCTAssertEqual(voice.heard, "what did Alfred say")
+        XCTAssertEqual(voice.takeTranscript("hello there Alfred call Alfred Smith"), .command)
+        XCTAssertEqual(voice.heard, "call Alfred Smith")
+    }
+
     func testAStartThatFailsIsTriedAgainWithGrowingGaps() {
         let delays = VoiceEngine.retryDelays
         XCTAssertTrue(delays.count >= 3)

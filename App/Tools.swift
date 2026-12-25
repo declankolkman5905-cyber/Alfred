@@ -312,18 +312,27 @@ enum Tools {
     static func parseWhen(_ raw: String, future: Bool = false) -> (Date, Bool)? {
         let t = raw.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { return nil }
-        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.timeZone = .current
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.timeZone = .current; df.isLenient = false
         for f in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
             df.dateFormat = f
-            if let d = df.date(from: t) { return (d, f != "yyyy-MM-dd") }
+            guard let d = df.date(from: t), df.string(from: d) == t else { continue }
+            return (d, f != "yyyy-MM-dd")
         }
         if let d = ISO8601DateFormatter().date(from: t) { return (d, true) }
         let lower = t.lowercased().replacingOccurrences(of: ".", with: "")
         if let m = RX.first("^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a|p)?$", lower) {
-            var h = Int(m[1]) ?? 0
+            guard let rawHour = Int(m[1]) else { return nil }
             let mi = Int(m[2]) ?? 0
-            if m[3].hasPrefix("p") && h < 12 { h += 12 }
-            if m[3].hasPrefix("a") && h == 12 { h = 0 }
+            guard (0...59).contains(mi) else { return nil }
+            let meridiem = m[3]
+            var h = rawHour
+            if !meridiem.isEmpty {
+                guard (1...12).contains(rawHour) else { return nil }
+                if meridiem.hasPrefix("p") && h < 12 { h += 12 }
+                if meridiem.hasPrefix("a") && h == 12 { h = 0 }
+            } else {
+                guard (0...23).contains(rawHour) else { return nil }
+            }
             guard var d = Calendar.current.date(bySettingHour: h, minute: mi, second: 0, of: Date()) else { return nil }
             if future && d <= Date() { d = Calendar.current.date(byAdding: .day, value: 1, to: d) ?? d }
             return (d, true)
@@ -734,7 +743,11 @@ enum Tools {
             let title = s(a, "title")
             guard let start = parseWhen(s(a, "start")) else { return env.fail("bad_input", "I couldn't understand the start time.") }
             let loc = s(a, "location"), notes = s(a, "notes")
-            let end = parseWhen(s(a, "end"))?.0
+            let endRaw = s(a, "end")
+            let endParsed = endRaw.isEmpty ? nil : parseWhen(endRaw)
+            if !endRaw.isEmpty && endParsed == nil { return env.fail("bad_input", "I couldn't understand the end time.") }
+            let end = endParsed?.0
+            if let end, end < start.0 { return env.fail("bad_input", "The end time is before the start time, so I didn't create that event.") }
             let startText = start.0.formatted(date: .long, time: start.1 ? .shortened : .omitted)
             let endText = end?.formatted(date: .omitted, time: .shortened) ?? "One hour after start"
             let preview = "Event: \(title)\nStart: \(startText)\nEnd: \(endText)\nLocation: \(loc)\nNotes: \(notes)"

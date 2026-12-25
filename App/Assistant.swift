@@ -1332,6 +1332,7 @@ final class Assistant: ObservableObject {
     // MARK: background tasks you can watch and cancel
     func startJob(_ prompt: String) {
         let id = UUID()
+        let noteID = "job-\(id.uuidString)"
         jobs.insert(BackgroundJob(id: id, title: String(prompt.prefix(70)), status: "Working…", task: nil), at: 0)
         let name = settings.name
         let t = Task { [weak self] in
@@ -1353,12 +1354,15 @@ final class Assistant: ObservableObject {
             }
             self?.updateJob(id, status: result)
             self?.addLog("\(name) (task)", result)
-            await Notify.schedule(title: "\(name) finished a task", body: "Open Alfred to see the result.", at: Date().addingTimeInterval(1), info: ["job": id.uuidString])
+            guard !Task.isCancelled else { return }
+            await Notify.schedule(title: "\(name) finished a task", body: "Open Alfred to see the result.", at: Date().addingTimeInterval(1), info: ["job": id.uuidString], id: noteID)
+            if Task.isCancelled { Notify.cancel(noteID) }
         }
         if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].task = t }
     }
     func cancelJob(_ id: UUID) {
         if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].task?.cancel(); jobs[i].status = "Cancelled." }
+        Notify.cancel("job-\(id.uuidString)")
     }
     private func updateJob(_ id: UUID, status: String) {
         if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].status = status }

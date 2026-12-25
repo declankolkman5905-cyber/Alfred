@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct JarvisError: LocalizedError {
     var message: String
@@ -154,14 +155,29 @@ enum Web {
         return "\(title): \(extract.prefix(1200)) (https://en.wikipedia.org/wiki/\(urlEncode(slug)))"
     }
 
-    /// Headlines from Google News (no key needed).
+    /// Pauses before a news retry. Swapped for a no-op in tests.
+    static let newsDelays: [TimeInterval] = [0.4, 1.0]
+    /// Swapped in tests so a rate-limited news reply can be tried again.
+    static var newsFetch: (String) async throws -> (Int, String) = { try await Net.get($0, timeout: 15) }
+    static var newsPause: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }
+
+    /// Headlines from Google News (no key needed). A 429 or server error is tried again before giving up.
     static func news(_ topic: String) async -> String {
         let region = Locale.current.region?.identifier ?? "US"
         let lang = Locale.current.language.languageCode?.identifier ?? "en"
         let qs = "hl=\(lang)-\(region)&gl=\(region)&ceid=\(region):\(lang)"
         let t = topic.trimmingCharacters(in: .whitespaces)
         let url = t.isEmpty ? "https://news.google.com/rss?\(qs)" : "https://news.google.com/rss/search?q=\(urlEncode(t))&\(qs)"
-        guard let r = try? await Net.get(url, timeout: 15), r.0 == 200 else { return "The news service is unavailable right now." }
+        var rss: (Int, String)?
+        for attempt in 0...newsDelays.count {
+            guard !Task.isCancelled else { return "The news service is unavailable right now." }
+            let reply = try? await newsFetch(url)
+            if let reply, reply.0 == 200 { rss = reply; break }
+            let canRetry = reply == nil || reply!.0 == 429 || (500..<600).contains(reply!.0)
+            if !canRetry || attempt == newsDelays.count { break }
+            await newsPause(newsDelays[attempt])
+        }
+        guard let r = rss else { return "The news service is unavailable right now." }
         let items = RX.all("<item>(.*?)</item>", r.1).prefix(8).map { m -> String in
             func tag(_ name: String) -> String {
                 HTML.decode((RX.first("<\(name)[^>]*>(.*?)</\(name)>", m[1])?[1] ?? "").replacingOccurrences(of: "<![CDATA[", with: "").replacingOccurrences(of: "]]>", with: ""))
@@ -172,13 +188,153 @@ enum Web {
         return items.isEmpty ? "No headlines found." : (t.isEmpty ? "Top headlines:\n" : "Headlines about \(t):\n") + items.joined(separator: "\n")
     }
 
+    // MARK: - Read a page, but never a local or private network address
+
+    static func normalizedHost(_ raw: String) -> String {
+        var host = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        host = host.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if host.hasPrefix("[") && host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        return host
+    }
+
+    /// Why a link cannot be read, or nil when it is an http(s) link on a public host.
+    static func pageURLProblem(_ link: String) -> String? {
+        let u = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let c = URLComponents(string: u), let scheme = c.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let rawHost = c.host, !rawHost.isEmpty, c.user == nil, c.password == nil else {
+            return "Only web links can be read."
+        }
+        let host = normalizedHost(rawHost)
+        guard !host.isEmpty, !host.contains("%"), !host.contains(".."), !host.contains(" ") else { return "Only web links can be read." }
+        if isLocalHost(host) { return "Alfred will not read local or private network addresses." }
+        return nil
+    }
+
+    static func isLocalHost(_ rawHost: String) -> Bool {
+        let host = normalizedHost(rawHost)
+        if host == "localhost" || [".localhost", ".local", ".internal", ".lan", ".home.arpa"].contains(where: { host.hasSuffix($0) }) {
+            return true
+        }
+        if let v4 = ipv4Bytes(host) { return !isPublicIPv4(v4) }
+        if host.contains(":") { return ipv6Bytes(host).map { !isPublicIPv6($0) } ?? true }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        // Numeric shorthand (127.1, 2130706433), hex IPv4 (0x7f.0.0.1), and single-label names are local.
+        if !labels.isEmpty && labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) { return true }
+        if host.hasPrefix("0x") || labels.contains(where: { $0.hasPrefix("0x") }) { return true }
+        return !host.contains(".")   // single-label names (router, nas) are on the local network
+    }
+
+    static func ipv4Bytes(_ host: String) -> [UInt8]? {
+        var addr = in_addr()
+        guard inet_pton(AF_INET, host, &addr) == 1 else { return nil }
+        return withUnsafeBytes(of: addr) { Array($0.prefix(4)) }
+    }
+
+    static func ipv6Bytes(_ host: String) -> [UInt8]? {
+        var addr = in6_addr()
+        guard inet_pton(AF_INET6, host, &addr) == 1 else { return nil }
+        return withUnsafeBytes(of: addr) { Array($0.prefix(16)) }
+    }
+
+    static func isPublicIPv4(_ b: [UInt8]) -> Bool {
+        guard b.count == 4 else { return false }
+        let (a, c, d) = (b[0], b[1], b[2])
+        if a == 0 || a == 10 || a == 127 || a >= 224 || a == 255 { return false }
+        if a == 100 && (64...127).contains(c) { return false }
+        if a == 169 && c == 254 { return false }
+        if a == 172 && (16...31).contains(c) { return false }
+        if a == 192 && c == 168 { return false }
+        if a == 192 && c == 0 && d == 0 { return false }
+        if a == 192 && c == 0 && d == 2 { return false }
+        if a == 198 && (c == 18 || c == 19) { return false }
+        if a == 198 && c == 51 && d == 100 { return false }
+        if a == 203 && c == 0 && d == 113 { return false }
+        return true
+    }
+
+    static func isPublicIPv6(_ b: [UInt8]) -> Bool {
+        guard b.count == 16 else { return false }
+        if b.allSatisfy({ $0 == 0 }) { return false } // ::
+        if b[0..<15].allSatisfy({ $0 == 0 }) && b[15] == 1 { return false } // ::1
+        if b[0] == 0xff { return false } // multicast
+        if (b[0] & 0xfe) == 0xfc { return false } // unique local fc00::/7
+        if b[0] == 0xfe && (b[1] & 0xc0) == 0x80 { return false } // link-local fe80::/10
+        if b[0] == 0xfe && (b[1] & 0xc0) == 0xc0 { return false } // site-local fec0::/10
+        if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xff && b[11] == 0xff { return isPublicIPv4(Array(b[12..<16])) } // ::ffff:0:0/96
+        if b[0..<12].allSatisfy({ $0 == 0 }) { return isPublicIPv4(Array(b[12..<16])) } // IPv4-compatible
+        if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4..<12].allSatisfy({ $0 == 0 }) { return isPublicIPv4(Array(b[12..<16])) } // NAT64
+        if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8 { return false } // documentation 2001:db8::/32
+        if b[0] == 0x20 && b[1] == 0x02 { return isPublicIPv4(Array(b[2..<6])) } // 6to4
+        return true
+    }
+
+    /// Looks up a host and says whether every address is public. Unresolvable names are left to URLSession to fail.
+    static func hostIsPublicSync(_ host: String) -> Bool {
+        let h = normalizedHost(host)
+        if isLocalHost(h) { return false }
+        if ipv4Bytes(h) != nil || ipv6Bytes(h) != nil { return true }
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(h, nil, &hints, &res) == 0, let first = res else { return true }
+        defer { freeaddrinfo(first) }
+        var cur: UnsafeMutablePointer<addrinfo>? = first
+        while let p = cur {
+            let ai = p.pointee
+            if let sa = ai.ai_addr {
+                if ai.ai_family == AF_INET {
+                    let sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                    let bytes = withUnsafeBytes(of: sin.sin_addr) { Array($0.prefix(4)) }
+                    if !isPublicIPv4(bytes) { return false }
+                } else if ai.ai_family == AF_INET6 {
+                    let sin6 = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+                    let bytes = withUnsafeBytes(of: sin6.sin6_addr) { Array($0.prefix(16)) }
+                    if !isPublicIPv6(bytes) { return false }
+                }
+            }
+            cur = ai.ai_next
+        }
+        return true
+    }
+
+    static func hostIsPublic(_ host: String) async -> Bool {
+        await Task.detached(priority: .userInitiated) { hostIsPublicSync(host) }.value
+    }
+
+    /// Follows a public redirect, but stops before a local or private one.
+    private final class PublicPageDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            guard let link = request.url?.absoluteString, Web.pageURLProblem(link) == nil,
+                  let host = request.url?.host, Web.hostIsPublicSync(host) else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
     static func readPage(_ link: String) async -> String {
-        let u = link.trimmingCharacters(in: .whitespaces)
-        guard u.lowercased().hasPrefix("http") else { return "Only web links can be read." }
-        guard let r = try? await Net.get(u, headers: ["Accept": "text/html,text/plain;q=0.9,*/*;q=0.8"], timeout: 20) else { return "Couldn't load that page." }
-        if r.0 >= 400 { return "That page returned error \(r.0)." }
-        let title = HTML.strip(RX.first("<title[^>]*>(.*?)</title>", r.1)?[1] ?? "")
-        var body = RX.replace("<(script|style|noscript|svg|nav|footer|header|aside|form)\\b.*?</\\1>", r.1, with: " ")
+        let u = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let problem = pageURLProblem(u) { return problem }
+        guard let host = URLComponents(string: u)?.host, await hostIsPublic(host) else {
+            return "Alfred will not read local or private network addresses."
+        }
+        guard let url = URL(string: u) else { return "Only web links can be read." }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.setValue(Net.ua, forHTTPHeaderField: "User-Agent")
+        req.setValue("text/html,text/plain;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        let delegate = PublicPageDelegate()
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, resp) = try? await session.data(for: req) else { return "Couldn't load that page." }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if (300..<400).contains(status) { return "That link redirects to a local or private address, so I won't open it." }
+        if status >= 400 { return "That page returned error \(status)." }
+        let html = String(decoding: data, as: UTF8.self)
+        let title = HTML.strip(RX.first("<title[^>]*>(.*?)</title>", html)?[1] ?? "")
+        var body = RX.replace("<(script|style|noscript|svg|nav|footer|header|aside|form)\\b.*?</\\1>", html, with: " ")
         body = RX.replace("<br\\s*/?>|</(p|div|li|h\\d|tr|section|article)>", body, with: "\n")
         body = HTML.decode(RX.replace("<[^>]+>", body, with: " "))
             .replacingOccurrences(of: "[ \\t\\r]+", with: " ", options: .regularExpression)

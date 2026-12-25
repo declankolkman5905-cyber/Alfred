@@ -13,6 +13,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     static let shared = LocationService()
     private let manager = CLLocationManager()
     private var waiters: [UUID: CheckedContinuation<CLLocation?, Never>] = [:]
+    private var authWaiters: [UUID: CheckedContinuation<CLAuthorizationStatus, Never>] = [:]
 
     override init() {
         super.init()
@@ -30,24 +31,43 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         if status == .notDetermined { manager.requestWhenInUseAuthorization(); return nil }
         if status == .denied || status == .restricted { return nil }
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        let fix = await awaitFix(timeout: 15, askWhenInUse: false)
+        let fix = await awaitFix(timeout: 15)
         manager.desiredAccuracy = kCLLocationAccuracyKilometer
         return fix
     }
 
     func current() async -> CLLocation? {
-        let status = manager.authorizationStatus
-        if status == .denied || status == .restricted { return nil }
+        var status = manager.authorizationStatus
+        if status == .notDetermined {
+            // Wait for the owner to answer the permission prompt before asking for a fix; requesting one first fails.
+            status = await awaitAuthorization(timeout: 20)
+        }
+        if status == .denied || status == .restricted || status == .notDetermined { return nil }
+        guard status == .authorizedWhenInUse || status == .authorizedAlways else { return nil }
         if let l = manager.location, Date().timeIntervalSince(l.timestamp) < 600 { return l }
-        return await awaitFix(timeout: 10, askWhenInUse: status == .notDetermined)
+        return await awaitFix(timeout: 10)
+    }
+    /// Waits for the owner's answer to the permission prompt, or for a timeout to give up.
+    private func awaitAuthorization(timeout: TimeInterval) async -> CLAuthorizationStatus {
+        await withCheckedContinuation { cont in
+            DispatchQueue.main.async {
+                let status = self.manager.authorizationStatus
+                if status != .notDetermined { cont.resume(returning: status); return }
+                let id = UUID()
+                self.authWaiters[id] = cont
+                self.manager.requestWhenInUseAuthorization()
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                    self.authWaiters.removeValue(forKey: id)?.resume(returning: self.manager.authorizationStatus)
+                }
+            }
+        }
     }
     /// One requestLocation round trip, resolved by the delegate or by its own timeout, never by that of an earlier one.
-    private func awaitFix(timeout: TimeInterval, askWhenInUse: Bool) async -> CLLocation? {
+    private func awaitFix(timeout: TimeInterval) async -> CLLocation? {
         await withCheckedContinuation { cont in
             DispatchQueue.main.async {
                 let id = UUID()
                 self.waiters[id] = cont
-                if askWhenInUse { self.manager.requestWhenInUseAuthorization() }
                 self.manager.requestLocation()
                 DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { self.waiters.removeValue(forKey: id)?.resume(returning: nil) }
             }
@@ -64,7 +84,15 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         DispatchQueue.main.async { self.finish(nil) }
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        DispatchQueue.main.async { Task { @MainActor in ArrivalBriefManager.shared.authorizationChanged() } }
+        DispatchQueue.main.async {
+            let status = manager.authorizationStatus
+            if status != .notDetermined && !self.authWaiters.isEmpty {
+                let waiting = self.authWaiters
+                self.authWaiters = [:]
+                waiting.values.forEach { $0.resume(returning: status) }
+            }
+            Task { @MainActor in ArrivalBriefManager.shared.authorizationChanged() }
+        }
     }
     func label(for l: CLLocation) async -> String {
         guard let p = try? await CLGeocoder().reverseGeocodeLocation(l).first else { return "" }
@@ -182,6 +210,7 @@ enum CalendarService {
     }
 
     static func addEvent(title: String, start: Date, end: Date?, location: String?, notes: String?, allDay: Bool) async -> String {
+        if let end, end < start { return "The end time is before the start time, so I didn't save it." }
         guard await eventsOK() else { return noAccess }
         let e = EKEvent(eventStore: store)
         e.title = title

@@ -475,7 +475,14 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
             heard = commandText
             return .woke
         case .command:
-            wakeOffset = commandStart(text, from: wakeOffset)
+            // A partial transcript can add or remove words before the name. Find the name again in the new text
+            // so a stale UTF-16 offset cannot cut off the command. A turn that never began with his name keeps
+            // the commandStart rule, applied from the start of the text each time.
+            if wakeWord != nil {
+                wakeOffset = wakeMatch(text)?.end ?? 0
+            } else {
+                wakeOffset = commandStart(text, from: 0)
+            }
             commandText = after(text, wakeOffset)
             heard = commandText
             return .command
@@ -529,16 +536,24 @@ final class VoiceEngine: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         return out
     }
 
-    /// Where the last spoken wake word ends (UTF-16 offset) and which wake word it was, if any.
+    /// Where the first spoken wake word starts and ends (UTF-16 offset) and which wake word it was, if any.
+    /// The first one is used so a name said again inside a command ("Alfred, what did Alfred say?") does not cut it.
     private func wakeMatch(_ text: String) -> (start: Int, end: Int, word: String)? {
         let lower = text.lowercased()
         let ns = lower as NSString
         var best: (start: Int, end: Int, word: String)?
         for (spoken, word) in variants().sorted(by: { $0.key < $1.key }) {
             guard let re = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: spoken) + "\\b"),
-                  let m = re.matches(in: lower, range: NSRange(location: 0, length: ns.length)).last else { continue }
-            let end = m.range.location + m.range.length
-            if best == nil || end > best!.end { best = (m.range.location, end, word) }
+                  let m = re.matches(in: lower, range: NSRange(location: 0, length: ns.length)).first else { continue }
+            let range = m.range
+            let end = range.location + range.length
+            if let b = best {
+                if range.location < b.start || (range.location == b.start && end > b.end) {
+                    best = (range.location, end, word)
+                }
+            } else {
+                best = (range.location, end, word)
+            }
         }
         return best
     }
