@@ -1,6 +1,9 @@
 # Free unsigned IPA build for a private repository (no card).
 # Codemagic's free plan gives 250 macOS M2 minutes a month.
 # Setup steps: README.md, "Free build with Codemagic".
+# Xcode 26.5 is pinned because the 27.1 image has long free-queue waits.
+# The app targets iOS 17 and only uses APIs up to iOS 18, so it builds on 26.5
+# and still runs on iOS 27.
 # GitHub Actions (.github/workflows/build.yml) does the same steps and
 # publishes a Release when the repository is public.
 
@@ -9,6 +12,8 @@ workflows:
     name: Alfred unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 60
+    environment:
+      xcode: 26.5
     scripts:
       - name: Check the ULTRON package is present
         script: |
