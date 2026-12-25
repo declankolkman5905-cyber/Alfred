@@ -101,18 +101,18 @@ jobs:
           SHA256=$(shasum -a 256 Jarvis.ipa | awk '{print $1}')
           if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes --cleanup-tag; fi
           NOTES=$(cat <<EOF
-Built from the $BRANCH branch, commit ${GITHUB_SHA:0:7}. The repository is public, so GitHub Actions builds it for free.
+          Built from the $BRANCH branch, commit ${GITHUB_SHA:0:7}. The repository is public, so GitHub Actions builds it for free.
 
-## Install the IPA with SideStore
-1. Download Jarvis.ipa from this release.
-2. Open the file in SideStore (or Share, then SideStore) and tap Install.
+          ## Install the IPA with SideStore
+          1. Download Jarvis.ipa from this release.
+          2. Open the file in SideStore (or Share, then SideStore) and tap Install.
 
-## Install with Xcode (free Apple ID)
-This IPA is unsigned, and Xcode cannot install an unsigned IPA. To install from Xcode, clone the repository and follow README.md > Build it on a Mac: make iphone.yml, run xcodegen generate --spec iphone.yml, open Jarvis.xcodeproj, choose your team and press Run.
+          ## Install with Xcode (free Apple ID)
+          This IPA is unsigned, and Xcode cannot install an unsigned IPA. To install from Xcode, clone the repository and follow README.md > Build it on a Mac: make iphone.yml, run xcodegen generate --spec iphone.yml, open Jarvis.xcodeproj, choose your team and press Run.
 
-Apple does not install an unsigned app by itself. SideStore signs the IPA with your free Apple ID for 7 days. Xcode signs and installs the app directly for 7 days; press Run again to refresh.
+          Apple does not install an unsigned app by itself. SideStore signs the IPA with your free Apple ID for 7 days. Xcode signs and installs the app directly for 7 days; press Run again to refresh.
 
-SHA-256: $SHA256
-EOF
-)
+          SHA-256: $SHA256
+          EOF
+          )
           gh release create "$TAG" Jarvis.ipa --target "$GITHUB_SHA" --latest --title "Alfred (latest build, from $BRANCH)" --notes "$NOTES"
