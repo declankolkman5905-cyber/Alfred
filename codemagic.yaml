@@ -1,0 +1,79 @@
+# Free unsigned IPA build for a private repository (no card).
+# Codemagic's free plan gives 250 macOS M2 minutes a month.
+# Setup steps: README.md, "Free build with Codemagic".
+# GitHub Actions (.github/workflows/build.yml) does the same steps and
+# publishes a Release when the repository is public.
+
+workflows:
+  alfred-unsigned-ipa:
+    name: Alfred unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    scripts:
+      - name: Check the ULTRON package is present
+        script: |
+          if [ ! -f ULTRON/ios/UltronKit/Package.swift ]; then
+            echo "The folder ULTRON/ is missing or incomplete."
+            exit 1
+          fi
+
+      - name: Build UltronFFI.xcframework
+        script: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+          cd ULTRON
+          sh scripts/build_xcframework.sh
+
+      - name: Install build tools
+        script: |
+          brew install xcodegen ldid
+
+      - name: Make icon
+        script: |
+          set +e
+          xcrun --sdk macosx swiftc -swift-version 5 tools/icon.swift -o /tmp/icon-maker
+          mkdir -p /tmp/Assets.xcassets/AppIcon.appiconset
+          /tmp/icon-maker /tmp/Assets.xcassets/AppIcon.appiconset/icon.png
+          echo '{"info":{"author":"xcode","version":1}}' > /tmp/Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > /tmp/Assets.xcassets/AppIcon.appiconset/Contents.json
+          cp -R /tmp/Assets.xcassets App/
+          if [ ! -f App/Assets.xcassets/AppIcon.appiconset/icon.png ]; then
+            echo "The icon step failed; this build has no app icon."
+          fi
+          exit 0
+
+      - name: Create the Xcode project
+        script: |
+          xcodegen generate
+
+      - name: Build the app
+        script: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project Jarvis.xcodeproj -scheme Jarvis -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|BUILD SUCCEEDED|BUILD FAILED"
+
+      - name: Package Jarvis.ipa
+        script: |
+          APP="build/DerivedData/Build/Products/Release-iphoneos/Jarvis.app"
+          for f in "$APP/Jarvis" "$APP/PlugIns/JarvisBroadcast.appex/JarvisBroadcast" "$APP/PlugIns/AlfredWidgets.appex/AlfredWidgets"; do
+            if [ ! -f "$f" ]; then
+              echo "Missing $f. The build made these apps:"
+              find build/DerivedData/Build/Products -maxdepth 3 -name '*.app*'
+              exit 1
+            fi
+          done
+          ldid -SBroadcast/Broadcast.entitlements "$APP/PlugIns/JarvisBroadcast.appex/JarvisBroadcast"
+          ldid -S "$APP/PlugIns/AlfredWidgets.appex/AlfredWidgets"
+          ldid -SApp/Jarvis.entitlements "$APP/Jarvis"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Jarvis.ipa Payload
+          shasum -a 256 Jarvis.ipa | tee Jarvis.ipa.sha256
+          ls -lh Jarvis.ipa
+
+    artifacts:
+      - Jarvis.ipa
+      - Jarvis.ipa.sha256
+      - build.log
